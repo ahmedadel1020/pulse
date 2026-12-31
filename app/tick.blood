@@ -1,19 +1,25 @@
 /// Work done on every pass of the event loop: playback position and fullscreen control reveal.
 namespace kineto
 
-/// Advances the position while playing and refreshes the subtitle overlay.
-priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs } {
+/// Advances the position while playing, moves on when the track ends, and refreshes the subtitle overlay.
+priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     if s.smear.active && !s.smear.companion {
         if pump_smear_audio(mut s.smear, .None) {
             s.position_ms = s.smear.position_ms
             s.viz_phase += 1
         } else {
             let broken = s.smear.failures >= MAX_FAILURES
-            s.status = .Stopped
             close_smear_audio(mut s.smear)
             rewind_smear_stream(mut s.smear)
-            s.status_message = if broken { "The sound of this file cannot be played" } else { "Finished smear stream (${s.smear.audio_packets} audio pkts)" }
+            if broken {
+                s.status = .Stopped
+                s.status_message = "The sound of this file cannot be played"
+            } else {
+                finish_track(mut s)
+            }
         }
+    } else if KinetoWinSys.mf_take_ended() != 0 {
+        finish_track(mut s)
     } else {
         apply_msg(mut s, .SyncClock)
         // The decoder cannot change speed, so other speeds play without sound.
@@ -27,6 +33,13 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
         }
     }
     push_overlay_subtitle(s)
+}
+
+/// Goes on to the next track without bringing up the controls in fullscreen.
+priv fn finish_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let visible = s.controls_visible
+    dispatch_native(mut s, .TrackEnded)
+    s.controls_visible = visible
 }
 
 /// In fullscreen, shows controls only while the pointer is near the top or bottom edge.

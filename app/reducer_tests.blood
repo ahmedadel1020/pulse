@@ -65,3 +65,46 @@ test "play opens a restored track at its saved position" {
         assert s.status == .Stopped && !s.track_open
     }
 }
+
+priv fn three_tracks() -> PlayerState {
+    let s = initial_state()
+    s.queue = []
+    for name in ["a.mp4", "b.mp4", "c.mp4"] {
+        s.queue.push(Track { path: "C:\\Media\\$name", title: name.clone(), kind: "video", duration_ms: 1000 })
+    }
+    s
+}
+
+test "a finished track moves on and stops after the last one" {
+    provide { MediaEngine.Memory } {
+        let s = three_tracks()
+        apply_msg(mut s, Msg.SelectTrack(1))
+        s.position_ms = 214000
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.current_index == .Some(2) && s.status == .Playing
+        // The finished one starts from the beginning the next time.
+        assert find_resume_ms(s.resume.view_of(), "C:\\Media\\b.mp4") == 0
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.current_index == .Some(2) && s.status == .Stopped
+        assert s.position_ms == 0
+    }
+}
+
+test "repeat and shuffle decide what follows a finished track" {
+    provide { MediaEngine.Memory } {
+        let s = three_tracks()
+        apply_msg(mut s, Msg.SelectTrack(2))
+        s.repeat = .All
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.current_index == .Some(0) && s.status == .Playing
+        s.repeat = .One
+        s.position_ms = 214000
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.current_index == .Some(0) && s.status == .Playing
+        assert s.position_ms == 0
+        s.repeat = .Off
+        s.shuffle = true
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.current_index != .Some(0) && s.status == .Playing
+    }
+}

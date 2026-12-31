@@ -38,7 +38,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         }
         other => {
             let was_fs = s.fullscreen
-            let moved = other is .SeekMs(_) || other is .Stop
+            let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed
             apply_msg(mut s, move other)

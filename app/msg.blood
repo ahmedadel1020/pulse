@@ -12,6 +12,8 @@ pub enum Msg {
     Stop
     PrevTrack
     NextTrack
+    /// The current track played to its end.
+    TrackEnded
     SelectTrack(u64)
     RemoveTrack(u64)
     MoveTrackUp(u64)
