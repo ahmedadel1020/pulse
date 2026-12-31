@@ -46,6 +46,9 @@ pub extern service KinetoWinSys {
     fn cursor_in_title() -> i32 = "kineto_cursor_in_title"
     fn thumb_request(path: [u8]) -> i32 = "kineto_thumb_request"
     fn thumb_take(mut out_rgba: [u8]) -> i32 = "kineto_thumb_take"
+    /// Milliseconds since the mouse or keyboard was used, while the pointer is over the right `width` points
+    /// of the window. -1 when it is somewhere else.
+    fn right_edge_idle_ms(width: f32) -> i32 = "kineto_right_edge_idle_ms"
     fn poll_cursor_moved() -> i32 = "kineto_poll_cursor_moved"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"

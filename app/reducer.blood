@@ -171,13 +171,14 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.repeat = cycle_repeat(s.repeat)
         }
         .ToggleFullscreen => {
+            close_menu(mut s)
             s.fullscreen = !s.fullscreen
             s.fullscreen_panel = false
             // Hide menus immediately when entering fullscreen; show them when exiting.
             s.controls_visible = !s.fullscreen
         }
         .TogglePlaylist => {
-            show_panel(mut s, !panel_shown(s))
+            if panel_shown(s) { hide_panel(mut s) } else { show_panel(mut s, true) }
         }
         .ToggleSubtitles => {
             s.subtitles_enabled = !s.subtitles_enabled
@@ -214,8 +215,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.status_message = "Accent: ${accent_name(acc)}"
         }
         .SelectTab(tab) => {
-            show_panel(mut s, true)
-            s.drawer_tab = tab
+            open_panel_tab(mut s, tab)
         }
         .SetEq(band, db) => {
             let v = clamp_eq_db(db)
@@ -245,8 +245,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
 
 /// Opens the side panel on `tab`, or closes it when it already shows it.
 priv fn toggle_panel_tab(mut s: PlayerState, tab: DrawerTab) {
-    show_panel(mut s, !panel_shown(s) || s.drawer_tab != tab)
-    s.drawer_tab = tab
+    if panel_shown(s) && s.drawer_tab == tab { hide_panel(mut s) } else { open_panel_tab(mut s, tab) }
 }
 
 /// Loads queue entry `idx` and starts it when it opens.

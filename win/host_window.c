@@ -96,3 +96,23 @@ int32_t kineto_poll_cursor_moved(void) {
     }
     return 0;
 }
+
+// Milliseconds since the last input while the pointer is over the right `width` points of the host, where
+// the side panel is, or -1 when it is elsewhere. Input covers the wheel, which does not move the pointer.
+int32_t kineto_right_edge_idle_ms(float width) {
+    POINT pt = {0};
+    HWND host = kw_find_host_hwnd();
+    if (!host || !GetCursorPos(&pt)) return -1;
+    // Another window may cover the panel.
+    if (GetAncestor(WindowFromPoint(pt), GA_ROOT) != host) return -1;
+    RECT rc = {0};
+    GetClientRect(host, &rc);
+    ScreenToClient(host, &pt);
+    if (pt.x < rc.right - (int)(width * kw_window_scale(host)) || pt.x >= rc.right) return -1;
+    // A slider may be held without moving.
+    if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return 0;
+    LASTINPUTINFO info = { sizeof(info), 0 };
+    if (!GetLastInputInfo(&info)) return -1;
+    DWORD idle = GetTickCount() - info.dwTime;
+    return idle > 0x7FFFFFFF ? 0 : (int32_t)idle;
+}

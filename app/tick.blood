@@ -50,3 +50,14 @@ priv fn update_controls_visible(mut s: PlayerState) -> bool needs { KinetoWinSys
     s.controls_visible = visible
     changed
 }
+
+/// Closes the settings or subtitles menu once it has not been used for a while. Returns whether it closed.
+priv fn close_idle_menu(mut s: PlayerState) -> bool needs { KinetoWinSys } {
+    if !panel_shown(s) || !is_menu_tab(s.drawer_tab) { return false }
+    let now = KinetoWinSys.now_ms()
+    let idle = KinetoWinSys.right_edge_idle_ms(panel_width(s.layout, true))
+    if idle >= 0 { s.panel_touched_ms = std.num.max(s.panel_touched_ms, now.saturating_sub(idle.to_u64())) }
+    if !should_close_menu(s, now) { return false }
+    close_menu(mut s)
+    true
+}

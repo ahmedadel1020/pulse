@@ -68,4 +68,6 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         s.last_activity_ms = 0
         let _ = KinetoWinSys.poll_cursor_moved()
     }
+    // At the end, because a file dialog may have been open for a while.
+    s.panel_touched_ms = KinetoWinSys.now_ms()
 }

@@ -41,6 +41,11 @@ pub struct PlayerState {
     pub playlist_open: bool = true
     /// The side panel in fullscreen. Starts closed each time and leaves `playlist_open` alone.
     pub fullscreen_panel: bool = false
+    /// What a menu tab replaced: the last other tab, and whether the panel was open on it.
+    pub tab_before_menu: DrawerTab = .Queue
+    pub panel_before_menu: bool = false
+    /// When the side panel was last used, on the system clock.
+    pub panel_touched_ms: u64 = 0
     pub drawer_tab: DrawerTab = .Queue
     pub layout: UiLayout = .Obsidian
     pub accent: AccentColor = .Crimson
@@ -129,6 +134,36 @@ pub fn panel_shown(s: PlayerState) -> bool { if s.fullscreen { s.fullscreen_pane
 
 pub fn show_panel(mut s: PlayerState, show: bool) {
     if s.fullscreen { s.fullscreen_panel = show } else { s.playlist_open = show }
+}
+
+/// Whether `tab` is a menu that closes by itself, unlike the queue and other tabs that are kept open.
+pub fn is_menu_tab(tab: DrawerTab) -> bool { tab == .Subtitles || tab == .Look }
+
+pub fn open_panel_tab(mut s: PlayerState, tab: DrawerTab) {
+    if !is_menu_tab(s.drawer_tab) { s.tab_before_menu = s.drawer_tab }
+    if !(panel_shown(s) && is_menu_tab(s.drawer_tab)) { s.panel_before_menu = panel_shown(s) }
+    show_panel(mut s, true)
+    s.drawer_tab = tab
+}
+
+/// Closes the side panel. It opens on the queue or another kept tab the next time, not on a menu.
+pub fn hide_panel(mut s: PlayerState) {
+    show_panel(mut s, false)
+    if is_menu_tab(s.drawer_tab) { s.drawer_tab = s.tab_before_menu }
+}
+
+/// Closes an open menu and brings back the tab that it replaced.
+pub fn close_menu(mut s: PlayerState) {
+    if !panel_shown(s) || !is_menu_tab(s.drawer_tab) { return }
+    let back = s.panel_before_menu
+    hide_panel(mut s)
+    show_panel(mut s, back)
+}
+
+pub const MENU_CLOSE_AFTER_MS: u64 = 5000
+
+pub fn should_close_menu(s: PlayerState, now_ms: u64) -> bool {
+    panel_shown(s) && is_menu_tab(s.drawer_tab) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
 }
 
 /// The subtitle lines to show now, with the delay applied.

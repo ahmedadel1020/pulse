@@ -52,6 +52,7 @@ pub fn main() -> u8 {
                             dispatch_native(mut s, move kmsg)
                             r.invalidate_all()
                         }
+                        if close_idle_menu(mut s) { r.invalidate_all() }
                         if update_controls_visible(mut s) { r.invalidate_all() }
                         if s.status == .Playing {
                             advance_playback(mut s)
