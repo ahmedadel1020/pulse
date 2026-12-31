@@ -25,7 +25,7 @@ pub fn pick_native_folder() -> Option<str> needs { KinetoWinSys } {
     .Some(path)
 }
 
-/// Read a small UTF-8 file (e.g. `.srt`/`.vtt` subtitles) via Win32 Unicode API.
+/// Read a small text file such as subtitles as UTF-8. UTF-16 and older Windows code pages are converted.
 pub fn read_text_native(path: str) -> Option<str> needs { KinetoWinSys } {
     let pbytes = std.bytes.of_str(path)
     let cap: u64 = 2097152
@@ -50,6 +50,12 @@ pub fn write_text_native(path: str, content: str) -> bool needs { KinetoWinSys }
 pub fn set_native_video_title(title: str) needs { KinetoWinSys } {
     let bytes = std.bytes.of_str(title)
     KinetoWinSys.set_video_title(bytes.view_of())
+}
+
+/// Set how the overlay draws subtitles. Cheap when nothing changed.
+pub fn sync_native_subtitle_style(style: SubtitleStyle) needs { KinetoWinSys } {
+    let font = std.bytes.of_str(style.font)
+    KinetoWinSys.set_subtitle_style(font.view_of(), std.f32.round(style.size).to_i32(), std.f32.round(style.position).to_i32())
 }
 
 /// Push the active subtitle line to the Win32 video subtitle overlay strip.

@@ -38,8 +38,9 @@ pub fn speed_button(mut v: ui.View<Msg>, s: PlayerState, face: u8, boxed: bool) 
     v.describe_label("Playback speed $label")
 }
 
+/// Opens the subtitles panel; bright while subtitles are on.
 pub fn cc_button(mut v: ui.View<Msg>, s: PlayerState) {
-    icon_button(mut v, "btn_subs", ICON_CC, if s.subtitles_enabled { "Hide subtitles" } else { "Show subtitles" }, 30.0, 15.0, if s.subtitles_enabled { INK } else { 0x5c5c60u32 }, Msg.ToggleSubtitles)
+    icon_button(mut v, "btn_subs", ICON_CC, "Subtitles", 30.0, 15.0, if s.subtitles_enabled { INK } else { 0x5c5c60u32 }, Msg.OpenSubtitles)
 }
 
 pub fn settings_button(mut v: ui.View<Msg>) {

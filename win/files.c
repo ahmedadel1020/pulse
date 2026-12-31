@@ -13,7 +13,7 @@ int32_t kineto_pick_file(int32_t mode, uint8_t *out_ptr, size_t out_cap) {
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = 2048;
     if (mode == 1) {
-        ofn.lpstrFilter = L"Subtitles (*.srt;*.vtt)\0*.srt;*.vtt\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFilter = L"Subtitles (*.srt;*.vtt;*.ass;*.ssa)\0*.srt;*.vtt;*.ass;*.ssa\0All Files (*.*)\0*.*\0";
         ofn.lpstrTitle = L"Load Subtitle File";
     } else {
         ofn.lpstrFilter =
@@ -50,6 +50,22 @@ int32_t kineto_pick_folder(uint8_t *out_ptr, size_t out_cap) {
     return kw_wide_to_utf8(path_buf, out_ptr, out_cap);
 }
 
+// Guesses the code page of text that is not UTF-8.
+static UINT guess_code_page(const uint8_t *text, size_t len) {
+    size_t letters = 0, alef = 0, run = 0, longest = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] < 0xC0) { run = 0; continue; }
+        letters++;
+        if (text[i] == 0xC7) alef++;
+        if (++run > longest) longest = run;
+    }
+    // Western languages have accented letters only one or two at a time.
+    if (longest < 4) return 1252;
+    // 0xC7 is alef in Arabic, its most common letter, and a rare capital in Cyrillic.
+    return alef * 20 > letters ? 1256 : 1251;
+}
+
+// Reads a whole text file as UTF-8, converting UTF-16 and older Windows code pages.
 int32_t kineto_read_text_file(const uint8_t *path_ptr, size_t path_len, uint8_t *out_ptr, size_t out_cap) {
     if (!out_ptr || out_cap == 0) return -1;
     wchar_t wpath[2048];
@@ -60,7 +76,22 @@ int32_t kineto_read_text_file(const uint8_t *path_ptr, size_t path_len, uint8_t 
     BOOL ok = ReadFile(h, out_ptr, (DWORD)out_cap, &read, NULL);
     CloseHandle(h);
     if (!ok) return -4;
-    return (int32_t)read;
+    int utf16 = read >= 2 && out_ptr[0] == 0xFF && out_ptr[1] == 0xFE;
+    if (!utf16 && (read == 0 || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)out_ptr, (int)read, NULL, 0) > 0)) {
+        return (int32_t)read;
+    }
+    wchar_t *wide = (wchar_t *)malloc(((size_t)read + 1) * sizeof(wchar_t));
+    if (!wide) return -5;
+    int count;
+    if (utf16) {
+        count = (int)(read / 2) - 1;
+        memcpy(wide, out_ptr + 2, (size_t)count * sizeof(wchar_t));
+    } else {
+        count = MultiByteToWideChar(guess_code_page(out_ptr, read), 0, (const char *)out_ptr, (int)read, wide, (int)read);
+    }
+    int written = count > 0 ? WideCharToMultiByte(CP_UTF8, 0, wide, count, (char *)out_ptr, (int)out_cap, NULL, NULL) : 0;
+    free(wide);
+    return written > 0 ? written : -6;
 }
 
 int32_t kineto_write_text_file(const uint8_t *path_ptr, size_t path_len, const uint8_t *data_ptr, size_t data_len) {

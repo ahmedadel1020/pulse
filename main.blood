@@ -6,6 +6,8 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, KinetoWinSys, MediaEngine.Windows, ui.WindowHost } {
         hydrate_state(mut s)
         defer {
+            // Slider changes are not saved while they are made.
+            persist_state_native(s)
             close_smear_audio(mut s.smear)
             KinetoWinSys.mf_shutdown()
         }
@@ -55,7 +57,12 @@ pub fn main() -> u8 {
                             advance_playback(mut s)
                             // Nothing else redraws the clock, seek bar, and level bars during playback.
                             if s.controls_visible { r.invalidate_all() }
+                        } else {
+                            // Notices and the style sample end while paused, too.
+                            push_overlay_subtitle(s)
                         }
+                        if pump_subtitle_scan(mut s) { r.invalidate_all() }
+                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else { 100 })
                         if s.fullscreen != native_fs {
                             let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN))
                             native_fs = s.fullscreen

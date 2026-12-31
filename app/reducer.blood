@@ -7,6 +7,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .SelectSubtitle(_) => {}
         .SyncClock => {
             let live_pos = MediaEngine.position_ms()
             let live_dur = MediaEngine.duration_ms()
@@ -180,18 +181,29 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .ToggleSubtitles => {
             s.subtitles_enabled = !s.subtitles_enabled
         }
-        .OpenSettings => {
-            if s.fullscreen {
-                s.fullscreen = false
-                s.controls_visible = true
-            }
-            if s.playlist_open && s.drawer_tab == .Look {
-                s.playlist_open = false
-            } else {
-                s.playlist_open = true
-                s.drawer_tab = .Look
-            }
+        .HideSubtitles => {
+            s.subtitles_enabled = false
         }
+        .ShiftSubtitles(ms) => {
+            s.subtitle_delay_ms = clamp_subtitle_delay(s.subtitle_delay_ms + ms)
+        }
+        .ResetSubtitleDelay => {
+            s.subtitle_delay_ms = 0
+        }
+        .SetSubtitleFont(idx) => {
+            if idx < SUBTITLE_FONTS.len() { s.subtitle_style.font = SUBTITLE_FONTS[idx].clone() }
+        }
+        .SetSubtitleSize(size) => {
+            s.subtitle_style.size = clamp_subtitle_size(size)
+        }
+        .SetSubtitlePosition(position) => {
+            s.subtitle_style.position = clamp_subtitle_position(position)
+        }
+        .ResetSubtitleStyle => {
+            s.subtitle_style = SubtitleStyle {}
+        }
+        .OpenSubtitles => toggle_panel_tab(mut s, .Subtitles)
+        .OpenSettings => toggle_panel_tab(mut s, .Look)
         .SetLayout(lay) => {
             s.layout = lay
             s.status_message = "Theme: ${layout_name(lay)}"
@@ -230,6 +242,15 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
     }
 }
 
+/// Opens the side panel on `tab`, or closes it when it already shows it. Fullscreen has no panel, so it ends.
+priv fn toggle_panel_tab(mut s: PlayerState, tab: DrawerTab) {
+    let was_fullscreen = s.fullscreen
+    s.fullscreen = false
+    if was_fullscreen { s.controls_visible = true }
+    s.playlist_open = was_fullscreen || !s.playlist_open || s.drawer_tab != tab
+    s.drawer_tab = tab
+}
+
 /// Loads queue entry `idx` and starts it when it opens.
 priv fn play_track_at(mut s: PlayerState, idx: u64) needs { MediaEngine } {
     if load_track_at(mut s, idx) {
@@ -245,6 +266,7 @@ priv fn clear_playback(mut s: PlayerState) {
     s.status = .Stopped
     s.position_ms = 0
     s.duration_ms = 0
+    clear_subtitles(mut s)
 }
 
 /// Keeps entry `idx` selected but stopped, with `message` saying why it did not open.

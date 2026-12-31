@@ -14,6 +14,7 @@ pub enum DrawerTab {
     Queue
     Equalizer
     Color
+    Subtitles
     Look
     Recent
 }
@@ -45,6 +46,18 @@ pub struct PlayerState {
     pub subtitle_cues: Vec<SubtitleCue> = []
     /// The media file that `subtitle_cues` were looked up for.
     pub subtitles_for: str = ""
+    /// Subtitle files and embedded tracks to choose from, and the chosen one.
+    pub subtitle_tracks: Vec<SubtitleTrack> = []
+    pub subtitle_track: Option<u64> = .None
+    /// Embedded tracks that cannot be shown.
+    pub subtitles_unsupported: u64 = 0
+    /// Reads the chosen embedded track of an MKV bit by bit.
+    pub subtitle_scan: TitleScan = TitleScan {}
+    /// Above zero, subtitles show later. Kept only for the current file.
+    pub subtitle_delay_ms: i64 = 0
+    pub subtitle_style: SubtitleStyle = SubtitleStyle {}
+    /// A sample line shows until then, so that style changes can be seen between lines.
+    pub subtitle_preview_until_ms: u64 = 0
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
     pub recent: Vec<str> = []
@@ -109,6 +122,25 @@ pub fn current_track(s: PlayerState) -> Option<Track> {
     s.queue.get_cloned(idx)
 }
 
+/// The subtitle lines to show now, with the delay applied.
+pub fn visible_subtitle(s: PlayerState) -> Option<str> {
+    if !s.subtitles_enabled { return .None }
+    let at = s.position_ms.to_i64() - s.subtitle_delay_ms
+    if at < 0 { return .None }
+    active_cue_text(s.subtitle_cues.view_of(), at.to_u64())
+}
+
+/// Forgets the subtitles of the current file and their delay.
+pub fn clear_subtitles(mut s: PlayerState) {
+    s.subtitles_for = ""
+    s.subtitle_cues = []
+    s.subtitle_tracks = []
+    s.subtitle_track = .None
+    s.subtitles_unsupported = 0
+    s.subtitle_scan = TitleScan {}
+    s.subtitle_delay_ms = 0
+}
+
 @derive(std.Json)
 pub struct PersistedState {
     pub volume: f32 = 0.85
@@ -118,6 +150,7 @@ pub struct PersistedState {
     pub repeat: str = "off"
     pub playlist_open: bool = true
     pub subtitles_enabled: bool = true
+    pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     pub layout: str = "obsidian"
     pub accent: str = "crimson"
     pub eq: EqBands = EqBands {}
@@ -136,6 +169,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         repeat: repeat_tag(s.repeat)
         playlist_open: s.playlist_open
         subtitles_enabled: s.subtitles_enabled
+        subtitle_style: valid_subtitle_style(s.subtitle_style)
         layout: layout_tag(s.layout)
         accent: accent_tag(s.accent)
         eq: s.eq
@@ -155,6 +189,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.repeat = parse_repeat_mode(saved.repeat)
     s.playlist_open = saved.playlist_open
     s.subtitles_enabled = saved.subtitles_enabled
+    s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)
     s.eq = saved.eq

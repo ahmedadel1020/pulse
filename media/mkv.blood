@@ -1,4 +1,4 @@
-/// MKV/WebM probing, embedded subtitles, and block parsing on top of the vendored `mkv` package.
+/// MKV/WebM probing and block parsing on top of the vendored `mkv` package.
 namespace kineto
 
 pub fn smear_codec_label(c: mkv.Codec) -> str {
@@ -55,46 +55,6 @@ pub fn probe_mkv_summary(path: str) -> Option<str> needs { std.sys.Fs } {
     defer std.sys.Fs.close_quiet(move fd)
     let f = mkv.File.read_headers(fd) catch { _ => return .None }
     .Some(describe_mkv_file(f))
-}
-
-/// Safety cap: never scan full clusters of multi-gigabyte 4K MKV files on the UI thread.
-pub const MAX_INLINE_MKV_SUB_BYTES: u64 = 104857600
-
-/// Extract the first embedded text subtitle track (SRT / WebVTT / ASS / SSA) from an MKV/WebM file.
-/// Skips files larger than `MAX_INLINE_MKV_SUB_BYTES` so opening multi-GB 4K movies never freezes the PC.
-pub fn extract_mkv_subtitles(path: str) -> Vec<SubtitleCue> needs { std.sys.Fs } {
-    let out: Vec<SubtitleCue> = []
-    if !is_mkv_or_webm(path) {
-        return out
-    }
-    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
-    defer std.sys.Fs.close_quiet(move fd)
-    let file_size = std.sys.Fs.size(fd) catch { _ => return out }
-    if file_size > MAX_INLINE_MKV_SUB_BYTES {
-        return out
-    }
-    let f = mkv.File.read(fd, .Titles) catch { _ => return out }
-    let sub_idx: Option<u64> = .None
-    for i in 0..f.tracks.len() {
-        if mkv.is_text(f.tracks[i]) {
-            sub_idx = .Some(i)
-            break
-        }
-    }
-    let .Some(idx) = sub_idx else { return out }
-    let script = f.script(idx, 0) catch { _ => return out }
-    for i in 0..script.cues.len() {
-        let c = script.cues[i]
-        if c.silent || c.text.trim().is_empty() { continue }
-        let start_ms: u64 = if c.from > 0 { (c.from / 1_000_000).to_u64() } else { 0 }
-        let end_ms: u64 = if c.to > c.from { (c.to / 1_000_000).to_u64() } else { start_ms + 3000 }
-        out.push(SubtitleCue {
-            start_ms
-            end_ms
-            text: c.text.trim().clone()
-        })
-    }
-    out
 }
 
 /// Scan forward inside `buf` for the 4-byte Matroska Cluster ID (`1F 43 B6 75`).

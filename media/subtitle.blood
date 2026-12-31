@@ -1,5 +1,8 @@
-/// External `.srt` and `.vtt` subtitle parser and cue lookup.
+/// Parses `.srt`, `.vtt`, and `.ass` / `.ssa` subtitles, removes their markup, and looks up lines by time.
 namespace kineto
+
+/// Most lines shown at once; styled ASS files can stack dozens for effects.
+const MAX_SHOWN_CUES: u64 = 4
 
 @derive(Eq, Show)
 pub struct SubtitleCue {
@@ -97,7 +100,8 @@ priv fn parse_cues(text: str, format: CueFormat) -> Vec<SubtitleCue> {
         } else if parse_timing_line(line) is .Some((start_ms, end_ms)) {
             let body = take_block(lines.view_of(), mut idx)
             if body.len() > 0 {
-                cues.push(SubtitleCue { start_ms, end_ms, text: std.text.join(body, "\n") })
+                let text = plain_title(std.text.join(body, "\n"), if format == .Vtt { .Vtt } else { .Srt })
+                if !text.is_empty() { cues.push(SubtitleCue { start_ms, end_ms, text }) }
             }
         }
     }
@@ -121,17 +125,83 @@ pub fn parse_subtitles(path: str, text: str) -> Vec<SubtitleCue> {
     if lower.ends_with(".vtt") {
         return parse_vtt(text)
     }
+    if subs.is_ass(text) {
+        return parse_ass(text)
+    }
     parse_srt(text)
 }
 
-pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
-    for i in 0..cues.len() {
-        let c = cues[i]
-        if pos_ms >= c.start_ms && pos_ms < c.end_ms {
-            return .Some(c.text.clone())
+pub fn parse_ass(text: str) -> Vec<SubtitleCue> {
+    let out: Vec<SubtitleCue> = []
+    let script = subs.read_ass(text) catch { _ => return out }
+    let styles = subs.read_styles(script)
+    for i in 0..script.cues.len() {
+        let c = script.cues[i]
+        if c.silent || c.from < 0 || c.to <= c.from { continue }
+        let line = rich_text(subs.rich_from_ass(c, styles))
+        if line.is_empty() { continue }
+        out.push(SubtitleCue { start_ms: (c.from / subs.MS).to_u64(), end_ms: (c.to / subs.MS).to_u64(), text: line })
+    }
+    out
+}
+
+/// How a line of an embedded track is written.
+@derive(Copy, Eq, Show)
+pub enum TitleForm {
+    Srt
+    Vtt
+    /// WebVTT as old WebM files have it: an identifier and the settings on two lines before the text.
+    OldVtt
+    /// The fields of an ASS line without its times, separated by commas.
+    Ass
+}
+
+/// How the MKV codec `codec_id` writes its lines.
+pub fn title_form(codec_id: str) -> TitleForm {
+    if codec_id.ends_with("ASS") || codec_id.ends_with("SSA") { return .Ass }
+    if codec_id.starts_with("D_WEBVTT") { return .OldVtt }
+    if codec_id == "S_TEXT/WEBVTT" { .Vtt } else { .Srt }
+}
+
+/// The words of a subtitle line without markup such as `<i>` or `{\an8}`.
+pub fn plain_title(raw: str, form: TitleForm) -> str {
+    match form {
+        .Srt => rich_text(subs.rich_from_srt(subs.Cue { text: raw.clone() }))
+        .Vtt => rich_text(subs.rich_from_vtt(subs.Cue { text: raw.clone() }))
+        .OldVtt => {
+            let lines = raw.split("\n")
+            if lines.len() < 3 { return "" }
+            plain_title(std.text.join(lines.slice(2, lines.len()), "\n"), .Vtt)
+        }
+        .Ass => {
+            // ReadOrder, then Layer, Style, Name, MarginL, MarginR, MarginV and Effect, then the text.
+            let from: u64 = 0
+            let fields_at: u64 = 0
+            for i in 0..8 {
+                from = (raw.find_from(",", from) catch { _ => return "" }) + 1
+                if i == 0 { fields_at = from }
+            }
+            let line = subs.Cue { settings: raw[fields_at..from - 1].clone(), text: raw[from..raw.len()].clone() }
+            rich_text(subs.rich_from_ass(line, subs.read_styles(subs.Script { format: .Ass })))
         }
     }
-    .None
+}
+
+priv fn rich_text(r: subs.Rich) -> str {
+    let text = r.text.to_str() ?? ""
+    text.trim().clone()
+}
+
+/// The lines shown at `pos_ms`, one below the other when several overlap.
+pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
+    let shown: Vec<str> = []
+    for i in 0..cues.len() {
+        let c = cues[i]
+        if pos_ms < c.start_ms || pos_ms >= c.end_ms || shown.contains(c.text) { continue }
+        shown.push(c.text.clone())
+        if shown.len() == MAX_SHOWN_CUES { break }
+    }
+    if shown.len() == 0 { .None } else { .Some(std.text.join(shown, "\n")) }
 }
 
 pub fn sample_subtitle_cues() -> Vec<SubtitleCue> {

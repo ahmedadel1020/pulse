@@ -38,10 +38,8 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
             let note = fit_text(mut v, s.status_message, 12.0, ui.FACE_REGULAR, 480.0)
             put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
         }
-        if s.subtitles_enabled {
-            if active_cue_text(s.subtitle_cues.view_of(), s.position_ms) is .Some(cue) {
-                put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)
-            }
+        if visible_subtitle(s) is .Some(cue) {
+            put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)
         }
     }
 }

@@ -1,0 +1,191 @@
+/// Lists the subtitle tracks inside a video file, and reads those of MP4 files.
+namespace kineto
+
+/// Where the lines of a track come from.
+@derive(Eq, Show)
+pub enum SubtitleSource {
+    /// A subtitle file on disk.
+    File(str)
+    /// A track of the open MKV/WebM, by its number.
+    Mkv(u64)
+    /// A track of the open MP4, by its place in the list of tracks.
+    Mp4(u64)
+}
+
+pub struct SubtitleTrack {
+    pub label: str
+    /// Short format name, such as "SRT".
+    pub format: str
+    pub source: SubtitleSource
+    /// The file asks for this track to be shown.
+    pub main: bool = false
+    /// Holds only signs and foreign speech.
+    pub forced: bool = false
+}
+
+/// The tracks inside one file.
+pub struct EmbeddedSubtitles {
+    pub tracks: Vec<SubtitleTrack> = []
+    /// Tracks made of pictures or in a format that cannot be shown.
+    pub unsupported: u64 = 0
+}
+
+pub fn list_embedded_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } {
+    if is_mkv_or_webm(path) { return list_mkv_subtitles(path) }
+    if is_mp4(path) { return list_mp4_subtitles(path) }
+    EmbeddedSubtitles {}
+}
+
+/// The track to show first: the one the file prefers, or else the first with all lines.
+pub fn default_subtitle(tracks: [SubtitleTrack]) -> Option<u64> {
+    let full: Option<u64> = .None
+    for i in 0..tracks.len() {
+        if tracks[i].forced { continue }
+        if tracks[i].main { return .Some(i) }
+        if full is .None { full = .Some(i) }
+    }
+    if full is .None && tracks.len() > 0 { .Some(0) } else { full }
+}
+
+priv fn is_mp4(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".mp4") || lower.ends_with(".m4v") || lower.ends_with(".mov")
+}
+
+priv fn list_mkv_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } {
+    let out = EmbeddedSubtitles {}
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
+    defer std.sys.Fs.close_quiet(move fd)
+    let f = mkv.File.read_headers(fd) catch { _ => return out }
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if !mkv.is_text(t) || t.closed != "" {
+            if t.codec_id.starts_with("S_") { out.unsupported += 1 }
+            continue
+        }
+        out.tracks.push(SubtitleTrack {
+            label: track_label(t.language, t.name, out.tracks.len() + 1)
+            format: match title_form(t.codec_id) { .Srt => "SRT", .Ass => "ASS", .Vtt | .OldVtt => "VTT" }
+            source: .Mkv(t.number)
+            main: t.main
+            forced: t.forced
+        })
+    }
+    out
+}
+
+priv fn list_mp4_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } {
+    let out = EmbeddedSubtitles {}
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
+    defer std.sys.Fs.close_quiet(move fd)
+    let m = mp4.Movie.read(fd) catch { _ => return out }
+    for i in 0..m.tracks.len() {
+        let t = m.tracks[i]
+        // Tracks in the format "text" are chapter names.
+        if !mp4.is_subtitle(t.handler) || t.format == mp4.tag("text") { continue }
+        if t.format != mp4.tag("tx3g") {
+            out.unsupported += 1
+            continue
+        }
+        out.tracks.push(SubtitleTrack {
+            label: track_label(unpack_language(t.language), "", out.tracks.len() + 1)
+            format: "TX3G"
+            source: .Mp4(i)
+        })
+    }
+    out
+}
+
+/// All lines of text track `index` of an MP4 file.
+pub fn read_mp4_subtitles(path: str, index: u64) -> Vec<SubtitleCue> needs { std.sys.Fs } {
+    let out: Vec<SubtitleCue> = []
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
+    defer std.sys.Fs.close_quiet(move fd)
+    let m = mp4.Movie.read(fd) catch { _ => return out }
+    if index >= m.tracks.len() || m.tracks[index].timescale == 0 { return out }
+    let scale = m.tracks[index].timescale
+    let samples = mp4.Samples.new(index)
+    let entry = subs.read_entry([])
+    loop {
+        let next = samples.next(m) catch { _ => break }
+        let .Some(p) = next else { break }
+        // Two bytes are a pause between lines.
+        if p.size <= 2 || p.size > MAX_TITLE_BYTES || p.pts < 0 { continue }
+        let buf = std.bytes.Bytes.with_capacity(p.size)
+        let _ = std.sys.Fs.read_at(fd, p.pos, p.size, mut buf) catch { _ => break }
+        let forced = false
+        let text = rich_text(subs.rich_from_tx3g(buf.view_of(), entry, mut forced))
+        if text.is_empty() { continue }
+        let start_ms = p.pts.to_u64() * 1000 / scale
+        out.push(SubtitleCue { start_ms, end_ms: start_ms + p.duration * 1000 / scale, text })
+    }
+    out
+}
+
+/// Three letters of five bits each, as an MP4 stores them.
+priv fn unpack_language(packed: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for shift in [10u64, 5, 0] {
+        let letter = (packed >> shift) & 31
+        if letter == 0 || letter > 26 { return "und" }
+        out.push_byte((letter + 96).to_u8())
+    }
+    out.to_str() ?? "und"
+}
+
+/// "English", "English — SDH", or "Track 2" when the file says neither language nor name.
+pub fn track_label(language: str, name: str, number: u64) -> str {
+    let spoken = language_name(language)
+    let own = name.trim()
+    if spoken.is_empty() { return if own.is_empty() { "Track $number" } else { own.clone() } }
+    // Names often start with the language already.
+    if own.is_empty() { return spoken }
+    if std.text.ascii_lower_str(own).starts_with(std.text.ascii_lower_str(spoken)) { return own.clone() }
+    "$spoken — $own"
+}
+
+/// English name of a language code, the code itself when it is not known here, or nothing for "und".
+pub fn language_name(code: str) -> str {
+    let lower = std.text.ascii_lower_str(code)
+    // "en-US" and "en" name the same language.
+    let base = lower.split("-")[0].clone()
+    match base {
+        "" | "und" | "mis" | "zxx" | "mul" => ""
+        "ara" | "ar" => "Arabic"
+        "eng" | "en" => "English"
+        "fre" | "fra" | "fr" => "French"
+        "ger" | "deu" | "de" => "German"
+        "spa" | "es" => "Spanish"
+        "ita" | "it" => "Italian"
+        "por" | "pt" => "Portuguese"
+        "tur" | "tr" => "Turkish"
+        "rus" | "ru" => "Russian"
+        "ukr" | "uk" => "Ukrainian"
+        "jpn" | "ja" => "Japanese"
+        "kor" | "ko" => "Korean"
+        "chi" | "zho" | "zh" => "Chinese"
+        "hin" | "hi" => "Hindi"
+        "urd" | "ur" => "Urdu"
+        "per" | "fas" | "fa" => "Persian"
+        "heb" | "he" => "Hebrew"
+        "dut" | "nld" | "nl" => "Dutch"
+        "swe" | "sv" => "Swedish"
+        "nor" | "nob" | "no" | "nb" => "Norwegian"
+        "dan" | "da" => "Danish"
+        "fin" | "fi" => "Finnish"
+        "pol" | "pl" => "Polish"
+        "cze" | "ces" | "cs" => "Czech"
+        "slo" | "slk" | "sk" => "Slovak"
+        "hun" | "hu" => "Hungarian"
+        "rum" | "ron" | "ro" => "Romanian"
+        "bul" | "bg" => "Bulgarian"
+        "gre" | "ell" | "el" => "Greek"
+        "hrv" | "hr" => "Croatian"
+        "srp" | "sr" => "Serbian"
+        "ind" | "id" => "Indonesian"
+        "may" | "msa" | "ms" => "Malay"
+        "tha" | "th" => "Thai"
+        "vie" | "vi" => "Vietnamese"
+        _ => base
+    }
+}

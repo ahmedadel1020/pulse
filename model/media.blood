@@ -108,6 +108,8 @@ pub fn sibling_subtitle_paths(path: str) -> Vec<str> {
         "${stem}.en.vtt"
         "${path}.srt"
         "${path}.vtt"
+        "${stem}.ass"
+        "${stem}.ssa"
     ]
 }
 

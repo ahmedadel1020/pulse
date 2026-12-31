@@ -1,0 +1,47 @@
+/// How subtitles look and when they show: font, size, position, and delay.
+namespace kineto
+
+/// Fonts offered in the subtitle panel. All come with Windows.
+pub const SUBTITLE_FONTS: [str; 8] = ["Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana", "Times New Roman", "Georgia", "Consolas"]
+
+pub const SUBTITLE_SIZE_MIN: f32 = 14.0
+pub const SUBTITLE_SIZE_MAX: f32 = 72.0
+/// Longest delay in either direction.
+pub const SUBTITLE_DELAY_MAX_MS: i64 = 300000
+
+@derive(std.Json)
+pub struct SubtitleStyle {
+    pub font: str = "Segoe UI"
+    /// Letter height for a video 720 pixels tall. It grows and shrinks with the video.
+    pub size: f32 = 28.0
+    /// 0 is the bottom of the video, just above the controls, and 100 the top.
+    pub position: f32 = 0.0
+}
+
+/// `style` with every value inside what the panel offers.
+pub fn valid_subtitle_style(style: SubtitleStyle) -> SubtitleStyle {
+    let out = SubtitleStyle {}
+    for name in SUBTITLE_FONTS { if name == style.font { out.font = name.clone() } }
+    out.size = clamp_subtitle_size(style.size)
+    out.position = clamp_subtitle_position(style.position)
+    out
+}
+
+pub fn clamp_subtitle_size(size: f32) -> f32 { std.num.clamp(size, SUBTITLE_SIZE_MIN, SUBTITLE_SIZE_MAX) }
+
+pub fn clamp_subtitle_position(position: f32) -> f32 { std.num.clamp(position, 0.0, 100.0) }
+
+pub fn clamp_subtitle_delay(ms: i64) -> i64 { std.num.clamp(ms, -SUBTITLE_DELAY_MAX_MS, SUBTITLE_DELAY_MAX_MS) }
+
+/// A delay as seconds with a sign, such as "+1.5 s".
+pub fn format_delay(ms: i64) -> str {
+    let size = if ms < 0 { (-ms).to_u64() } else { ms.to_u64() }
+    let sign = if ms > 0 { "+" } else if ms < 0 { "−" } else { "" }
+    "$sign${size / 1000}.${size % 1000 / 100} s"
+}
+
+pub fn format_position(position: f32) -> str {
+    if position <= 0.0 { return "Bottom" }
+    if position >= 100.0 { return "Top" }
+    "${std.f32.round(position).to_u64()}%"
+}

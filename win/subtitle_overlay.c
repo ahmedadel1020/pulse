@@ -8,6 +8,50 @@ static void hide_subtitle(void) {
     kw_ctx.sub_rect_valid = 0;
 }
 
+// Space around the text for its outline.
+#define SUB_PAD_X 12
+#define SUB_PAD_Y 6
+
+// The subtitle font for a video `video_h` pixels tall. The caller deletes it.
+static HFONT create_subtitle_font(int video_h, int *out_px) {
+    int px = MulDiv(kw_ctx.sub_size > 0 ? kw_ctx.sub_size : 28, video_h, 720);
+    if (px < 12) px = 12;
+    *out_px = px;
+    return CreateFontW(
+        -px, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
+        kw_ctx.sub_font[0] ? kw_ctx.sub_font : L"Segoe UI"
+    );
+}
+
+// Text that starts with a right-to-left letter, such as Arabic, needs that reading order for its
+// punctuation to land on the correct side.
+static UINT subtitle_draw_flags(void) {
+    UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
+    for (const wchar_t *p = kw_ctx.sub_text; *p; p++) {
+        WORD type = 0;
+        if (!GetStringTypeW(CT_CTYPE2, p, 1, &type)) break;
+        if (type == C2_RIGHTTOLEFT) return flags | DT_RTLREADING;
+        if (type == C2_LEFTTORIGHT) break;
+    }
+    return flags;
+}
+
+// Height of the strip that holds the whole text in a video of the given height.
+static int measure_subtitle(int strip_w, int video_h) {
+    int px = 0;
+    RECT tr = { 0, 0, strip_w - SUB_PAD_X * 2, 0 };
+    HDC dc = GetDC(NULL);
+    HFONT font = create_subtitle_font(video_h, &px);
+    HGDIOBJ old = SelectObject(dc, font);
+    DrawTextW(dc, kw_ctx.sub_text, -1, &tr, subtitle_draw_flags() | DT_CALCRECT);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    ReleaseDC(NULL, dc);
+    return tr.bottom + SUB_PAD_Y * 2;
+}
+
 void kw_update_subtitle_overlay_bounds(int force_repaint) {
     if (!kw_ctx.video_hwnd || !kw_ctx.sub_hwnd) return;
     if (!IsWindowVisible(kw_ctx.video_hwnd) || kw_ctx.sub_text[0] == L'\0') {
@@ -27,12 +71,22 @@ void kw_update_subtitle_overlay_bounds(int force_repaint) {
         return;
     }
     int lift = MulDiv(kw_ctx.subtitle_lift, kw_window_dpi(kw_ctx.video_hwnd), 96);
-    int strip_h = 72;
-    if (strip_h > h / 3) strip_h = h / 3;
     int pad_x = 24;
     int x = tl.x + pad_x;
     int sw = w - pad_x * 2;
-    int y = br.y - strip_h - lift;
+    // Called on every pass of the event loop, so measure only what changed.
+    static int measured_w, measured_h, strip_h;
+    if (force_repaint || measured_w != sw || measured_h != h) {
+        strip_h = measure_subtitle(sw, h);
+        if (strip_h > h) strip_h = h;
+        measured_w = sw;
+        measured_h = h;
+        force_repaint = 1;
+    }
+    // Position 0 is just above the controls, 100 the top of the video.
+    int lowest = br.y - strip_h - lift;
+    int highest = tl.y + pad_x / 2;
+    int y = lowest - MulDiv(lowest - highest, kw_ctx.sub_position, 100);
     if (y < tl.y) y = tl.y;
     RECT target = { x, y, x + sw, y + strip_h };
     int moved = !kw_ctx.sub_rect_valid ||
@@ -73,27 +127,30 @@ static LRESULT CALLBACK kineto_sub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             DeleteObject(bg);
             if (kw_ctx.sub_text[0] != L'\0') {
                 SetBkMode(draw_dc, TRANSPARENT);
-                HFONT font = CreateFontW(
-                    -26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
-                );
+                RECT vrc = {0};
+                GetClientRect(kw_ctx.video_hwnd, &vrc);
+                int px = 0;
+                HFONT font = create_subtitle_font(vrc.bottom, &px);
+                UINT flags = subtitle_draw_flags();
                 HFONT old_font = font ? (HFONT)SelectObject(draw_dc, font) : NULL;
                 RECT tr = rc;
-                tr.left += 12;
-                tr.right -= 12;
-                tr.top += 4;
-                tr.bottom -= 4;
+                InflateRect(&tr, -SUB_PAD_X, -SUB_PAD_Y);
                 SetTextColor(draw_dc, RGB(0, 0, 0));
                 const int dx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
                 const int dy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
-                for (int i = 0; i < 8; i++) {
-                    RECT sr = tr;
-                    OffsetRect(&sr, dx[i], dy[i]);
-                    DrawTextW(draw_dc, kw_ctx.sub_text, -1, &sr, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+                // The outline grows with the letters.
+                int outline = px / 20;
+                if (outline < 1) outline = 1;
+                if (outline > SUB_PAD_Y) outline = SUB_PAD_Y;
+                for (int r = 1; r <= outline; r++) {
+                    for (int i = 0; i < 8; i++) {
+                        RECT sr = tr;
+                        OffsetRect(&sr, dx[i] * r, dy[i] * r);
+                        DrawTextW(draw_dc, kw_ctx.sub_text, -1, &sr, flags);
+                    }
                 }
                 SetTextColor(draw_dc, RGB(255, 255, 255));
-                DrawTextW(draw_dc, kw_ctx.sub_text, -1, &tr, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
+                DrawTextW(draw_dc, kw_ctx.sub_text, -1, &tr, flags);
                 if (old_font) SelectObject(draw_dc, old_font);
                 if (font) DeleteObject(font);
             }
@@ -139,6 +196,17 @@ void kw_ensure_subtitle_window(void) {
     if (kw_ctx.sub_hwnd) {
         SetLayeredWindowAttributes(kw_ctx.sub_hwnd, RGB(1, 2, 3), 255, LWA_COLORKEY);
     }
+}
+
+// `size` is the letter height for a video 720 pixels tall; `position` goes from 0 (bottom) to 100 (top).
+void kineto_set_subtitle_style(const uint8_t *font_ptr, size_t font_len, int32_t size, int32_t position) {
+    wchar_t font[LF_FACESIZE];
+    if (!kw_utf8_to_wide(font_ptr, font_len, font, LF_FACESIZE)) font[0] = L'\0';
+    if (size == kw_ctx.sub_size && position == kw_ctx.sub_position && wcscmp(font, kw_ctx.sub_font) == 0) return;
+    wcscpy_s(kw_ctx.sub_font, LF_FACESIZE, font);
+    kw_ctx.sub_size = size;
+    kw_ctx.sub_position = position;
+    kw_update_subtitle_overlay_bounds(1);
 }
 
 void kineto_set_subtitle_text(const uint8_t *text_ptr, size_t text_len) {

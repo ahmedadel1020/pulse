@@ -1,0 +1,74 @@
+/// Side panel subtitles tab: track list, file loading, delay, and text style.
+namespace kineto
+
+priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    heading(mut v, "sub_trk_hdr", "Track")
+    track_row(mut v, s, "sub_off", "Off", "", !s.subtitles_enabled, width, Msg.HideSubtitles)
+    for i in 0..s.subtitle_tracks.len() {
+        let t = s.subtitle_tracks[i]
+        track_row(mut v, s, "sub_trk_$i", t.label, t.format, s.subtitles_enabled && s.subtitle_track == .Some(i), width, Msg.SelectSubtitle(i))
+    }
+    if s.subtitle_scan.active {
+        put_text(mut v, "sub_busy", "Reading subtitles… ${title_scan_percent(s.subtitle_scan)}%", INK_MUTED, 11.0)
+    } else if s.subtitle_tracks.len() == 0 {
+        put_text(mut v, "sub_none", if current_track(s).is_some() { "No subtitles found for this file." } else { "Open a video to see its subtitles." }, INK_MUTED, 12.0)
+    }
+    if s.subtitles_unsupported > 0 {
+        let n = s.subtitles_unsupported
+        put_text(mut v, "sub_pics", if n == 1 { "1 picture-based track can't be shown." } else { "$n picture-based tracks can't be shown." }, INK_MUTED, 11.0)
+    }
+    chip_button(mut v, "sub_load", "Load subtitle file…", false, s.accent, width, Msg.OpenSubtitle)
+
+    let gap: f32 = 6.0
+    v.row("sub_delay_hdr", ui.Box { w: .Fixed { pt: width }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        heading(mut v, "name", "Delay")
+        put_text(mut v, "val", format_delay(s.subtitle_delay_ms), INK, 12.0, ui.FACE_MEDIUM)
+    }
+    let step_w = (width - gap * 3.0) * 0.25
+    v.row("sub_delay", ui.Box { w: .Fill, gap }) { mut v =>
+        chip_button(mut v, "back_far", "−0.5", false, s.accent, step_w, Msg.ShiftSubtitles(-500))
+        v.describe_label("Show subtitles half a second earlier")
+        chip_button(mut v, "back", "−0.1", false, s.accent, step_w, Msg.ShiftSubtitles(-100))
+        v.describe_label("Show subtitles a tenth of a second earlier")
+        chip_button(mut v, "on", "+0.1", false, s.accent, step_w, Msg.ShiftSubtitles(100))
+        v.describe_label("Show subtitles a tenth of a second later")
+        chip_button(mut v, "on_far", "+0.5", false, s.accent, step_w, Msg.ShiftSubtitles(500))
+        v.describe_label("Show subtitles half a second later")
+    }
+    put_text(mut v, "sub_delay_hint", "Use + when subtitles appear too early.", INK_MUTED, 11.0)
+    if s.subtitle_delay_ms != 0 { chip_button(mut v, "sub_delay_reset", "Reset delay", false, s.accent, 110.0, Msg.ResetSubtitleDelay) }
+
+    heading(mut v, "sub_font_hdr", "Font")
+    let half = (width - gap) * 0.5
+    for row in 0..SUBTITLE_FONTS.len() / 2 {
+        v.row("sub_fonts_$row", ui.Box { w: .Fill, gap }) { mut v =>
+            for i in row * 2..row * 2 + 2 {
+                chip_button(mut v, "font_$i", SUBTITLE_FONTS[i], s.subtitle_style.font == SUBTITLE_FONTS[i], s.accent, half, Msg.SetSubtitleFont(i))
+            }
+        }
+    }
+    let size = ui.kit.SliderSpec { min: SUBTITLE_SIZE_MIN, max: SUBTITLE_SIZE_MAX, step: 1.0, width }
+    adjust_slider(mut v, s, "sub_size", "Size", "${std.f32.round(s.subtitle_style.size).to_u64()}", s.subtitle_style.size, size, { x => Msg.SetSubtitleSize(x) })
+    let place = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width }
+    adjust_slider(mut v, s, "sub_pos", "Position", format_position(s.subtitle_style.position), s.subtitle_style.position, place, { x => Msg.SetSubtitlePosition(x) })
+    chip_button(mut v, "sub_style_reset", "Reset text style", false, s.accent, 130.0, Msg.ResetSubtitleStyle)
+}
+
+/// Selectable line of the track list, with the format at its right.
+priv fn track_row(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str, format: str, on: bool, width: f32, move msg: Msg) {
+    let card = v.style(ui.Style {
+        bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x0b0b0cu32) })
+        hover_bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x151517u32) })
+        border_w: 1.0
+        border: .Some(if on { rgb(accent_hex(s.accent), 0.85) } else { rgb(HAIRLINE) })
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    v.row(key, ui.Box { style: card, w: .Fixed { pt: width }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(if on { "$label, selected" } else { label })
+        let shown = fit_text(mut v, label, 12.0, ui.FACE_REGULAR, width - 70.0)
+        put_text(mut v, "name", shown, if on { INK } else { INK_SOFT }, 12.0)
+        put_text(mut v, "format", format, INK_MUTED, 10.0)
+    }
+}
