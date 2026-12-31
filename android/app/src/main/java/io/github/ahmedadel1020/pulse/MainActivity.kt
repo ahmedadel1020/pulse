@@ -193,11 +193,20 @@ class MainActivity : Activity() {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "Video"
     }
 
+    /** The same for a file however it was opened: each app that opens it here gives it another address. */
+    private fun id(uri: Uri, name: String): String {
+        val size = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0 } ?: 0
+        } catch (_: Exception) { 0L }
+        return if (size > 0) "$name|$size" else uri.toString()
+    }
+
     private fun open(uris: List<Uri>, play: Boolean) {
         savePosition()
         renderers.delayMs = 0
         val items = uris.map {
-            MediaItem.Builder().setUri(it).setMediaId(it.toString()).setMediaMetadata(MediaMetadata.Builder().setTitle(name(it)).build()).build()
+            val name = name(it)
+            MediaItem.Builder().setUri(it).setMediaId(id(it, name)).setMediaMetadata(MediaMetadata.Builder().setTitle(name).build()).build()
         }
         player.setMediaItems(items, 0, store.position(items[0].mediaId))
         player.prepare()
@@ -350,7 +359,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(9), dp(14), dp(9))
             visibility = View.GONE
         }
-        root.addView(notice, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(84) })
+        root.addView(notice, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
         panelBody = column().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
         // Every touch in the panel starts the five seconds again.
@@ -378,6 +387,7 @@ class MainActivity : Activity() {
             } else @Suppress("DEPRECATION") intArrayOf(insets.stableInsetLeft, insets.stableInsetTop, insets.stableInsetRight, insets.stableInsetBottom)
             top.setPadding(dp(16) + edge[0], dp(8) + edge[1], dp(8) + edge[2], dp(20))
             bottom.setPadding(dp(8) + edge[0], dp(20), dp(8) + edge[2], dp(8) + edge[3])
+            notice.layoutParams = (notice.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(64) + edge[1] }
             panelBody.setPadding(dp(18), dp(18) + edge[1], dp(18) + edge[2], dp(18) + edge[3])
             insets
         }
@@ -399,7 +409,7 @@ class MainActivity : Activity() {
         val item = player.currentMediaItem
         title.text = item?.mediaMetadata?.title ?: "Pulse"
         home.visibility = if (item == null) View.VISIBLE else View.GONE
-        if (item != null) { store.lastUri = item.mediaId; store.lastTitle = title.text.toString() }
+        item?.localConfiguration?.let { store.lastUri = it.uri.toString() }
         showTime()
     }
 

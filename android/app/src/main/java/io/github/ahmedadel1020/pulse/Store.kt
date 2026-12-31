@@ -10,9 +10,6 @@ class Store(context: Context) {
     var lastUri: String
         get() = prefs.getString("last_uri", "")!!
         set(v) = prefs.edit().putString("last_uri", v).apply()
-    var lastTitle: String
-        get() = prefs.getString("last_title", "")!!
-        set(v) = prefs.edit().putString("last_title", v).apply()
     var accent: Int
         get() = prefs.getInt("accent", 0)
         set(v) = prefs.edit().putInt("accent", v).apply()
@@ -28,13 +25,13 @@ class Store(context: Context) {
 
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 
-    fun position(uri: String) = resume().optLong(uri, 0)
+    fun position(id: String) = resume().optLong(id, 0)
 
     /** Zero forgets the file. The files left longest ago go first when there are many. */
-    fun setPosition(uri: String, ms: Long) {
+    fun setPosition(id: String, ms: Long) {
         val all = resume()
-        all.remove(uri)
-        if (ms > 0) all.put(uri, ms)
+        all.remove(id)
+        if (ms > 0) all.put(id, ms)
         while (all.length() > 100) all.remove(all.keys().next())
         prefs.edit().putString("resume", all.toString()).apply()
     }
