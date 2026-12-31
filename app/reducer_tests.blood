@@ -1,9 +1,40 @@
 /// Playback reducer.
 namespace kineto
 
+priv fn sample_tracks() -> Vec<Track> {
+    [
+        Track {
+            path: "C:\\Media\\Demo\\night_drive.mp4"
+            title: "night_drive.mp4"
+            kind: "video"
+            duration_ms: 215000
+        }
+        Track {
+            path: "C:\\Media\\Demo\\ambient_pulse.flac"
+            title: "ambient_pulse.flac"
+            kind: "audio"
+            duration_ms: 184000
+        }
+        Track {
+            path: "C:\\Media\\Demo\\studio_session.mkv"
+            title: "studio_session.mkv"
+            kind: "video"
+            duration_ms: 342000
+        }
+    ]
+}
+
+priv fn demo_state() -> PlayerState {
+    let s = initial_state()
+    s.queue = sample_tracks()
+    select_unopened(mut s, 0)
+    s.position_ms = 2500
+    s
+}
+
 test "playback reducer controls queue eq and color" {
     provide { MediaEngine.Memory } {
-        let s = initial_state()
+        let s = demo_state()
         apply_msg(mut s, Msg.TogglePlay)
         assert s.status == .Playing
         apply_msg(mut s, Msg.StepFrame(1))
@@ -26,7 +57,7 @@ test "playback reducer controls queue eq and color" {
 
 test "loading a track ends the fallback and asks for a new one only when refused" {
     provide { MediaEngine.Memory } {
-        let s = initial_state()
+        let s = demo_state()
         // The memory engine refuses an empty path.
         s.queue[1].path = ""
         s.smear = SmearSession { active: true }
@@ -106,5 +137,47 @@ test "repeat and shuffle decide what follows a finished track" {
         s.shuffle = true
         apply_msg(mut s, Msg.TrackEnded)
         assert s.current_index != .Some(0) && s.status == .Playing
+    }
+}
+
+test "the first start has an empty queue and later ones have the last file where it stopped" {
+    provide { MediaEngine.Memory } {
+        let first = initial_state()
+        apply_persisted(mut first, PersistedState {})
+        assert first.queue.len() == 0 && current_track(first).is_none() && first.recent.len() == 0
+        apply_msg(mut first, Msg.TogglePlay)
+        assert first.status != .Playing
+
+        let s = three_tracks()
+        apply_msg(mut s, Msg.SelectTrack(1))
+        // Closed while it plays, without pausing first.
+        s.position_ms = 42000
+        let next = initial_state()
+        apply_persisted(mut next, to_persisted(s))
+        assert next.queue.len() == 1 && next.queue[0].path == "C:\\Media\\b.mp4"
+        assert next.position_ms == 42000 && next.duration_ms == 215000
+        assert next.status == .Paused && !next.track_open
+        apply_msg(mut next, Msg.TogglePlay)
+        assert next.status == .Playing && next.position_ms == 42000
+
+        // Stop goes to the start but does not forget the position, also when pressed twice.
+        apply_msg(mut next, Msg.Stop)
+        apply_msg(mut next, Msg.Stop)
+        let last = initial_state()
+        apply_persisted(mut last, to_persisted(next))
+        assert last.position_ms == 42000
+    }
+}
+
+test "removing the playing file does not give its position to the next one" {
+    provide { MediaEngine.Memory } {
+        let s = three_tracks()
+        apply_msg(mut s, Msg.SelectTrack(0))
+        s.position_ms = 42000
+        apply_msg(mut s, Msg.RemoveTrack(0))
+        assert s.queue[0].title == "b.mp4" && s.position_ms == 0 && s.status == .Paused
+        assert find_resume_ms(s.resume.view_of(), "C:\\Media\\a.mp4") == 42000
+        apply_msg(mut s, Msg.ClearQueue)
+        assert to_persisted(s).queue.len() == 0
     }
 }

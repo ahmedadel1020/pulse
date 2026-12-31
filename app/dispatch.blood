@@ -7,7 +7,10 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         return
     }
     let is_fullscreen_enter = false
-    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetVideoParam(_, _)
+    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_)
+    if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .ResetSubtitleStyle {
+        s.subtitle_preview_until_ms = KinetoWinSys.now_ms() + 2500
+    }
     s.last_activity_ms = KinetoWinSys.now_ms()
     if !(msg is .ToggleFullscreen) {
         s.controls_visible = true
@@ -28,13 +31,13 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             }
         }
         .OpenSubtitle => {
-            if pick_native_file(1) is .Some(path) {
-                if !try_load_subtitle_native(mut s, path) {
-                    s.status_message = "No valid cues found in ${file_title(path)}"
-                } else {
-                    push_overlay_subtitle(s)
-                }
-            }
+            open_subtitle_file(mut s)
+            push_overlay_subtitle(s)
+        }
+        .SelectSubtitle(idx) => {
+            select_subtitle(mut s, idx)
+            push_overlay_subtitle(s)
+            persist_state_native(s)
         }
         other => {
             let was_fs = s.fullscreen
@@ -43,6 +46,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed
             apply_msg(mut s, move other)
             settle_fallback(mut s)
+            if panel_shown(s) && s.drawer_tab == .Subtitles { ensure_subtitles_listed(mut s) }
             if s.smear.active && (moved || (restarted && s.smear.companion)) {
                 resync_smear(mut s.smear, s.position_ms)
             }
@@ -64,4 +68,6 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         s.last_activity_ms = 0
         let _ = KinetoWinSys.poll_cursor_moved()
     }
+    // At the end, because a file dialog may have been open for a while.
+    s.panel_touched_ms = KinetoWinSys.now_ms()
 }

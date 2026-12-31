@@ -14,6 +14,7 @@ pub enum DrawerTab {
     Queue
     Equalizer
     Color
+    Subtitles
     Look
     Recent
 }
@@ -38,6 +39,13 @@ pub struct PlayerState {
     pub fullscreen: bool = false
     pub controls_visible: bool = true
     pub playlist_open: bool = true
+    /// The side panel in fullscreen. Starts closed each time and leaves `playlist_open` alone.
+    pub fullscreen_panel: bool = false
+    /// What a menu tab replaced: the last other tab, and whether the panel was open on it.
+    pub tab_before_menu: DrawerTab = .Queue
+    pub panel_before_menu: bool = false
+    /// When the side panel was last used, on the system clock.
+    pub panel_touched_ms: u64 = 0
     pub drawer_tab: DrawerTab = .Queue
     pub layout: UiLayout = .Obsidian
     pub accent: AccentColor = .Crimson
@@ -45,11 +53,23 @@ pub struct PlayerState {
     pub subtitle_cues: Vec<SubtitleCue> = []
     /// The media file that `subtitle_cues` were looked up for.
     pub subtitles_for: str = ""
+    /// Subtitle files and embedded tracks to choose from, and the chosen one.
+    pub subtitle_tracks: Vec<SubtitleTrack> = []
+    pub subtitle_track: Option<u64> = .None
+    /// Embedded tracks that cannot be shown.
+    pub subtitles_unsupported: u64 = 0
+    /// Reads the chosen embedded track of an MKV bit by bit.
+    pub subtitle_scan: TitleScan = TitleScan {}
+    /// Above zero, subtitles show later. Kept only for the current file.
+    pub subtitle_delay_ms: i64 = 0
+    pub subtitle_style: SubtitleStyle = SubtitleStyle {}
+    /// A sample line shows until then, so that style changes can be seen between lines.
+    pub subtitle_preview_until_ms: u64 = 0
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
-    pub status_message: str = "Ready — open a local file or load the sample queue"
+    pub status_message: str = "Open a file to start watching"
     pub viz_phase: u64 = 0
     pub state_path: str = ""
     pub last_activity_ms: u64 = 0
@@ -69,44 +89,95 @@ pub struct PlayerState {
     /// Short message shown over the video until `notice_until_ms` of the system clock.
     pub notice: str = ""
     pub notice_until_ms: u64 = 0
+    /// When the position was last saved during playback, on the system clock.
+    pub autosaved_ms: u64 = 0
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
 }
 
 pub fn initial_state() -> PlayerState {
-    let tracks = sample_tracks()
-    let recent: Vec<str> = []
-    recent.push(tracks[0].path.clone())
-    PlayerState {
-        status: .Paused
-        queue: move tracks
-        current_index: .Some(0)
-        position_ms: 2500
-        duration_ms: 215000
-        volume: 0.85
-        muted: false
-        speed: 1.0
-        shuffle: false
-        repeat: .Off
-        fullscreen: false
-        controls_visible: true
-        playlist_open: true
-        drawer_tab: .Queue
-        subtitles_enabled: true
-        subtitle_cues: sample_subtitle_cues()
-        eq: EqBands.flat()
-        video_adjust: VideoAdjust.neutral()
-        recent: move recent
-        resume: []
-        status_message: "Open a file to start watching"
-        viz_phase: 0
-    }
+    PlayerState { status_message: "Open a file to start watching" }
 }
 
 /// The selected queue entry, if any.
 pub fn current_track(s: PlayerState) -> Option<Track> {
     let .Some(idx) = s.current_index else { return .None }
     s.queue.get_cloned(idx)
+}
+
+/// Whether the side panel is on screen.
+pub fn panel_shown(s: PlayerState) -> bool { if s.fullscreen { s.fullscreen_panel } else { s.playlist_open } }
+
+pub fn show_panel(mut s: PlayerState, show: bool) {
+    if s.fullscreen { s.fullscreen_panel = show } else { s.playlist_open = show }
+}
+
+/// Whether `tab` is a menu that closes by itself, unlike the queue and other tabs that are kept open.
+pub fn is_menu_tab(tab: DrawerTab) -> bool { tab == .Subtitles || tab == .Look }
+
+pub fn open_panel_tab(mut s: PlayerState, tab: DrawerTab) {
+    if !is_menu_tab(s.drawer_tab) { s.tab_before_menu = s.drawer_tab }
+    if !(panel_shown(s) && is_menu_tab(s.drawer_tab)) { s.panel_before_menu = panel_shown(s) }
+    show_panel(mut s, true)
+    s.drawer_tab = tab
+}
+
+/// Closes the side panel. It opens on the queue or another kept tab the next time, not on a menu.
+pub fn hide_panel(mut s: PlayerState) {
+    show_panel(mut s, false)
+    if is_menu_tab(s.drawer_tab) { s.drawer_tab = s.tab_before_menu }
+}
+
+/// Closes an open menu and brings back the tab that it replaced.
+pub fn close_menu(mut s: PlayerState) {
+    if !panel_shown(s) || !is_menu_tab(s.drawer_tab) { return }
+    let back = s.panel_before_menu
+    hide_panel(mut s)
+    show_panel(mut s, back)
+}
+
+pub const MENU_CLOSE_AFTER_MS: u64 = 5000
+
+pub fn should_close_menu(s: PlayerState, now_ms: u64) -> bool {
+    panel_shown(s) && is_menu_tab(s.drawer_tab) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
+}
+
+/// The subtitle lines to show now, with the delay applied.
+pub fn visible_subtitle(s: PlayerState) -> Option<str> {
+    if !s.subtitles_enabled { return .None }
+    let at = s.position_ms.to_i64() - s.subtitle_delay_ms
+    if at < 0 { return .None }
+    active_cue_text(s.subtitle_cues.view_of(), at.to_u64())
+}
+
+/// Forgets the subtitles of the current file and their delay.
+pub fn clear_subtitles(mut s: PlayerState) {
+    s.subtitles_for = ""
+    s.subtitle_cues = []
+    s.subtitle_tracks = []
+    s.subtitle_track = .None
+    s.subtitles_unsupported = 0
+    s.subtitle_scan = TitleScan {}
+    s.subtitle_delay_ms = 0
+}
+
+/// Selects queue entry `idx` at its saved position. It opens when it is played.
+pub fn select_unopened(mut s: PlayerState, idx: u64) {
+    let track = s.queue[idx].clone()
+    s.current_index = .Some(idx)
+    s.track_open = false
+    s.status = .Paused
+    s.duration_ms = track.duration_ms
+    let saved = find_resume_ms(s.resume.view_of(), track.path)
+    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
+    s.status_message = if s.position_ms > 0 { "Press Play to continue at ${format_timecode(s.position_ms)}" } else { "Press Play to start" }
+}
+
+/// Notes where the current file is. A stopped one keeps the position noted before it was stopped.
+pub fn note_position(mut resume: Vec<ResumeEntry>, s: PlayerState) {
+    if s.status == .Stopped { return }
+    let .Some(track) = current_track(s) else { return }
+    upsert_resume(mut resume, track.path, s.position_ms, s.duration_ms)
 }
 
 @derive(std.Json)
@@ -118,6 +189,7 @@ pub struct PersistedState {
     pub repeat: str = "off"
     pub playlist_open: bool = true
     pub subtitles_enabled: bool = true
+    pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     pub layout: str = "obsidian"
     pub accent: str = "crimson"
     pub eq: EqBands = EqBands {}
@@ -127,7 +199,15 @@ pub struct PersistedState {
     pub resume: Vec<ResumeEntry> = []
 }
 
+/// What to save. Of the queue, only the file opened last is kept for the next start.
 pub fn to_persisted(s: PlayerState) -> PersistedState {
+    let queue: Vec<Track> = []
+    if current_track(s) is .Some(track) {
+        if s.duration_ms > 0 { track.duration_ms = s.duration_ms }
+        queue.push(move track)
+    }
+    let resume = s.resume.clone()
+    note_position(mut resume, s)
     PersistedState {
         volume: s.volume
         muted: s.muted
@@ -136,17 +216,18 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         repeat: repeat_tag(s.repeat)
         playlist_open: s.playlist_open
         subtitles_enabled: s.subtitles_enabled
+        subtitle_style: valid_subtitle_style(s.subtitle_style)
         layout: layout_tag(s.layout)
         accent: accent_tag(s.accent)
         eq: s.eq
         video_adjust: s.video_adjust
-        queue: s.queue.clone()
+        queue: move queue
         recent: s.recent.clone()
-        resume: s.resume.clone()
+        resume: move resume
     }
 }
 
-/// Restores saved settings into `s`. An empty saved queue or history keeps what `s` already has.
+/// Restores saved settings into `s`. The file opened last is selected but not started.
 pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.volume = clamp_volume(saved.volume)
     s.muted = saved.muted
@@ -155,21 +236,17 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.repeat = parse_repeat_mode(saved.repeat)
     s.playlist_open = saved.playlist_open
     s.subtitles_enabled = saved.subtitles_enabled
+    s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)
     s.eq = saved.eq
     s.video_adjust = saved.video_adjust
-    if saved.queue.len() > 0 {
-        s.queue = saved.queue.clone()
-        s.current_index = .Some(0)
-        s.duration_ms = s.queue[0].duration_ms
-        let resume_ms = find_resume_ms(saved.resume.view_of(), s.queue[0].path)
-        s.position_ms = if resume_ms < s.duration_ms { resume_ms } else { 0 }
-    }
-    if saved.recent.len() > 0 {
-        s.recent = saved.recent.clone()
-    }
+    s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
+    if saved.queue.len() > 0 {
+        s.queue = [saved.queue[0].clone()]
+        select_unopened(mut s, 0)
+    }
 }
 
 pub const FULLSCREEN_HIDE_AFTER_MS: u64 = 500

@@ -33,10 +33,24 @@ pub struct MkvIndex {
 /// Reads the length and seek points. `tick_ns` is the file's timestamp unit.
 pub fn read_mkv_index(fd: std.os.Fd, file_size: u64, tick_ns: u64) -> MkvIndex needs { std.sys.Fs } {
     let index = MkvIndex {}
-    let .Some(head) = file_element(fd, 0) else { return index }
-    if !head.fits(file_size) { return index }
-    let .Some(segment) = file_element(fd, head.end()) else { return index }
-    if segment.id != EBML_SEGMENT_ID { return index }
+    let .Some((segment_at, cues)) = find_cues(fd, file_size, tick_ns, mut index.duration_ms) else { return index }
+    index.points = parse_seek_points(file_body(fd, cues).view_of(), segment_at, file_size, tick_ns)
+    index
+}
+
+/// The places of the titles of subtitle track `track`, none when the index does not list them.
+pub fn read_title_spots(fd: std.os.Fd, file_size: u64, tick_ns: u64, track: u64) -> Vec<TitleSpot> needs { std.sys.Fs } {
+    let duration_ms: u64 = 0
+    let .Some((segment_at, cues)) = find_cues(fd, file_size, tick_ns, mut duration_ms) else { return [] }
+    parse_title_spots(file_body(fd, cues).view_of(), segment_at, file_size, track)
+}
+
+/// Where the content of the segment begins, and its Cues element. Also reads the length.
+priv fn find_cues(fd: std.os.Fd, file_size: u64, tick_ns: u64, mut duration_ms: u64) -> Option<(u64, mkv.Element)> needs { std.sys.Fs } {
+    let .Some(head) = file_element(fd, 0) else { return .None }
+    if !head.fits(file_size) { return .None }
+    let .Some(segment) = file_element(fd, head.end()) else { return .None }
+    if segment.id != EBML_SEGMENT_ID { return .None }
 
     let cues_at: Option<u64> = .None
     let at = segment.at
@@ -44,7 +58,7 @@ pub fn read_mkv_index(fd: std.os.Fd, file_size: u64, tick_ns: u64) -> MkvIndex n
         let .Some(el) = file_element(fd, at) else { break }
         if el.id == EBML_CLUSTER_ID || !el.fits(file_size) { break }
         if el.id == EBML_INFO_ID {
-            index.duration_ms = parse_duration_ms(file_body(fd, el).view_of(), tick_ns)
+            duration_ms = parse_duration_ms(file_body(fd, el).view_of(), tick_ns)
         } else if el.id == EBML_CUES_ID {
             cues_at = .Some(at)
         } else if el.id == EBML_SEEK_HEAD_ID && cues_at.is_none() {
@@ -54,11 +68,9 @@ pub fn read_mkv_index(fd: std.os.Fd, file_size: u64, tick_ns: u64) -> MkvIndex n
         }
         at = el.end()
     }
-    let .Some(cues) = cues_at else { return index }
-    if file_element(fd, cues) is .Some(el) && el.id == EBML_CUES_ID && el.fits(file_size) {
-        index.points = parse_seek_points(file_body(fd, el).view_of(), segment.at, file_size, tick_ns)
-    }
-    index
+    let .Some(cues) = cues_at else { return .None }
+    if file_element(fd, cues) is .Some(el) && el.id == EBML_CUES_ID && el.fits(file_size) { return .Some((segment.at, el)) }
+    .None
 }
 
 /// The last seek point at or before `time_ms`.
@@ -160,6 +172,35 @@ priv fn parse_seek_points(cues: [u8], segment_at: u64, file_size: u64, tick_ns: 
         }
         if cluster is .Some(rel) && rel < file_size - segment_at {
             out.push(SeekPoint { time_ms, offset: segment_at + rel })
+        }
+    }
+    out
+}
+
+/// Every title of `track` that the Cues name, or none when one of them lacks its exact place.
+priv fn parse_title_spots(cues: [u8], segment_at: u64, file_size: u64, track: u64) -> Vec<TitleSpot> {
+    let out: Vec<TitleSpot> = []
+    for point in child_elements(cues) {
+        if point.id != EBML_CUE_POINT_ID { continue }
+        let body = cues[point.at..point.end()]
+        let ticks: u64 = 0
+        for el in child_elements(body) {
+            let part = body[el.at..el.end()]
+            if el.id == EBML_CUE_TIME_ID { ticks = ebml_uint(part) }
+            if el.id != EBML_CUE_PLACE_ID { continue }
+            let number: u64 = 0
+            let cluster: u64 = file_size
+            let inside: Option<u64> = .None
+            for place in child_elements(part) {
+                let value = ebml_uint(part[place.at..place.end()])
+                if place.id == EBML_CUE_TRACK_ID { number = value }
+                if place.id == EBML_CUE_CLUSTER_ID { cluster = value }
+                if place.id == EBML_CUE_RELATIVE_ID { inside = .Some(value) }
+            }
+            if number != track { continue }
+            let .Some(rel) = inside else { return [] }
+            if cluster >= file_size - segment_at || rel >= file_size { return [] }
+            out.push(TitleSpot { ticks, cluster: segment_at + cluster, inside: rel })
         }
     }
     out

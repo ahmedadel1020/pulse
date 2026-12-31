@@ -37,6 +37,8 @@ pub extern service KinetoWinSys {
     fn pick_folder(mut out_buf: [u8]) -> i32 = "kineto_pick_folder"
     fn get_last_error(mut out_buf: [u8]) -> i32 = "kineto_get_last_error"
     fn set_subtitle_text(text: [u8]) = "kineto_set_subtitle_text"
+    /// `size` is the letter height for a video 720 pixels tall; `position` goes from 0, the bottom, to 100, the top.
+    fn set_subtitle_style(font: [u8], size: i32, position: i32) = "kineto_set_subtitle_style"
     /// `holes` packs rounded `[x, y, w, h, radius]` cut-outs in window points.
     fn sync_video_bounds(fullscreen: i32, left: i32, top: i32, right: i32, bottom: i32, radius: i32, subtitle_lift: i32, holes: [f32]) = "kineto_sync_video_bounds"
     /// `rects` packs clickable `[x, y, w, h]` controls inside the draggable title strip.
@@ -44,6 +46,9 @@ pub extern service KinetoWinSys {
     fn cursor_in_title() -> i32 = "kineto_cursor_in_title"
     fn thumb_request(path: [u8]) -> i32 = "kineto_thumb_request"
     fn thumb_take(mut out_rgba: [u8]) -> i32 = "kineto_thumb_take"
+    /// Milliseconds since the mouse or keyboard was used, while the pointer is over the right `width` points
+    /// of the window. -1 when it is somewhere else.
+    fn right_edge_idle_ms(width: f32) -> i32 = "kineto_right_edge_idle_ms"
     fn poll_cursor_moved() -> i32 = "kineto_poll_cursor_moved"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"

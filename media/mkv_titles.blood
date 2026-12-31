@@ -1,0 +1,186 @@
+/// Reads one embedded text subtitle track of an MKV/WebM file a little at a time, so that files of many
+/// gigabytes never stop the window.
+namespace kineto
+
+const EBML_CUE_TRACK_ID: u64 = 0xF7
+const EBML_CUE_RELATIVE_ID: u64 = 0xF0
+const EBML_BLOCK_DURATION_ID: u64 = 0x9B
+/// Shown time of a title that does not say how long it lasts.
+const DEFAULT_TITLE_MS: u64 = 3000
+const MAX_TITLE_BYTES: u64 = 1048576
+
+/// Where the index says that a title is.
+@derive(Copy, Eq, Show)
+pub struct TitleSpot {
+    pub ticks: u64
+    pub cluster: u64
+    /// From the start of the cluster's content.
+    pub inside: u64
+}
+
+pub struct TitleScan {
+    pub active: bool = false
+    pub path: str = ""
+    pub file_size: u64 = 0
+    pub tick_ns: u64 = 1_000_000
+    pub track: u64 = 0
+    pub form: TitleForm = .Srt
+    /// Bytes the file leaves off the front of every title.
+    pub front: Vec<u8> = []
+    pub zipped: bool = false
+    /// Every title of the track, when the file has an index of them. Otherwise the whole file is read.
+    pub spots: Vec<TitleSpot> = []
+    pub next_spot: u64 = 0
+    pub cursor: u64 = 0
+    pub find_cluster: bool = true
+    pub cluster_ticks: u64 = 0
+}
+
+/// Prepares to read text track number `track`. Inactive when the file has no such track.
+pub fn open_title_scan(path: str, track: u64) -> TitleScan needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return TitleScan {} }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return TitleScan {} }
+    let f = mkv.File.read_headers(fd) catch { _ => return TitleScan {} }
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.number != track || !mkv.is_text(t) { continue }
+        return TitleScan {
+            active: true
+            path: path.clone()
+            file_size
+            tick_ns: f.tick
+            track
+            form: title_form(t.codec_id)
+            front: f.head.view_of()[t.front.at..t.front.at + t.front.len].to_vec()
+            zipped: t.zipped
+            spots: read_title_spots(fd, file_size, f.tick, track)
+        }
+    }
+    TitleScan {}
+}
+
+/// Reads for about `budget_ms` and returns the titles found. `active` turns false at the end.
+pub fn step_title_scan(mut scan: TitleScan, budget_ms: u64) -> Vec<SubtitleCue> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<SubtitleCue> = []
+    if !scan.active { return out }
+    let fd = std.sys.Fs.open(scan.path, .Read) catch { _ => {
+        scan.active = false
+        return out
+    } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let timer = std.time.Timer.start()
+    loop {
+        let more = if scan.spots.len() > 0 { read_spot(mut scan, fd, mut out) } else { read_title_slice(mut scan, fd, mut out) }
+        if !more {
+            scan.active = false
+            break
+        }
+        if timer.elapsed_ms() >= budget_ms { break }
+    }
+    out
+}
+
+/// How much of the scan is done, from 0 to 100.
+pub fn title_scan_percent(scan: TitleScan) -> u64 {
+    if scan.spots.len() > 0 { return scan.next_spot * 100 / scan.spots.len() }
+    if scan.file_size == 0 { return 100 }
+    std.num.min(scan.cursor * 100 / scan.file_size, 100)
+}
+
+/// Reads the next title that the index names. Returns false after the last.
+priv fn read_spot(mut scan: TitleScan, fd: std.os.Fd, mut out: Vec<SubtitleCue>) -> bool needs { std.sys.Fs } {
+    if scan.next_spot >= scan.spots.len() { return false }
+    let spot = scan.spots[scan.next_spot]
+    scan.next_spot += 1
+    let .Some(cluster) = file_element(fd, spot.cluster) else { return true }
+    if cluster.id != EBML_CLUSTER_ID { return true }
+    let .Some(el) = file_element(fd, cluster.at + spot.inside) else { return true }
+    if el.size > MAX_TITLE_BYTES || !el.fits(scan.file_size) { return true }
+    let body = file_body(fd, el)
+    if title_in(scan, el.id, body.view_of(), .Some(spot.ticks)) is .Some(cue) { out.push(cue) }
+    true
+}
+
+/// Reads one slice of the file at `cursor`. Returns false at the end, or when it cannot be read.
+priv fn read_title_slice(mut scan: TitleScan, fd: std.os.Fd, mut out: Vec<SubtitleCue>) -> bool needs { std.sys.Fs } {
+    if scan.cursor >= scan.file_size { return false }
+    let take = std.num.min(scan.file_size - scan.cursor, STREAM_CHUNK_BYTES)
+    let buf = std.bytes.Bytes.with_capacity(take)
+    let read_n = std.sys.Fs.read_at(fd, scan.cursor, take, mut buf) catch { _ => return false }
+    if read_n == 0 || read_n > buf.len() { return false }
+    let view = buf.view_of()[0..read_n]
+    let pos: u64 = 0
+    if scan.find_cluster {
+        let .Some(cluster) = find_next_cluster_offset(view, 0) else {
+            // Keep three bytes back in case a cluster ID spans two slices.
+            scan.cursor += if scan.cursor + read_n < scan.file_size && read_n > 3 { read_n - 3 } else { read_n }
+            return true
+        }
+        pos = cluster
+        scan.find_cluster = false
+    }
+    while pos + 4 < read_n {
+        let .Some(el) = mkv.element_at(view, pos) else { break }
+        if el.id == EBML_CLUSTER_ID {
+            pos = el.at
+            continue
+        }
+        if !el.fits(read_n) {
+            if el.unknown { break }
+            // Read an element that crosses the end of the slice again from its start, or step over one
+            // that is larger than a slice, which no title is.
+            scan.cursor += if pos > 0 { pos } else { el.end() }
+            return true
+        }
+        let body = view[el.at..el.end()]
+        if el.id == EBML_TIMESTAMP_ID {
+            scan.cluster_ticks = ebml_uint(body)
+        } else if title_in(scan, el.id, body, .None) is .Some(cue) {
+            out.push(cue)
+        }
+        pos = el.end()
+    }
+    if pos == 0 {
+        // Not an element: damaged data, or the end of the file.
+        scan.cursor += read_n
+        scan.find_cluster = true
+    } else {
+        scan.cursor += pos
+    }
+    true
+}
+
+/// The title in a block or block group, when it belongs to the track. `ticks` is its time if the index
+/// gave one; otherwise it counts from the cluster.
+priv fn title_in(scan: TitleScan, id: u64, body: [u8], ticks: Option<u64>) -> Option<SubtitleCue> {
+    let from: u64 = 0
+    let to = body.len()
+    let length: Option<u64> = .None
+    if id == EBML_BLOCK_GROUP_ID {
+        let found = false
+        for part in child_elements(body) {
+            if part.id == EBML_BLOCK_ID {
+                found = true
+                from = part.at
+                to = part.end()
+            } else if part.id == EBML_BLOCK_DURATION_ID {
+                length = .Some(ebml_uint(body[part.at..part.end()]))
+            }
+        }
+        if !found { return .None }
+    } else if id != EBML_SIMPLE_BLOCK_ID {
+        return .None
+    }
+    let block = body[from..to]
+    let .Some((track, rel, at)) = parse_simple_block_header(block) else { return .None }
+    if track != scan.track { return .None }
+    let data = scan.front.clone()
+    data.push_bytes(block[at..block.len()])
+    if scan.zipped { data = mkv.unzip(data.view_of(), MAX_TITLE_BYTES) catch { _ => return .None } }
+    let text = plain_title(std.text.from_utf8_lossy(data.view_of()), scan.form)
+    if text.is_empty() { return .None }
+    let start_ms = ticks_to_ms(ticks ?? shifted(scan.cluster_ticks, rel), scan.tick_ns)
+    let length_ms = if length is .Some(n) { ticks_to_ms(n, scan.tick_ns) } else { DEFAULT_TITLE_MS }
+    .Some(SubtitleCue { start_ms, end_ms: start_ms.saturating_add(length_ms), text })
+}

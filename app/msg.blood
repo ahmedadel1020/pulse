@@ -18,7 +18,6 @@ pub enum Msg {
     RemoveTrack(u64)
     MoveTrackUp(u64)
     ClearQueue
-    LoadSamples
     SeekMs(u64)
     /// Seek to a place near this one that shows up quickly.
     SeekNear(u64)
@@ -31,6 +30,18 @@ pub enum Msg {
     ToggleFullscreen
     TogglePlaylist
     ToggleSubtitles
+    HideSubtitles
+    /// Show an entry of the subtitle list.
+    SelectSubtitle(u64)
+    /// Show subtitles this many milliseconds later, or earlier when negative.
+    ShiftSubtitles(i64)
+    ResetSubtitleDelay
+    /// An entry of `SUBTITLE_FONTS`.
+    SetSubtitleFont(u64)
+    SetSubtitleSize(f32)
+    SetSubtitlePosition(f32)
+    ResetSubtitleStyle
+    OpenSubtitles
     OpenSettings
     SetLayout(UiLayout)
     SetAccent(AccentColor)

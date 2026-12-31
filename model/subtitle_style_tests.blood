@@ -1,0 +1,94 @@
+/// Subtitle style, delay, and what is saved of them.
+namespace kineto
+
+test "delays read as signed seconds" {
+    assert format_delay(0) == "0.0 s"
+    assert format_delay(1500) == "+1.5 s"
+    assert format_delay(-300) == "−0.3 s"
+    assert clamp_subtitle_delay(-999999) == -SUBTITLE_DELAY_MAX_MS
+}
+
+test "a style from an edited settings file is brought into range" {
+    let s = valid_subtitle_style(SubtitleStyle { font: "Wingdings", size: 900.0, position: -4.0 })
+    assert s.font == "Segoe UI" && s.size == SUBTITLE_SIZE_MAX && s.position == 0.0
+}
+
+test "settings saved before subtitle styles existed keep everything else" {
+    let old = decode_state("{\"volume\":0.5,\"queue\":[],\"recent\":[\"C:\\\\a.mkv\"]}")?
+    assert old.volume == 0.5 && old.recent.len() == 1
+    assert old.subtitle_style.font == "Segoe UI"
+    let style = SubtitleStyle { font: "Tahoma", size: 40.0, position: 25.0 }
+    let back = decode_state(encode_state(PersistedState { subtitle_style: move style }))?
+    assert back.subtitle_style.font == "Tahoma" && back.subtitle_style.size == 40.0 && back.subtitle_style.position == 25.0
+}
+
+test "delay moves subtitles later and earlier" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_cues = [SubtitleCue { start_ms: 1000, end_ms: 2000, text: "Hi" }]
+        s.position_ms = 1500
+        assert visible_subtitle(s) == .Some("Hi")
+        apply_msg(mut s, Msg.ShiftSubtitles(1000))
+        assert visible_subtitle(s) == .None
+        s.position_ms = 2500
+        assert visible_subtitle(s) == .Some("Hi")
+        apply_msg(mut s, Msg.ResetSubtitleDelay)
+        apply_msg(mut s, Msg.ShiftSubtitles(-500))
+        s.position_ms = 500
+        assert visible_subtitle(s) == .Some("Hi")
+        apply_msg(mut s, Msg.HideSubtitles)
+        assert visible_subtitle(s) == .None
+    }
+}
+
+test "the subtitles button opens and closes the panel without leaving fullscreen" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert panel_shown(s) && s.drawer_tab == .Subtitles
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert !panel_shown(s)
+        apply_msg(mut s, Msg.ToggleFullscreen)
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert s.fullscreen && panel_shown(s)
+        apply_msg(mut s, Msg.OpenSettings)
+        assert s.fullscreen && panel_shown(s) && s.drawer_tab == .Look
+        apply_msg(mut s, Msg.TogglePlaylist)
+        assert s.fullscreen && !panel_shown(s)
+        // The panel of the window is as it was before.
+        apply_msg(mut s, Msg.OpenSubtitles)
+        apply_msg(mut s, Msg.ToggleFullscreen)
+        assert !panel_shown(s)
+    }
+}
+
+test "menus close after five seconds and bring back the queue" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.panel_touched_ms = 1000
+        // The queue stays open.
+        assert !should_close_menu(s, 60000)
+        apply_msg(mut s, Msg.OpenSettings)
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert !should_close_menu(s, 5999)
+        assert should_close_menu(s, 6000)
+        close_menu(mut s)
+        assert panel_shown(s) && s.drawer_tab == .Queue
+        // Opened from a closed panel, it closes the panel.
+        apply_msg(mut s, Msg.TogglePlaylist)
+        apply_msg(mut s, Msg.OpenSettings)
+        close_menu(mut s)
+        assert !panel_shown(s) && s.drawer_tab == .Queue
+    }
+}
+
+test "a menu used in fullscreen does not replace the queue in the window" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, Msg.ToggleFullscreen)
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert should_close_menu(s, MENU_CLOSE_AFTER_MS)
+        apply_msg(mut s, Msg.ToggleFullscreen)
+        assert panel_shown(s) && s.drawer_tab == .Queue
+    }
+}

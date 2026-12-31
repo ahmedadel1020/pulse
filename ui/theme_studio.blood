@@ -3,7 +3,7 @@ namespace kineto
 
 priv fn render_studio(mut v: ui.View<Msg>, s: PlayerState) {
     let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
-    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let panel = panel_width(s.layout, panel_shown(s))
     let deck_w = v.width() - panel - (if s.fullscreen { 0.0 } else { STUDIO_RAIL_W })
     v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
         v.col("page", ui.Box.fill()) { mut v =>
@@ -53,6 +53,7 @@ priv fn studio_rail(mut v: ui.View<Msg>, s: PlayerState) {
         rail_tab(mut v, s, .Queue, ICON_QUEUE)
         rail_tab(mut v, s, .Equalizer, ICON_EQ)
         rail_tab(mut v, s, .Color, ICON_COLOR)
+        rail_tab(mut v, s, .Subtitles, ICON_CC)
         rail_tab(mut v, s, .Recent, ICON_RECENT)
         v.spacer("rail_fill", .Fixed { pt: 1.0 }, .Fill)
         rail_tab(mut v, s, .Look, ICON_SETTINGS)
@@ -62,7 +63,7 @@ priv fn studio_rail(mut v: ui.View<Msg>, s: PlayerState) {
 
 /// Rail entry for a panel tab; pressing the open one closes the panel.
 priv fn rail_tab(mut v: ui.View<Msg>, s: PlayerState, tab: DrawerTab, glyph: str) {
-    let on = s.playlist_open && s.drawer_tab == tab
+    let on = panel_shown(s) && s.drawer_tab == tab
     rail_item(mut v, s, tab_name(tab), glyph, on, if on { Msg.TogglePlaylist } else { Msg.SelectTab(tab) })
 }
 

@@ -24,7 +24,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 
 - **Video:** `.mp4` `.mkv` `.avi` `.wmv` `.mov` `.webm`
 - **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
-- **Subtitles:** `.srt` and `.vtt` files, plus subtitles embedded in MKV/WebM
+- **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4. Picture-based subtitles (PGS, VobSub) are not supported.
 
 ## Features
 
@@ -36,12 +36,12 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Hardware-Accelerated Playback** — Windows **Media Foundation + EVR** backend isolated behind Blood's `MediaEngine` service boundary, preserving native picture & pixel aspect ratio with pure-black letterboxing.
 - **Pure-Blood `smear` Media Libraries** — Integrates vendored pure-Blood packages from [alecharmon/smear](https://github.com/alecharmon/smear) (`mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc`):
   - Instant header-only MKV/WebM codec probing (safe for multi-GB 4K movies)
-  - Automatic extraction of embedded SRT / WebVTT / ASS / SSA subtitles
+  - Embedded SRT / WebVTT / ASS / SSA subtitles from files of any size, read in the background through the file's index when it has one
   - Bounded `2 MB` streaming MKV cluster reader with persistent `ac3` (AC-3 / E-AC-3 / DDP 5.1) → **WASAPI** PCM playback
   - Background `scope` / `fork` HEVC decoder & BT.709 8-bit/10-bit YUV 4:2:0 → BGRA32 converter
-- **Floating Zero-Blink Subtitles** — Supports external `.srt` / `.vtt` (with UTF-8 BOM handling and sibling auto-load) plus embedded MKV/WebM subtitles rendered transparently via double-buffered Win32 `LWA_COLORKEY` outlined text with no background box.
+- **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, and position. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Recent**, and **Settings** (theme, accent, frame step, subtitles) tabs, with resume positions saved to `%APPDATA%\Pulse\state.json`.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step) tabs, with resume positions saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls
@@ -92,7 +92,7 @@ You can also open a file directly from the command line:
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.2.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.3.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.

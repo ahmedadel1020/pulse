@@ -7,6 +7,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .SelectSubtitle(_) => {}
         .SyncClock => {
             let live_pos = MediaEngine.position_ms()
             let live_dur = MediaEngine.duration_ms()
@@ -78,6 +79,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .RemoveTrack(idx) => {
             if idx < s.queue.len() {
+                if s.current_index == .Some(idx) { save_current_resume(mut s) }
                 let next: Vec<Track> = []
                 for i in 0..s.queue.len() {
                     if i != idx {
@@ -86,11 +88,15 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
                 }
                 s.queue = move next
                 if s.queue.len() == 0 {
+                    MediaEngine.stop()
+                    s.smear.active = false
                     clear_playback(mut s)
                 } else if s.current_index is .Some(cur) {
                     if cur == idx {
-                        s.current_index = .Some(0)
-                        s.track_open = false
+                        MediaEngine.stop()
+                        s.smear.active = false
+                        clear_subtitles(mut s)
+                        select_unopened(mut s, 0)
                     } else if cur > idx {
                         s.current_index = .Some(cur - 1)
                     }
@@ -113,14 +119,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .ClearQueue => {
             save_current_resume(mut s)
             s.queue = []
+            MediaEngine.stop()
+            s.smear.active = false
             clear_playback(mut s)
             s.status_message = "Queue cleared"
-        }
-        .LoadSamples => {
-            s.queue = sample_tracks()
-            let _ = load_track_at(mut s, 0)
-            s.status = .Paused
-            s.status_message = "Loaded sample queue"
         }
         .SeekMs(ms) => {
             // Without a known length every target would become the start.
@@ -170,28 +172,41 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.repeat = cycle_repeat(s.repeat)
         }
         .ToggleFullscreen => {
+            close_menu(mut s)
             s.fullscreen = !s.fullscreen
+            s.fullscreen_panel = false
             // Hide menus immediately when entering fullscreen; show them when exiting.
             s.controls_visible = !s.fullscreen
         }
         .TogglePlaylist => {
-            s.playlist_open = !s.playlist_open
+            if panel_shown(s) { hide_panel(mut s) } else { show_panel(mut s, true) }
         }
         .ToggleSubtitles => {
             s.subtitles_enabled = !s.subtitles_enabled
         }
-        .OpenSettings => {
-            if s.fullscreen {
-                s.fullscreen = false
-                s.controls_visible = true
-            }
-            if s.playlist_open && s.drawer_tab == .Look {
-                s.playlist_open = false
-            } else {
-                s.playlist_open = true
-                s.drawer_tab = .Look
-            }
+        .HideSubtitles => {
+            s.subtitles_enabled = false
         }
+        .ShiftSubtitles(ms) => {
+            s.subtitle_delay_ms = clamp_subtitle_delay(s.subtitle_delay_ms + ms)
+        }
+        .ResetSubtitleDelay => {
+            s.subtitle_delay_ms = 0
+        }
+        .SetSubtitleFont(idx) => {
+            if idx < SUBTITLE_FONTS.len() { s.subtitle_style.font = SUBTITLE_FONTS[idx].clone() }
+        }
+        .SetSubtitleSize(size) => {
+            s.subtitle_style.size = clamp_subtitle_size(size)
+        }
+        .SetSubtitlePosition(position) => {
+            s.subtitle_style.position = clamp_subtitle_position(position)
+        }
+        .ResetSubtitleStyle => {
+            s.subtitle_style = SubtitleStyle {}
+        }
+        .OpenSubtitles => toggle_panel_tab(mut s, .Subtitles)
+        .OpenSettings => toggle_panel_tab(mut s, .Look)
         .SetLayout(lay) => {
             s.layout = lay
             s.status_message = "Theme: ${layout_name(lay)}"
@@ -201,8 +216,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.status_message = "Accent: ${accent_name(acc)}"
         }
         .SelectTab(tab) => {
-            s.playlist_open = true
-            s.drawer_tab = tab
+            open_panel_tab(mut s, tab)
         }
         .SetEq(band, db) => {
             let v = clamp_eq_db(db)
@@ -230,6 +244,11 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
     }
 }
 
+/// Opens the side panel on `tab`, or closes it when it already shows it.
+priv fn toggle_panel_tab(mut s: PlayerState, tab: DrawerTab) {
+    if panel_shown(s) && s.drawer_tab == tab { hide_panel(mut s) } else { open_panel_tab(mut s, tab) }
+}
+
 /// Loads queue entry `idx` and starts it when it opens.
 priv fn play_track_at(mut s: PlayerState, idx: u64) needs { MediaEngine } {
     if load_track_at(mut s, idx) {
@@ -245,6 +264,7 @@ priv fn clear_playback(mut s: PlayerState) {
     s.status = .Stopped
     s.position_ms = 0
     s.duration_ms = 0
+    clear_subtitles(mut s)
 }
 
 /// Keeps entry `idx` selected but stopped, with `message` saying why it did not open.
@@ -293,7 +313,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
 }
 
 priv fn save_current_resume(mut s: PlayerState) {
-    let .Some(idx) = s.current_index else { return }
-    if idx >= s.queue.len() { return }
-    upsert_resume(mut s.resume, s.queue[idx].path, s.position_ms, s.duration_ms)
+    let resume = s.resume.clone()
+    note_position(mut resume, s)
+    s.resume = move resume
 }

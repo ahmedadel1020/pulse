@@ -3,14 +3,15 @@ namespace kineto
 
 priv fn render_obsidian(mut v: ui.View<Msg>, s: PlayerState) {
     let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
-    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let panel = panel_width(s.layout, panel_shown(s))
     let stage_w = v.width() - panel
     v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
         v.col("page", ui.Box.fill()) { mut v =>
             if !s.fullscreen { obsidian_title(mut v, s) }
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 stage_with_float(mut v, s, stage_w)
-                if panel > 0.0 { side_panel(mut v, s, 14.0) }
+                // The title strip lies over the panel in fullscreen.
+                if panel > 0.0 { side_panel(mut v, s, if s.fullscreen { TITLE_H + 14.0 } else { 14.0 }) }
             }
         }
         // In fullscreen the title strip overlays the video instead of pushing it down.
@@ -26,7 +27,7 @@ priv fn obsidian_title(mut v: ui.View<Msg>, s: PlayerState) {
         v.spacer("title_fill", .Fill, .Fixed { pt: 1.0 })
         v.row("actions", ui.Box { w: .Fixed { pt: OBSIDIAN_ACTIONS_W }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
             icon_button(mut v, "btn_open", ICON_OPEN, "Open file", 32.0, 14.0, INK_SOFT, Msg.OpenFile)
-            icon_button(mut v, "btn_drawer", ICON_QUEUE, "Show or hide the queue", 32.0, 14.0, if s.playlist_open && !s.fullscreen { accent_text_hex(s.accent) } else { INK_SOFT }, Msg.TogglePlaylist)
+            icon_button(mut v, "btn_drawer", ICON_QUEUE, "Show or hide the queue", 32.0, 14.0, if panel_shown(s) { accent_text_hex(s.accent) } else { INK_SOFT }, Msg.TogglePlaylist)
             divider_v(mut v, "act_div", 16.0)
         }
         v.spacer("caption", .Fixed { pt: if s.fullscreen { 12.0 } else { CAPTION_W } }, .Fixed { pt: 1.0 })

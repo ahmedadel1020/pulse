@@ -10,13 +10,14 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
     let hover = s.layout == .Minimal && KinetoWinSys.cursor_in_title() != 0
     let c = chrome_layout(ChromeInput {
         layout: s.layout
-        drawer_open: s.playlist_open
+        drawer_open: panel_shown(s)
         fullscreen: s.fullscreen
         controls_visible: s.controls_visible
         caption_hover: hover
         w
         h
     })
+    sync_native_subtitle_style(s.subtitle_style)
     KinetoWinSys.sync_titlebar(c.title_h, c.title_rects.view_of())
     KinetoWinSys.sync_video_bounds(
         if s.fullscreen { 1 } else { 0 },

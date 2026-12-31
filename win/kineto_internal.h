@@ -85,6 +85,10 @@ typedef struct KinetoWinCtx {
     int64_t seek_target_100ns;
     ULONGLONG seek_tick;
     wchar_t sub_text[1024];
+    // See kineto_set_subtitle_style.
+    wchar_t sub_font[LF_FACESIZE];
+    int sub_size;
+    int sub_position;
     char last_error[256];
     IMFMediaSession *session;
     IMFMediaSource *source;

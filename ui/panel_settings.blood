@@ -32,7 +32,7 @@ priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     }
     v.row("play_row_2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
         chip_button(mut v, "btn_stop", "Stop", false, s.accent, half, Msg.Stop)
-        chip_button(mut v, "btn_load_sub", "Load subtitles", false, s.accent, half, Msg.OpenSubtitle)
+        chip_button(mut v, "btn_sub_cfg", "Subtitles", false, s.accent, half, Msg.SelectTab(.Subtitles))
     }
 }
 

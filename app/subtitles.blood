@@ -1,0 +1,113 @@
+/// Finds, loads, and shows subtitles for the current track.
+namespace kineto
+
+/// Longest time to read embedded subtitles on one pass of the event loop.
+const TITLE_SCAN_MS: u64 = 10
+
+/// Lists the subtitles of `path` and shows the first: a file next to it, or else an embedded track.
+/// Returns whether there are any.
+priv fn load_subtitles_for(mut s: PlayerState, path: str) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    clear_subtitles(mut s)
+    s.subtitles_for = path.clone()
+    for candidate in sibling_subtitle_paths(path) { let _ = add_subtitle_file(mut s, candidate, s.subtitle_track.is_none()) }
+    let embedded = list_embedded_subtitles(path)
+    s.subtitles_unsupported = embedded.unsupported
+    let first = s.subtitle_tracks.len()
+    let preferred = default_subtitle(embedded.tracks.view_of())
+    s.subtitle_tracks.append_move(std.mem.take(mut embedded.tracks))
+    if s.subtitle_track is .None {
+        if preferred is .Some(i) { select_subtitle(mut s, first + i) }
+    }
+    s.subtitle_track.is_some()
+}
+
+/// Looks up the subtitles of the current track unless that was done. Does not turn subtitles back on.
+priv fn ensure_subtitles_listed(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    let .Some(track) = current_track(s) else { return }
+    if s.subtitles_for == track.path { return }
+    let enabled = s.subtitles_enabled
+    let _ = load_subtitles_for(mut s, track.path)
+    s.subtitles_enabled = enabled
+}
+
+/// Lists the subtitle file at `path`, and shows it with `show`. Returns false, changing nothing, when it has no lines.
+priv fn add_subtitle_file(mut s: PlayerState, path: str, show: bool) -> bool needs { KinetoWinSys } {
+    let .Some(text) = read_text_native(path) else { return false }
+    let cues = parse_subtitles(path, text)
+    if cues.len() == 0 { return false }
+    let at = s.subtitle_tracks.len()
+    for i in 0..s.subtitle_tracks.len() {
+        if s.subtitle_tracks[i].source is .File(known) && known == path { at = i }
+    }
+    if at == s.subtitle_tracks.len() {
+        s.subtitle_tracks.push(SubtitleTrack { label: file_title(path), format: "File", source: .File(path.clone()) })
+    }
+    if show {
+        s.subtitle_scan = TitleScan {}
+        s.subtitle_cues = move cues
+        s.subtitle_track = .Some(at)
+        s.subtitles_enabled = true
+    }
+    true
+}
+
+/// Shows entry `idx` of the subtitle list.
+priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.sys.Fs } {
+    if idx >= s.subtitle_tracks.len() { return }
+    s.subtitles_enabled = true
+    if s.subtitle_track == .Some(idx) { return }
+    s.subtitle_scan = TitleScan {}
+    s.subtitle_cues = []
+    s.subtitle_track = .Some(idx)
+    let path = s.subtitles_for.clone()
+    let label = s.subtitle_tracks[idx].label.clone()
+    let ok = match s.subtitle_tracks[idx].source {
+        .File(file) => {
+            let own = file.clone()
+            add_subtitle_file(mut s, own, true)
+        }
+        .Mkv(number) => {
+            s.subtitle_scan = open_title_scan(path, number)
+            s.subtitle_scan.active
+        }
+        .Mp4(index) => {
+            s.subtitle_cues = read_mp4_subtitles(path, index)
+            s.subtitle_cues.len() > 0
+        }
+    }
+    if !ok { show_notice(mut s, "Cannot read the subtitles: $label") }
+}
+
+/// Asks for a subtitle file and shows it.
+priv fn open_subtitle_file(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    let .Some(path) = pick_native_file(1) else { return }
+    ensure_subtitles_listed(mut s)
+    if add_subtitle_file(mut s, path, true) {
+        s.status_message = "Loaded subtitles: ${file_title(path)}"
+    } else {
+        s.status_message = "No subtitles found in ${file_title(path)}"
+        show_notice(mut s, "No subtitles found in ${file_title(path)}")
+    }
+}
+
+/// Reads on in embedded subtitles. Returns whether anything was read.
+priv fn pump_subtitle_scan(mut s: PlayerState) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !s.subtitle_scan.active { return false }
+    let found = step_title_scan(mut s.subtitle_scan, TITLE_SCAN_MS)
+    s.subtitle_cues.append_move(move found)
+    true
+}
+
+/// Sends the current notice or the lines at the current position to the native overlay, or clears it.
+priv fn push_overlay_subtitle(s: PlayerState) needs { KinetoWinSys } {
+    let now = KinetoWinSys.now_ms()
+    if !s.notice.is_empty() && now < s.notice_until_ms {
+        sync_native_subtitle(s.notice)
+    } else if visible_subtitle(s) is .Some(text) {
+        sync_native_subtitle(text)
+    } else if now < s.subtitle_preview_until_ms {
+        sync_native_subtitle("This is how subtitles look")
+    } else {
+        sync_native_subtitle("")
+    }
+}

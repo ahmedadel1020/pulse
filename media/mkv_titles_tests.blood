@@ -1,0 +1,76 @@
+/// Reading embedded MKV subtitles with and without an index.
+namespace kineto
+
+/// A block group of `track`, 5 ticks into its cluster and 2000 ticks long.
+priv fn title_group(track: u8, text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    element([0xA0], joined([element([0xA1], joined([[0x80 | track, 0, 5, 0], bytes])), element([0x9B], [0x07, 0xD0])]))
+}
+
+/// Index entry for a title of track 3.
+priv fn title_point(ticks: [u8], cluster: u64, inside: u64) -> Vec<u8> {
+    let place = joined([element([0xF7], [3]), element([0xF1], [cluster.to_u8()]), element([0xF0], [inside.to_u8()])])
+    element([0xBB], joined([element([0xB3], ticks), element([0xB7], place)]))
+}
+
+/// Two clusters at 1 s and 60 s with a title each for track 3, and one for track 4. `indexed` adds
+/// an index with their places.
+priv fn film_with_titles(indexed: bool) -> Vec<u8> {
+    let id: Vec<u8> = [0x1F, 0x43, 0xB6, 0x75]
+    let time_a = element([0xE7], [0x03, 0xE8])
+    let time_b = element([0xE7], [0xEA, 0x60])
+    let other = title_group(4, "Bonjour")
+    let a = element(id.view_of(), joined([time_a.clone(), other.clone(), title_group(3, "<i>Hello</i>")]))
+    let b = element(id.view_of(), joined([time_b.clone(), title_group(3, "Bye")]))
+    let parts: Vec<Vec<u8>> = [a.clone(), b.clone()]
+    if indexed {
+        parts.push(element([0x1C, 0x53, 0xBB, 0x6B], joined([title_point([0x03, 0xED], 0, time_a.len() + other.len()), title_point([0xEA, 0x65], a.len(), time_b.len())])))
+    }
+    joined([element([0x1A, 0x45, 0xDF, 0xA3], []), element([0x18, 0x53, 0x80, 0x67], joined(parts))])
+}
+
+priv fn check_titles(cues: Vec<SubtitleCue>) {
+    assert cues.len() == 2
+    assert cues[0] == SubtitleCue { start_ms: 1005, end_ms: 3005, text: "Hello" }
+    assert cues[1] == SubtitleCue { start_ms: 60005, end_ms: 62005, text: "Bye" }
+}
+
+test "titles are found by reading the whole file when there is no index" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let film = film_with_titles(false)
+        let scan = TitleScan { active: true, path: "a.mkv", file_size: film.len(), track: 3 }
+        std.sys.Fs.write("a.mkv", film)?
+        check_titles(step_title_scan(mut scan, 1000))
+        assert !scan.active
+    }
+}
+
+test "titles are found through the index" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let film = film_with_titles(true)
+        let size = film.len()
+        std.sys.Fs.write("a.mkv", film)?
+        let fd = std.sys.Fs.open("a.mkv", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        // The clusters come before the index here, so it is parsed directly.
+        let .Some(head) = file_element(fd, 0) else {
+            assert false
+            return
+        }
+        let .Some(segment) = file_element(fd, head.end()) else {
+            assert false
+            return
+        }
+        let pos = segment.at
+        let spots: Vec<TitleSpot> = []
+        while pos < size {
+            let .Some(el) = file_element(fd, pos) else { break }
+            if el.id == EBML_CUES_ID { spots = parse_title_spots(file_body(fd, el).view_of(), segment.at, size, 3) }
+            pos = el.end()
+        }
+        assert spots.len() == 2
+        let scan = TitleScan { active: true, path: "a.mkv", file_size: size, track: 3, spots: move spots }
+        check_titles(step_title_scan(mut scan, 1000))
+        assert !scan.active && title_scan_percent(scan) == 100
+    }
+}

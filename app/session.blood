@@ -15,6 +15,9 @@ priv fn hydrate_state(mut s: PlayerState) needs { std.sys.Env, std.sys.Fs, Media
         if std.text.ascii_lower_str(p).ends_with(".flac") {
             let _ = probe_flac_file(p)
         }
+        // It takes the place of the file from the last time.
+        s.queue = []
+        s.current_index = .None
         add_and_open_media(mut s, p)
     }
 }

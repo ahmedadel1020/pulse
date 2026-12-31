@@ -25,3 +25,36 @@ test "parse vtt with utf8 bom" {
     assert cues.len() == 1
     assert active_cue_text(cues.view_of(), 1000) == .Some("BOM line")
 }
+
+test "markup is removed and overlapping lines stack" {
+    let cues = parse_subtitles("a.srt", "1\n00:00:01,000 --> 00:00:03,000\n{\\an8}<i>One</i>\n\n2\n00:00:02,000 --> 00:00:04,000\nTwo\n")
+    assert active_cue_text(cues.view_of(), 1500) == .Some("One")
+    assert active_cue_text(cues.view_of(), 2500) == .Some("One\nTwo")
+}
+
+test "ass files and embedded ass lines give plain text" {
+    let ass = "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\b1}Hello, you{\\b0}\\Nthere\n"
+    let cues = parse_subtitles("a.ass", ass)
+    assert cues.len() == 1
+    assert cues[0] == SubtitleCue { start_ms: 1500, end_ms: 3000, text: "Hello, you\nthere" }
+    assert plain_title("7,0,Default,,0,0,0,,{\\i1}Yes, sir", .Ass) == "Yes, sir"
+    assert plain_title("broken", .Ass) == ""
+}
+
+test "track labels name the language" {
+    assert track_label("ara", "", 1) == "Arabic"
+    assert track_label("eng", "SDH", 1) == "English — SDH"
+    assert track_label("ara", "Arabic [Egypt]", 1) == "Arabic [Egypt]"
+    assert track_label("und", "", 2) == "Track 2"
+}
+
+priv fn sample_track(main: bool, forced: bool) -> SubtitleTrack {
+    SubtitleTrack { label: "", format: "SRT", source: .Mkv(1), main, forced }
+}
+
+test "the default track is the one the file prefers, not forced signs" {
+    assert default_subtitle([sample_track(true, true), sample_track(false, false), sample_track(true, false)]) == .Some(2)
+    assert default_subtitle([sample_track(false, true), sample_track(false, false)]) == .Some(1)
+    assert default_subtitle([sample_track(true, true)]) == .Some(0)
+    assert default_subtitle([]) == .None
+}
