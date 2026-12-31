@@ -54,3 +54,11 @@ Root: HKCU; Subkey: "Software\Classes\Applications\pulse.exe\shell\open\command"
 
 [Run]
 Filename: "{app}\pulse.exe"; Description: "{cm:LaunchProgram,Pulse}"; Flags: nowait postinstall skipifsilent
+; Pulse passes /RELAUNCH=1 when the user chose to restart for an update.
+Filename: "{app}\pulse.exe"; Flags: nowait; Check: WantsRelaunch
+
+[Code]
+function WantsRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

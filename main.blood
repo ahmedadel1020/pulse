@@ -5,11 +5,13 @@ pub fn main() -> u8 {
     let s = initial_state()
     provide { std.sys.Host, std.tasks.PoolTasks, KinetoWinSys, MediaEngine.Windows, ui.WindowHost } {
         hydrate_state(mut s)
+        start_updates(mut s)
         defer {
             // Slider changes are not saved while they are made.
             persist_state_native(s)
             close_smear_audio(mut s.smear)
             KinetoWinSys.mf_shutdown()
+            install_update(s)
         }
 
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -52,6 +54,8 @@ pub fn main() -> u8 {
                             dispatch_native(mut s, move kmsg)
                             r.invalidate_all()
                         }
+                        if watch_update(mut s) { r.invalidate_all() }
+                        if s.update.restart { clean = true; return 0u8 }
                         if close_idle_menu(mut s) { r.invalidate_all() }
                         if update_controls_visible(mut s) { r.invalidate_all() }
                         if s.status == .Playing {

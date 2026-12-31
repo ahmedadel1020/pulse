@@ -34,6 +34,17 @@ priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         chip_button(mut v, "btn_stop", "Stop", false, s.accent, half, Msg.Stop)
         chip_button(mut v, "btn_sub_cfg", "Subtitles", false, s.accent, half, Msg.SelectTab(.Subtitles))
     }
+    heading(mut v, "upd_hdr", "Updates")
+    put_text(mut v, "upd_line", update_line(s.update), INK_SOFT, 12.0)
+    v.row("upd_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        let label = match s.update.state {
+            .Ready => "Restart to update"
+            .Available => "Open download page"
+            _ => "Check for updates"
+        }
+        chip_button(mut v, "upd_use", label, s.update.state == .Ready, s.accent, half, Msg.UseUpdate)
+        chip_button(mut v, "upd_auto", if s.auto_update { "Automatic: on" } else { "Automatic: off" }, false, s.accent, half, Msg.ToggleAutoUpdate)
+    }
 }
 
 priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {

@@ -7,6 +7,8 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .UseUpdate => {}
+        .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
         .SyncClock => {
             let live_pos = MediaEngine.position_ms()

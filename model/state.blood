@@ -97,6 +97,9 @@ pub struct PlayerState {
     pub notice_until_ms: u64 = 0
     /// When the position was last saved during playback, on the system clock.
     pub autosaved_ms: u64 = 0
+    pub update: UpdateInfo = UpdateInfo {}
+    /// Check when Pulse starts, and install when it closes.
+    pub auto_update: bool = true
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
 }
@@ -203,6 +206,7 @@ pub struct PersistedState {
     pub anime4k: bool = false
     pub anime4k_mode: str = "a"
     pub anime4k_high: bool = false
+    pub auto_update: bool = true
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
@@ -233,6 +237,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         anime4k: s.anime4k
         anime4k_mode: anime4k_mode_tag(s.anime4k_mode)
         anime4k_high: s.anime4k_high
+        auto_update: s.auto_update
         queue: move queue
         recent: s.recent.clone()
         resume: move resume
@@ -256,6 +261,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.anime4k = saved.anime4k
     s.anime4k_mode = parse_anime4k_mode(saved.anime4k_mode)
     s.anime4k_high = saved.anime4k_high
+    s.auto_update = saved.auto_update
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
     if saved.queue.len() > 0 {

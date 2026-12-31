@@ -47,6 +47,9 @@ pub enum Msg {
     ResetSubtitleStyle
     OpenSubtitles
     OpenSettings
+    /// Check for an update, or install the one that is ready.
+    UseUpdate
+    ToggleAutoUpdate
     SetLayout(UiLayout)
     SetAccent(AccentColor)
     SelectTab(DrawerTab)

@@ -1,0 +1,56 @@
+/// Checks for updates in the background and installs them when Pulse closes.
+namespace kineto
+
+priv const CHECK_EVERY_MS: u64 = 86400000
+
+priv fn start_updates(mut s: PlayerState) needs { KinetoWinSys } {
+    KinetoWinSys.update_mark_running()
+    s.update.own = version_text(KinetoWinSys.update_version(0))
+    if s.auto_update { check_for_update(mut s, false) }
+}
+
+priv fn check_for_update(mut s: PlayerState, asked: bool) needs { KinetoWinSys } {
+    s.update.asked = asked
+    s.update.checked_ms = KinetoWinSys.now_ms()
+    KinetoWinSys.update_check()
+}
+
+/// Follows the check that is running. Returns whether something to show has changed.
+priv fn watch_update(mut s: PlayerState) -> bool needs { KinetoWinSys } {
+    if s.auto_update && KinetoWinSys.now_ms() > s.update.checked_ms + CHECK_EVERY_MS { check_for_update(mut s, false) }
+    let state = parse_update_state(KinetoWinSys.update_state())
+    let percent = KinetoWinSys.update_percent()
+    if state == s.update.state && percent == s.update.percent { return false }
+    let ended = state != s.update.state
+    s.update.state = state
+    s.update.percent = percent
+    if state == .Available || state == .Downloading || state == .Ready {
+        s.update.found = version_text(KinetoWinSys.update_version(1))
+    }
+    if ended {
+        if update_notice(s.update, s.auto_update) is .Some(text) { show_notice(mut s, text) }
+    }
+    true
+}
+
+/// The button in the settings: restart to install, open the download page, or check again.
+priv fn use_update(mut s: PlayerState) needs { KinetoWinSys } {
+    if s.update.state == .Ready {
+        if KinetoWinSys.update_others_open() != 0 {
+            show_notice(mut s, "Close the other Pulse windows first")
+        } else {
+            s.update.restart = true
+        }
+    } else if s.update.state == .Available {
+        KinetoWinSys.update_open_page()
+    } else {
+        check_for_update(mut s, true)
+    }
+}
+
+/// The last thing before Pulse exits.
+priv fn install_update(s: PlayerState) needs { KinetoWinSys } {
+    if s.update.restart || s.auto_update {
+        let _ = KinetoWinSys.update_install(if s.update.restart { 1 } else { 0 })
+    }
+}

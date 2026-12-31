@@ -14,12 +14,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-x86_64:
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     defaults:
       run:
         shell: pwsh
@@ -32,6 +35,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Read version
+        id: version
         run: |
           if ((Get-Content package.blood -Raw) -notmatch '(?m)^    version: "(\d+\.\d+\.\d+)"') { throw "No version in package.blood" }
           $version = $Matches[1]
@@ -45,7 +49,8 @@ jobs:
             $publish = -not $tag
           }
           "VERSION=$version" >> $env:GITHUB_ENV
-          "PUBLISH=$("$publish".ToLower())" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "publish=$("$publish".ToLower())" >> $env:GITHUB_OUTPUT
           "Version $version, publish: $publish"
 
       - name: Install Blood
@@ -116,15 +121,45 @@ jobs:
           for ($i = 0; $i -lt 20 -and (Test-Path $app); $i++) { Start-Sleep 1 }
           if (Test-Path $app) { throw "Uninstall left pulse.exe behind" }
 
-      - name: Package portable zip and checksums
+      - name: Update from an older version
+        run: |
+          $package = Get-Content package.blood -Raw
+          Set-Content package.blood ($package -replace '(?m)^    version: "[^"]+"', '    version: "0.0.1"') -NoNewline
+          blood build kineto.main -o pulse-old.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Content package.blood $package -NoNewline
+
+          $app = "$env:LOCALAPPDATA\Programs\Pulse\pulse.exe"
+          $setup = "dist\pulse-v$env:VERSION-setup.exe"
+          Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          Copy-Item pulse-old.exe $app -Force
+          $latest = (Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/latest" -Method Head).BaseResponse.RequestMessage.RequestUri.Segments[-1].TrimStart('v')
+          $p = Start-Process $app -PassThru
+          $ready = "$env:LOCALAPPDATA\Pulse\Updates\pulse-v$latest-setup.exe"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $ready); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $ready)) { throw "Pulse did not download version $latest" }
+          Start-Sleep 3
+          $p.Refresh(); [void]$p.CloseMainWindow()
+          if (-not $p.WaitForExit(15000)) { throw "Pulse did not close" }
+          for ($i = 0; $i -lt 60 -and (Get-Item $app -ErrorAction Ignore).VersionInfo.FileVersion -ne $latest; $i++) { Start-Sleep 1 }
+          $now = (Get-Item $app).VersionInfo.FileVersion
+          if ($now -ne $latest) { throw "Expected version $latest after closing Pulse, found $now" }
+          "Updated itself from 0.0.1 to $now"
+          while (Get-Process "pulse-v*" -ErrorAction Ignore) { Start-Sleep 1 }
+
+          # What "Restart to update" does with this version's installer.
+          Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1' -Wait
+          Start-Sleep 5
+          $p = Get-Process pulse -ErrorAction Ignore
+          if (-not $p) { throw "Pulse did not open again after the update" }
+          "Opened again as $((Get-Item $app).VersionInfo.FileVersion)"
+          $p | Stop-Process
+
+      - name: Package portable zip
         run: |
           New-Item -ItemType Directory -Force dist/stage | Out-Null
           Copy-Item pulse.exe, vcruntime140.dll, README.md, installer/THIRD-PARTY-NOTICES.txt dist/stage
           Compress-Archive dist/stage/* "dist/pulse-v$env:VERSION-windows-x86_64.zip" -Force
-          Get-ChildItem dist/*.exe, dist/*.zip | ForEach-Object {
-            "$((Get-FileHash $_).Hash.ToLowerInvariant())  $($_.Name)"
-          } | Out-File dist/SHA256SUMS.txt -Encoding ascii
-          Get-Content dist/SHA256SUMS.txt
 
       - name: Upload build
         if: always()
@@ -134,11 +169,104 @@ jobs:
           path: |
             dist/*.exe
             dist/*.zip
-            dist/SHA256SUMS.txt
             dist/screenshot.png
 
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build
+        working-directory: android
+        run: |
+          version=$(sed -n 's/^    version: "\([0-9.]*\)"/\1/p' ../package.blood)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p ../dist ../test-apk
+          if [ -n "$SIGNING_KEY" ]; then
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/pulse.jks"
+            echo "$SIGNING_KEY" | base64 -d > "$ANDROID_KEYSTORE"
+            gradle --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "../dist/pulse-v$version-android.apk"
+            rm "$ANDROID_KEYSTORE"
+            "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --print-certs "../dist/pulse-v$version-android.apk"
+          else
+            echo "::warning::No signing key, so this run makes no Android file to publish."
+            gradle --no-daemon assembleRelease
+          fi
+          # Two test versions that look for updates on this machine.
+          for v in 0.0.1 0.0.2; do
+            gradle --no-daemon assembleDebug -PappVersion=$v -PreleasesUrl=http://10.0.2.2:8123/releases
+            cp app/build/outputs/apk/debug/app-debug.apk ../test-apk/$v.apk
+          done
+
+      - name: Make a test video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          printf '1\n00:00:00,500 --> 00:00:25,000\nThis is an English line\n' > en.srt
+          printf '1\n00:00:00,500 --> 00:00:25,000\n\xd9\x87\xd8\xb0\xd8\xa7 \xd8\xb3\xd8\xb7\xd8\xb1 \xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\n' > ar.srt
+          ffmpeg -v error -f lavfi -i testsrc2=s=640x360:r=24:d=50 -f lavfi -i sine=440:d=50 -i en.srt -i ar.srt \
+            -map 0 -map 1 -map 2 -map 3 -c:v libx264 -pix_fmt yuv420p -c:a aac -c:s srt \
+            -metadata:s:s:0 language=eng -metadata:s:s:1 language=ara test.mkv
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Try it on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 android/test/emulator.py test-apk/0.0.1.apk test-apk/0.0.2.apk test.mkv dist/screens
+
+      - name: Upload build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-android
+          path: dist
+
+  publish:
+    needs: [windows-x86_64, android]
+    if: needs.windows-x86_64.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.windows-x86_64.outputs.version }}
+    steps:
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          # The updaters look for these names.
+          sha256sum "pulse-v$VERSION-setup.exe" "pulse-v$VERSION-windows-x86_64.zip" "pulse-v$VERSION-android.apk" | tee SHA256SUMS.txt
+
       - name: Publish GitHub Release
-        if: env.PUBLISH == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
@@ -148,5 +276,6 @@ jobs:
           files: |
             dist/pulse-*-setup.exe
             dist/pulse-*-windows-x86_64.zip
+            dist/pulse-*-android.apk
             dist/SHA256SUMS.txt
           generate_release_notes: true

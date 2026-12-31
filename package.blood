@@ -33,6 +33,7 @@ Package {
                 "win/wasapi.c"
                 "win/input.c"
                 "win/files.c"
+                "win/updater.c"
                 "win/thumbnails.c"
             ]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
@@ -53,6 +54,9 @@ Package {
                 "d3d11"
                 "dxgi"
                 "dxguid"
+                "winhttp"
+                "bcrypt"
+                "version"
                 "uuid"
             ]
         }
