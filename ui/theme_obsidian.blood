@@ -61,6 +61,7 @@ priv fn obsidian_bar(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
                 icon_button(mut v, "btn_next", ICON_NEXT, "Next", 32.0, 14.0, INK, Msg.NextTrack)
             }
             v.row("right", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+                anime4k_button(mut v, s)
                 cc_button(mut v, s)
                 settings_button(mut v)
                 fullscreen_button(mut v, s)

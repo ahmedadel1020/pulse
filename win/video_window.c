@@ -105,6 +105,7 @@ void kw_sync_video_window_to_host(void) {
             RECT vrc = { 0, 0, vw, vh };
             IMFVideoDisplayControl_SetVideoPosition(kw_ctx.video_display, NULL, &vrc);
         }
+        kw_a4k_resize(vw, vh);
         kw_ctx.last_video_rect = target;
         kw_ctx.video_rect_valid = 1;
         kw_ctx.region_dirty = 1;
@@ -212,7 +213,7 @@ HWND kw_ensure_video_window(void) {
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         k_video_class,
         L"Pulse Video",
-        WS_POPUP,
+        WS_POPUP | WS_CLIPCHILDREN,
         0,
         0,
         640,

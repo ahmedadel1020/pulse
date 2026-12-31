@@ -43,6 +43,23 @@ pub fn cc_button(mut v: ui.View<Msg>, s: PlayerState) {
     icon_button(mut v, "btn_subs", ICON_CC, "Subtitles", 30.0, 15.0, if s.subtitles_enabled { INK } else { 0x5c5c60u32 }, Msg.OpenSubtitles)
 }
 
+/// Turns Anime4K on and off; accent-colored while on.
+pub fn anime4k_button(mut v: ui.View<Msg>, s: PlayerState) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(10.5, ui.FACE_SEMIBOLD, .Center)
+        color: .Some(rgb(if s.anime4k { accent_text_hex(s.accent) } else { 0x8e8e93u32 }))
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(rgb(0xffffffu32, 0.09))
+        pressed_bg: .Some(rgb(0xffffffu32, 0.16))
+        border_w: 1.0
+        border: .Some(if s.anime4k { rgb(accent_hex(s.accent), 0.85) } else { rgb(0x3a3a3eu32) })
+        radius: 5.0
+        pad: one_line_pad(20.0, 10.5)
+    })
+    v.button_box("btn_a4k", "A4K", .Fixed { pt: 34.0 }, .Fixed { pt: 20.0 }, st, Msg.ToggleAnime4K)
+    v.describe_label(if s.anime4k { "Anime4K, on" } else { "Anime4K, off" })
+}
+
 pub fn settings_button(mut v: ui.View<Msg>) {
     icon_button(mut v, "btn_cfg", ICON_SETTINGS, "Theme and settings", 30.0, 15.0, INK_SOFT, Msg.OpenSettings)
 }

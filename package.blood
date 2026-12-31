@@ -1,6 +1,6 @@
 Package {
     name: "kineto"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "kineto.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -28,6 +28,8 @@ Package {
                 "win/video_window.c"
                 "win/subtitle_overlay.c"
                 "win/media_session.c", "win/patched_file.c"
+                "win/anime4k.c"
+                "win/equalizer.c"
                 "win/wasapi.c"
                 "win/input.c"
                 "win/files.c"
@@ -48,6 +50,9 @@ Package {
                 "user32"
                 "gdi32"
                 "gdiplus"
+                "d3d11"
+                "dxgi"
+                "dxguid"
                 "uuid"
             ]
         }

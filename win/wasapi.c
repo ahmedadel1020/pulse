@@ -1,6 +1,8 @@
 // WASAPI PCM output for the pure-Blood FLAC and AC-3 decoders.
 #include "kineto_internal.h"
 
+#define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
+
 static const CLSID CLSID_MMDeviceEnum = {0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
 static const IID IID_IMMDeviceEnum = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
 static const IID IID_IAudioClient_ = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
@@ -69,9 +71,37 @@ int32_t kineto_wasapi_open(uint32_t sample_rate, uint32_t channels, uint32_t bit
 
     kw_ctx.wasapi_frame_bytes = wfx.nBlockAlign;
     kw_ctx.wasapi_rate = sample_rate;
+    kw_ctx.wasapi_bits = bits_per_sample;
+    kw_eq_start(&kw_ctx.wasapi_eq, (int)sample_rate, (int)channels);
     hr = IAudioClient_Start(kw_ctx.audio_client);
     if (FAILED(hr)) { kineto_wasapi_close(); return -8; }
     return 0;
+}
+
+// Copies `frames` frames to the stream through the equalizer.
+static void copy_equalized(BYTE *dst, const uint8_t *src, size_t frames) {
+    float mixed[1024];
+    size_t bytes = kw_ctx.wasapi_bits / 8, channels = (size_t)kw_ctx.wasapi_eq.channels;
+    size_t step = COUNT_OF(mixed) / channels;
+    float scale = bytes == 2 ? 32768.0f : 8388608.0f;
+    while (frames > 0) {
+        size_t n = frames < step ? frames : step;
+        for (size_t i = 0; i < n * channels; i++, src += bytes) {
+            int32_t v = bytes == 2 ? (int16_t)(src[0] | src[1] << 8) : (int32_t)((uint32_t)src[0] << 8 | (uint32_t)src[1] << 16 | (uint32_t)src[2] << 24) >> 8;
+            mixed[i] = (float)v / scale;
+        }
+        kw_eq_process(&kw_ctx.wasapi_eq, mixed, n);
+        for (size_t i = 0; i < n * channels; i++, dst += bytes) {
+            float x = mixed[i] * scale;
+            int32_t v = (int32_t)(x < 0 ? x - 0.5f : x + 0.5f);
+            if (v > (int32_t)scale - 1) v = (int32_t)scale - 1;
+            if (v < -(int32_t)scale) v = -(int32_t)scale;
+            dst[0] = (BYTE)v;
+            dst[1] = (BYTE)(v >> 8);
+            if (bytes == 3) dst[2] = (BYTE)(v >> 16);
+        }
+        frames -= n;
+    }
 }
 
 // Frames that can be queued now without waiting, or -1 when no stream is usable.
@@ -97,6 +127,7 @@ int32_t kineto_wasapi_write(const uint8_t *pcm_ptr, size_t pcm_len) {
     size_t frame_bytes = kw_ctx.wasapi_frame_bytes;
     size_t total_frames = pcm_len / frame_bytes;
     size_t written = 0;
+    int equalize = (kw_ctx.wasapi_bits == 16 || kw_ctx.wasapi_bits == 24) && kw_ctx.wasapi_eq.channels <= KINETO_EQ_CHANNELS;
     while (written < total_frames) {
         UINT32 padding = 0;
         if (FAILED(IAudioClient_GetCurrentPadding(kw_ctx.audio_client, &padding))) return -2;
@@ -109,7 +140,12 @@ int32_t kineto_wasapi_write(const uint8_t *pcm_ptr, size_t pcm_len) {
         UINT32 chunk = (UINT32)(remain < avail ? remain : avail);
         BYTE *dst = NULL;
         if (FAILED(IAudioRenderClient_GetBuffer(kw_ctx.render_client, chunk, &dst))) return -3;
-        memcpy(dst, pcm_ptr + written * frame_bytes, (size_t)chunk * frame_bytes);
+        const uint8_t *src = pcm_ptr + written * frame_bytes;
+        if (equalize) {
+            copy_equalized(dst, src, chunk);
+        } else {
+            memcpy(dst, src, (size_t)chunk * frame_bytes);
+        }
         IAudioRenderClient_ReleaseBuffer(kw_ctx.render_client, chunk, 0);
         written += chunk;
     }

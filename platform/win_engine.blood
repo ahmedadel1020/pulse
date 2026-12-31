@@ -44,8 +44,8 @@ pub layer MediaEngine.Windows: MediaEngine needs { KinetoWinSys, std.sys.Fs, std
     fn set_speed(speed: f32) {
         KinetoWinSys.mf_set_speed(speed)
     }
-    fn set_eq(_eq: EqBands) {
-        // DSP EQ filter graph plugs into WASAPI / MF transform in Milestone 3.
+    fn set_eq(eq: EqBands) {
+        KinetoWinSys.set_eq(eq.b60, eq.b230, eq.b910, eq.b4k, eq.b14k)
     }
     fn set_video_adjust(adj: VideoAdjust) {
         KinetoWinSys.set_video_adjust(adj.brightness, adj.contrast, adj.saturation)

@@ -14,6 +14,42 @@ pub fn EqBands.flat() -> EqBands {
     EqBands {}
 }
 
+/// Ready-made equalizer settings.
+@derive(Eq, Show, Copy)
+pub enum EqPreset {
+    Flat
+    Bass
+    Voice
+    Treble
+    Music
+    Night
+}
+
+pub fn eq_preset_name(preset: EqPreset) -> str {
+    match preset {
+        .Flat => "Flat"
+        .Bass => "Bass"
+        .Voice => "Voice"
+        .Treble => "Treble"
+        .Music => "Music"
+        .Night => "Night"
+    }
+}
+
+/// The bands of a preset. Neighbouring bands add up, so these stay well below the 12 dB limit.
+pub fn eq_preset_bands(preset: EqPreset) -> EqBands {
+    match preset {
+        .Flat => EqBands.flat()
+        .Bass => EqBands { b60: 7.0, b230: 3.0, b910: 0.0, b4k: 0.0, b14k: 0.0 }
+        // Less rumble, more of the range that makes words clear.
+        .Voice => EqBands { b60: -6.0, b230: -2.0, b910: 3.0, b4k: 5.0, b14k: 0.0 }
+        .Treble => EqBands { b60: 0.0, b230: 0.0, b910: 0.0, b4k: 3.0, b14k: 6.0 }
+        .Music => EqBands { b60: 4.0, b230: 1.0, b910: -1.5, b4k: 2.0, b14k: 4.0 }
+        // Bass is what neighbours hear through walls.
+        .Night => EqBands { b60: -10.0, b230: -4.0, b910: 1.0, b4k: 2.0, b14k: 0.0 }
+    }
+}
+
 @derive(Copy, Eq, Show, std.Json)
 pub struct VideoAdjust {
     pub brightness: f32 = 1.0

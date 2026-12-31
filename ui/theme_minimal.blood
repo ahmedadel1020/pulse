@@ -54,6 +54,7 @@ priv fn minimal_capsule(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
             time_readout(mut v, s, ui.FACE_TABULAR_MONO)
             v.spacer("cap_fill", .Fill, .Fixed { pt: 1.0 })
             volume_control(mut v, s, 60.0, look)
+            anime4k_button(mut v, s)
             cc_button(mut v, s)
             speed_button(mut v, s, ui.FACE_TABULAR_MONO, true)
             settings_button(mut v)
