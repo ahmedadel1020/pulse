@@ -72,11 +72,32 @@ priv fn equalizer_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
 }
 
 priv fn color_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    anime4k_options(mut v, s, width)
+    heading(mut v, "vid_hdr", "Picture")
     let spec = ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width }
     adjust_slider(mut v, s, "vid_bri", "Brightness", format_pct(s.video_adjust.brightness), s.video_adjust.brightness, spec, { x => Msg.SetVideoParam(0, x) })
     adjust_slider(mut v, s, "vid_con", "Contrast", format_pct(s.video_adjust.contrast), s.video_adjust.contrast, spec, { x => Msg.SetVideoParam(1, x) })
     adjust_slider(mut v, s, "vid_sat", "Saturation", format_pct(s.video_adjust.saturation), s.video_adjust.saturation, spec, { x => Msg.SetVideoParam(2, x) })
     chip_button(mut v, "btn_reset_color", "Reset EQ and color", false, s.accent, 150.0, Msg.ResetAdjustments)
+}
+
+priv fn anime4k_options(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    heading(mut v, "a4k_hdr", "Anime4K")
+    let quarter = (width - 24.0) * 0.25
+    v.row("a4k_modes", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        chip_button(mut v, "a4k_off", "Off", !s.anime4k, s.accent, quarter, if s.anime4k { Msg.ToggleAnime4K } else { Msg.Noop })
+        for mode in [Anime4kMode.A, Anime4kMode.B, Anime4kMode.C] {
+            let name = anime4k_mode_name(mode)
+            chip_button(mut v, "a4k_${anime4k_mode_tag(mode)}", name, s.anime4k && s.anime4k_mode == mode, s.accent, quarter, Msg.SetAnime4KMode(mode))
+        }
+    }
+    put_text(mut v, "a4k_hint", if s.anime4k { anime4k_mode_hint(s.anime4k_mode) } else { "Makes anime sharper with the graphics card." }, INK_MUTED, 11.0)
+    if !s.anime4k { return }
+    let half = (width - 8.0) * 0.5
+    v.row("a4k_quality", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        chip_button(mut v, "a4k_fast", "Fast", !s.anime4k_high, s.accent, half, Msg.SetAnime4KHigh(false))
+        chip_button(mut v, "a4k_high", "High quality", s.anime4k_high, s.accent, half, Msg.SetAnime4KHigh(true))
+    }
 }
 
 priv fn recent_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {

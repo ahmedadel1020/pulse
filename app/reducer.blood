@@ -227,6 +227,19 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if band == 4 { s.eq.b14k = v }
             MediaEngine.set_eq(s.eq)
         }
+        .ToggleAnime4K => {
+            s.anime4k = !s.anime4k
+            s.anime4k_slow_told = false
+        }
+        .SetAnime4KMode(mode) => {
+            s.anime4k = true
+            s.anime4k_mode = mode
+            s.anime4k_slow_told = false
+        }
+        .SetAnime4KHigh(high) => {
+            s.anime4k_high = high
+            s.anime4k_slow_told = false
+        }
         .SetVideoParam(param, val) => {
             let v = clamp_video_param(val)
             if param == 0 { s.video_adjust.brightness = v }
@@ -301,6 +314,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
     s.current_index = .Some(idx)
     s.track_open = true
     s.check_audio = true
+    s.anime4k_slow_told = false
     s.duration_ms = if opened_dur > 0 { opened_dur } else { t.duration_ms }
     let saved = find_resume_ms(s.resume.view_of(), t.path)
     s.position_ms = if saved < s.duration_ms { saved } else { 0 }

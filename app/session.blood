@@ -5,6 +5,7 @@ priv fn hydrate_state(mut s: PlayerState) needs { std.sys.Env, std.sys.Fs, Media
     let cfg = default_state_path()
     s.state_path = cfg.clone()
     apply_persisted(mut s, load_state(cfg))
+    sync_native_anime4k(s)
     MediaEngine.set_volume(s.volume)
     MediaEngine.set_muted(s.muted)
     MediaEngine.set_speed(s.speed)

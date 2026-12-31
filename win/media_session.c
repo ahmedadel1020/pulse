@@ -6,6 +6,7 @@ static void cancel_seek(void) {
     kw_ctx.seek_queued = 0;
     kw_ctx.seek_settling = 0;
     kw_ctx.ended = 0;
+    kw_ctx.still_active = 0;
 }
 
 static void release_session(void) {
@@ -16,6 +17,7 @@ static void release_session(void) {
     if (kw_ctx.source) {
         IMFMediaSource_Shutdown(kw_ctx.source);
     }
+    kw_a4k_stop();
     if (kw_ctx.rate_ctrl) { IMFRateControl_Release(kw_ctx.rate_ctrl); kw_ctx.rate_ctrl = NULL; }
     if (kw_ctx.video_display) { IMFVideoDisplayControl_Release(kw_ctx.video_display); kw_ctx.video_display = NULL; }
     if (kw_ctx.audio_vol) { IMFSimpleAudioVolume_Release(kw_ctx.audio_vol); kw_ctx.audio_vol = NULL; }
@@ -36,7 +38,7 @@ static void release_session(void) {
 
 // The volume to play at: zero while muted.
 float kw_effective_volume(void) {
-    if (kw_ctx.muted || kw_ctx.volume < 0.0f) return 0.0f;
+    if (kw_ctx.muted || kw_ctx.still_active || kw_ctx.volume < 0.0f) return 0.0f;
     return kw_ctx.volume > 1.0f ? 1.0f : kw_ctx.volume;
 }
 
@@ -46,7 +48,7 @@ static void apply_audio_volume(void) {
     }
     if (!kw_ctx.audio_vol) return;
     IMFSimpleAudioVolume_SetMasterVolume(kw_ctx.audio_vol, kw_effective_volume());
-    IMFSimpleAudioVolume_SetMute(kw_ctx.audio_vol, kw_ctx.muted ? TRUE : FALSE);
+    IMFSimpleAudioVolume_SetMute(kw_ctx.audio_vol, kw_ctx.muted || kw_ctx.still_active ? TRUE : FALSE);
 }
 
 static HRESULT add_stream_node(
@@ -70,7 +72,8 @@ static HRESULT add_stream_node(
         hr = MFCreateAudioRendererActivate(&activate);
     } else if (IsEqualGUID(&major, &MFMediaType_Video)) {
         if (out_has_video) *out_has_video = 1;
-        hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
+        if (kw_a4k_wanted() && !kw_ctx.plain_video) activate = kw_a4k_create_sink(sd);
+        if (!activate) hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
     } else {
         return S_FALSE;
     }
@@ -310,6 +313,7 @@ static int32_t open_session(const wchar_t *wpath, const HeaderPatch *patch, int 
         kw_set_last_hr_error("Resolve topology", hr);
         return -11;
     }
+    if (*out_has_video) kw_a4k_start(kw_ctx.session, kw_ctx.video_hwnd);
     bind_services();
     return 0;
 }
@@ -415,6 +419,19 @@ static int32_t open_with_other_audio(const wchar_t *wpath, const HeaderPatch *pa
     return rc;
 }
 
+// Opens a file with the sound that can be played.
+static int32_t open_best(const wchar_t *wpath, const HeaderPatch *patch, int *out_has_video) {
+    int has_audio = 0;
+    int32_t rc = open_session(wpath, patch, AUDIO_DEFAULT, out_has_video, &has_audio);
+    if (rc != 0 && *out_has_video && has_audio) {
+        // One stream without a decoder fails the whole file. In movies that is usually the sound
+        // (Dolby, DTS), so keep the video and look for sound that can be played.
+        rc = open_with_other_audio(wpath, patch, out_has_video);
+        if (rc == 0) kw_set_last_error_str("");
+    }
+    return rc;
+}
+
 // Opens a file. When `header_len` is not zero, `header` stands in for its first `resume_at` bytes.
 int32_t kineto_mf_open(
     const uint8_t *path_ptr, size_t path_len,
@@ -438,12 +455,12 @@ int32_t kineto_mf_open(
     release_session();
 
     int has_video = 0;
-    int has_audio = 0;
-    int32_t rc = open_session(wpath, &patch, AUDIO_DEFAULT, &has_video, &has_audio);
-    if (rc != 0 && has_video && has_audio) {
-        // One stream without a decoder fails the whole file. In movies that is usually the sound
-        // (Dolby, DTS), so keep the video and look for sound that can be played.
-        rc = open_with_other_audio(wpath, &patch, &has_video);
+    int32_t rc = open_best(wpath, &patch, &has_video);
+    if (rc != 0 && has_video && kw_a4k_wanted()) {
+        release_session();
+        kw_ctx.plain_video = 1;
+        rc = open_best(wpath, &patch, &has_video);
+        kw_ctx.plain_video = 0;
         if (rc == 0) kw_set_last_error_str("");
     }
     if (out_dur_ms) *out_dur_ms = kineto_mf_duration_ms();
@@ -465,8 +482,16 @@ int32_t kineto_mf_missing_audio(void) {
     return kw_ctx.missing_audio;
 }
 
+static void end_still(void) {
+    if (!kw_ctx.still_active) return;
+    kw_ctx.still_active = 0;
+    kw_a4k_end_still();
+    apply_audio_volume();
+}
+
 void kineto_mf_play(void) {
     if (!kw_ctx.has_session || !kw_ctx.session) return;
+    end_still();
     PROPVARIANT var;
     PropVariantInit(&var);
     var.vt = VT_EMPTY;
@@ -487,6 +512,7 @@ void kineto_mf_pause(void) {
 
 void kineto_mf_stop(void) {
     if (!kw_ctx.has_session || !kw_ctx.session) return;
+    end_still();
     cancel_seek();
     IMFMediaSession_Stop(kw_ctx.session);
     kw_ctx.is_playing = 0;
@@ -499,13 +525,20 @@ static void start_seek(void) {
     var.vt = VT_I8;
     var.hVal.QuadPart = kw_ctx.seek_target_100ns;
     kw_ctx.seek_queued = 0;
+    int still = !kw_ctx.is_playing && kw_a4k_running();
+    if (still) {
+        kw_ctx.still_active = 1;
+        kw_ctx.still_tick = GetTickCount64();
+        apply_audio_volume();
+    }
+    kw_a4k_jump(kw_ctx.seek_target_100ns, still);
     if (SUCCEEDED(IMFMediaSession_Start(kw_ctx.session, &GUID_NULL, &var))) {
         kw_ctx.starts_pending++;
         kw_ctx.seek_active = 1;
         kw_ctx.seek_tick = GetTickCount64();
     }
     PropVariantClear(&var);
-    if (!kw_ctx.is_playing) {
+    if (!kw_ctx.is_playing && !still) {
         IMFMediaSession_Pause(kw_ctx.session);
     }
 }
@@ -529,6 +562,10 @@ void kw_pump_session(void) {
         kw_ctx.seek_active = 0;
         kw_ctx.seek_settling = 1;
         kw_ctx.seek_tick = now;
+    }
+    if (kw_ctx.still_active && !kw_ctx.seek_active && !kw_ctx.seek_queued && (kw_a4k_still_done() || now - kw_ctx.still_tick > 5000ULL)) {
+        IMFMediaSession_Pause(kw_ctx.session);
+        end_still();
     }
     if (kw_ctx.seek_queued && !kw_ctx.seek_active) start_seek();
 }
@@ -637,6 +674,7 @@ uint64_t kineto_mf_duration_ms(void) {
 
 void kineto_mf_shutdown(void) {
     release_session();
+    kw_a4k_shutdown();
     if (kw_ctx.sub_hwnd) {
         DestroyWindow(kw_ctx.sub_hwnd);
         kw_ctx.sub_hwnd = NULL;

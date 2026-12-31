@@ -40,7 +40,10 @@ priv fn settle_fallback(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, st
     if !refused && !opened { return }
     let .Some(track) = current_track(s) else { return }
     ensure_subtitles_listed(mut s)
-    if opened { s.quick_spots = mkv_quick_spots(track.path) }
+    if opened {
+        s.quick_spots = mkv_quick_spots(track.path)
+        check_anime4k_opened(mut s)
+    }
     if !refused && missing == 0 { return }
     if missing != 0 {
         start_companion_audio(mut s, track.path, if missing > 0 { missing.to_u64() } else { 0 })

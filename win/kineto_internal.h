@@ -54,6 +54,8 @@ typedef struct KinetoWinCtx {
     // See kineto_mf_missing_audio.
     int missing_audio;
     int fullscreen;
+    // The next session draws video as Windows does, whatever the Anime4K setting.
+    int plain_video;
     // Points from each host client edge to the video surface, computed by `chrome_layout`.
     int inset_left;
     int inset_top;
@@ -84,6 +86,9 @@ typedef struct KinetoWinCtx {
     int seek_settling;       // Done, but the clock may not show the new place yet.
     int64_t seek_target_100ns;
     ULONGLONG seek_tick;
+    // Anime4K gets no frames from a paused session, so a jump while paused plays silently until one arrives.
+    int still_active;
+    ULONGLONG still_tick;
     wchar_t sub_text[1024];
     // See kineto_set_subtitle_style.
     wchar_t sub_font[LF_FACESIZE];
@@ -142,6 +147,18 @@ void kw_ensure_subtitle_window(void);
 
 // wasapi.c
 void kw_apply_wasapi_volume(void);
+
+// anime4k.c
+int kw_a4k_wanted(void);
+IMFActivate *kw_a4k_create_sink(IMFStreamDescriptor *sd);
+int kw_a4k_start(IMFMediaSession *session, HWND parent);
+void kw_a4k_stop(void);
+int kw_a4k_running(void);
+void kw_a4k_jump(int64_t time, int still);
+int kw_a4k_still_done(void);
+void kw_a4k_end_still(void);
+void kw_a4k_shutdown(void);
+void kw_a4k_resize(int w, int h);
 
 // media_session.c
 float kw_effective_volume(void);

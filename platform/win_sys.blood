@@ -50,6 +50,12 @@ pub extern service KinetoWinSys {
     /// of the window. -1 when it is somewhere else.
     fn right_edge_idle_ms(width: f32) -> i32 = "kineto_right_edge_idle_ms"
     fn poll_cursor_moved() -> i32 = "kineto_poll_cursor_moved"
+    /// Draws the video with Anime4K: `mode` is 0 for off, or 1 to 3 for A to C. Turning it on or off needs
+    /// `mf_open` to take effect.
+    fn set_anime4k(mode: i32, high: i32) = "kineto_set_anime4k"
+    /// 0 when the open video is drawn without Anime4K, 1 with it, 2 when the graphics card is too slow, and
+    /// -1 when it has failed.
+    fn anime4k_state() -> i32 = "kineto_anime4k_state"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"
 }

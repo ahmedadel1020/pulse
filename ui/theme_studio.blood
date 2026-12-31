@@ -110,9 +110,12 @@ priv fn studio_deck(mut v: ui.View<Msg>, s: PlayerState, deck_w: f32) {
                 }
                 v.row("right", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
                     volume_control(mut v, s, if side > 150.0 { 84.0 } else { 0.0 }, look)
-                    if side > 290.0 {
+                    if side > 330.0 {
                         divider_v(mut v, "viz_div", 18.0)
                         mini_spectrum(mut v, s, "deck_viz", 14, 20.0)
+                    }
+                    if side > 250.0 {
+                        anime4k_button(mut v, s)
                         cc_button(mut v, s)
                     }
                     fullscreen_button(mut v, s)

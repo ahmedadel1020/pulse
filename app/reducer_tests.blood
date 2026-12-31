@@ -181,3 +181,23 @@ test "removing the playing file does not give its position to the next one" {
         assert to_persisted(s).queue.len() == 0
     }
 }
+
+test "choosing an Anime4K mode turns it on, and the choice is saved" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        assert !s.anime4k && anime4k_code(s.anime4k, s.anime4k_mode) == 0
+        apply_msg(mut s, Msg.SetAnime4KMode(.B))
+        apply_msg(mut s, Msg.SetAnime4KHigh(true))
+        assert s.anime4k && anime4k_code(s.anime4k, s.anime4k_mode) == 2
+        // Off and on again keeps the mode.
+        apply_msg(mut s, Msg.ToggleAnime4K)
+        assert anime4k_code(s.anime4k, s.anime4k_mode) == 0
+        apply_msg(mut s, Msg.ToggleAnime4K)
+        let next = initial_state()
+        apply_persisted(mut next, to_persisted(s))
+        assert next.anime4k && next.anime4k_mode == .B && next.anime4k_high
+        for mode in [Anime4kMode.A, Anime4kMode.B, Anime4kMode.C] {
+            assert parse_anime4k_mode(anime4k_mode_tag(mode)) == mode
+        }
+    }
+}

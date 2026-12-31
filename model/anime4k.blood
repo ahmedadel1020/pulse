@@ -1,0 +1,52 @@
+/// The Anime4K setting: modes, names, and what each mode is for.
+namespace kineto
+
+@derive(Eq, Show, Copy)
+pub enum Anime4kMode {
+    A
+    B
+    C
+}
+
+pub fn anime4k_mode_tag(mode: Anime4kMode) -> str {
+    match mode {
+        .A => "a"
+        .B => "b"
+        .C => "c"
+    }
+}
+
+pub fn parse_anime4k_mode(tag: str) -> Anime4kMode {
+    match tag {
+        "b" => .B
+        "c" => .C
+        _ => .A
+    }
+}
+
+pub fn anime4k_mode_name(mode: Anime4kMode) -> str {
+    match mode {
+        .A => "Mode A"
+        .B => "Mode B"
+        .C => "Mode C"
+    }
+}
+
+/// Which videos the mode is made for.
+pub fn anime4k_mode_hint(mode: Anime4kMode) -> str {
+    match mode {
+        .A => "For most anime. Sharpens blurry lines."
+        .B => "Softer. For lines that already look sharp."
+        .C => "For clean video smaller than the screen."
+    }
+}
+
+/// The number the native renderer knows the setting by, 0 for off.
+pub fn anime4k_code(on: bool, mode: Anime4kMode) -> i32 {
+    if !on { return 0 }
+    match mode {
+        .A => 1
+        .B => 2
+        .C => 3
+    }
+}

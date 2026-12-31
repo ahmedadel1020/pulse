@@ -24,6 +24,10 @@ pub enum Msg {
     StepFrame(i64)
     SetVolume(f32)
     ToggleMute
+    ToggleAnime4K
+    /// Also turns Anime4K on.
+    SetAnime4KMode(Anime4kMode)
+    SetAnime4KHigh(bool)
     CycleSpeed
     ToggleShuffle
     CycleRepeat

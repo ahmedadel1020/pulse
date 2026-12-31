@@ -67,6 +67,12 @@ pub struct PlayerState {
     pub subtitle_preview_until_ms: u64 = 0
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
+    /// Neural upscaling for anime, its mode, and whether to use the larger networks.
+    pub anime4k: bool = false
+    pub anime4k_mode: Anime4kMode = .A
+    pub anime4k_high: bool = false
+    /// Whether it was said that the graphics card is too slow, for the current setting and file.
+    pub anime4k_slow_told: bool = false
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
     pub status_message: str = "Open a file to start watching"
@@ -194,6 +200,9 @@ pub struct PersistedState {
     pub accent: str = "crimson"
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
+    pub anime4k: bool = false
+    pub anime4k_mode: str = "a"
+    pub anime4k_high: bool = false
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
@@ -221,6 +230,9 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         accent: accent_tag(s.accent)
         eq: s.eq
         video_adjust: s.video_adjust
+        anime4k: s.anime4k
+        anime4k_mode: anime4k_mode_tag(s.anime4k_mode)
+        anime4k_high: s.anime4k_high
         queue: move queue
         recent: s.recent.clone()
         resume: move resume
@@ -241,6 +253,9 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.accent = parse_accent(saved.accent)
     s.eq = saved.eq
     s.video_adjust = saved.video_adjust
+    s.anime4k = saved.anime4k
+    s.anime4k_mode = parse_anime4k_mode(saved.anime4k_mode)
+    s.anime4k_high = saved.anime4k_high
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
     if saved.queue.len() > 0 {
