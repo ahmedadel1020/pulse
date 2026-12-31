@@ -227,6 +227,11 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if band == 4 { s.eq.b14k = v }
             MediaEngine.set_eq(s.eq)
         }
+        .SetEqPreset(preset) => {
+            s.eq = eq_preset_bands(preset)
+            MediaEngine.set_eq(s.eq)
+            s.status_message = "Equalizer: ${eq_preset_name(preset)}"
+        }
         .ToggleAnime4K => {
             s.anime4k = !s.anime4k
             s.anime4k_slow_told = false

@@ -61,7 +61,22 @@ priv fn adjust_slider(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str,
     }
 }
 
+/// One row of three presets. The one that matches the bands is lit.
+priv fn preset_row(mut v: ui.View<Msg>, s: PlayerState, key: str, presets: [EqPreset], width: f32) {
+    let third = (width - 16.0) / 3.0
+    v.row(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        for preset in presets {
+            let name = eq_preset_name(preset)
+            chip_button(mut v, "eq_preset_$name", name, s.eq == eq_preset_bands(preset), s.accent, third, Msg.SetEqPreset(preset))
+        }
+    }
+}
+
 priv fn equalizer_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    heading(mut v, "eq_presets_hdr", "Presets")
+    preset_row(mut v, s, "eq_presets_1", [EqPreset.Flat, EqPreset.Bass, EqPreset.Voice], width)
+    preset_row(mut v, s, "eq_presets_2", [EqPreset.Treble, EqPreset.Music, EqPreset.Night], width)
+    heading(mut v, "eq_bands_hdr", "Bands")
     let spec = ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width }
     adjust_slider(mut v, s, "eq_60", "60 Hz", format_db(s.eq.b60), s.eq.b60, spec, { x => Msg.SetEq(0, x) })
     adjust_slider(mut v, s, "eq_230", "230 Hz", format_db(s.eq.b230), s.eq.b230, spec, { x => Msg.SetEq(1, x) })

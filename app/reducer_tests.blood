@@ -201,3 +201,26 @@ test "choosing an Anime4K mode turns it on, and the choice is saved" {
         }
     }
 }
+
+test "each equalizer preset differs, keeps to the limits, and can be changed by hand" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        let presets = [EqPreset.Flat, EqPreset.Bass, EqPreset.Voice, EqPreset.Treble, EqPreset.Music, EqPreset.Night]
+        for preset in presets {
+            apply_msg(mut s, Msg.SetEqPreset(preset))
+            let matching: u64 = 0
+            for other in presets {
+                if s.eq == eq_preset_bands(other) { matching += 1 }
+            }
+            assert matching == 1
+            for db in [s.eq.b60, s.eq.b230, s.eq.b910, s.eq.b4k, s.eq.b14k] {
+                assert clamp_eq_db(db) == db
+            }
+        }
+        apply_msg(mut s, Msg.SetEqPreset(.Bass))
+        apply_msg(mut s, Msg.SetEq(4, 2.0))
+        assert s.eq.b60 == 7.0 && s.eq.b14k == 2.0
+        apply_msg(mut s, Msg.SetEqPreset(.Flat))
+        assert s.eq == EqBands.flat()
+    }
+}

@@ -51,6 +51,7 @@ pub enum Msg {
     SetAccent(AccentColor)
     SelectTab(DrawerTab)
     SetEq(u8, f32)
+    SetEqPreset(EqPreset)
     SetVideoParam(u8, f32)
     ResetAdjustments
 }
