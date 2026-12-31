@@ -1,5 +1,6 @@
 name: Release
 
+# A `v*` tag builds, tests, and publishes a release. A manual run does everything except publish.
 on:
   push:
     tags:
@@ -11,50 +12,113 @@ permissions:
 
 jobs:
   windows-x86_64:
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BLOOD_VERSION: "0.0.28"
+      # Blood targets AVX2 by default, which crashes on CPUs without it.
+      BLOOD_CPU: x86-64-v2
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install LLVM
-        shell: pwsh
+      - name: Read version
         run: |
-          if (-not (Test-Path "C:\Program Files\LLVM\bin\clang.exe")) {
-            winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements
+          if ((Get-Content package.blood -Raw) -notmatch '(?m)^    version: "(\d+\.\d+\.\d+)"') { throw "No version in package.blood" }
+          $version = $Matches[1]
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match package.blood version $version"
           }
-          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "VERSION=$version" >> $env:GITHUB_ENV
 
-      - name: Install Blood 0.0.28
-        shell: pwsh
+      - name: Install Blood
         run: |
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/dev/tools/install/install.ps1" -OutFile install.ps1
-          pwsh -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.28
-          echo "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+          pwsh -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
 
-      - name: Check, test, and build pulse.exe
-        shell: pwsh
-        run: |
-          blood check
-          blood test
-          blood build kineto.main -o pulse.exe
+      - name: Check
+        run: blood check
 
-      - name: Package release archive and checksums
-        shell: pwsh
+      - name: Test
+        run: blood test
+
+      - name: Build pulse.exe
+        run: blood build kineto.main -o pulse.exe --release
+
+      - name: Check that pulse.exe needs only DLLs that ship with Windows
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { 'v0.1.0' }
-          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          Copy-Item pulse.exe dist/stage/pulse.exe
-          Copy-Item README.md dist/stage/README.md
-          $zip = "dist/pulse-$tag-windows-x86_64.zip"
-          Compress-Archive -Path dist/stage/* -DestinationPath $zip -Force
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$hash  pulse-$tag-windows-x86_64.zip" | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
+          $deps = & "C:\Program Files\LLVM\bin\llvm-readobj.exe" --coff-imports pulse.exe |
+            Select-String '^\s+Name: (.+\.(dll|drv))$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
+          if (-not $deps) { throw "Could not read imports" }
+          $deps
+          $bad = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|LLVM|clang|libomp)' -or
+            ($_ -notmatch '^(api|ext)-ms-' -and -not (Test-Path "$env:SystemRoot\System32\$_")) }
+          if ($bad) { throw "Not part of Windows: $($bad -join ', ')" }
+
+      - name: Build installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer\pulse.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Install, launch, and uninstall
+        run: |
+          $setup = "dist\pulse-v$env:VERSION-setup.exe"
+          $app = "$env:LOCALAPPDATA\Programs\Pulse\pulse.exe"
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -or -not (Test-Path $app)) { throw "Install failed ($($p.ExitCode))" }
+
+          $p = Start-Process $app -PassThru
+          Start-Sleep 10
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\dist\screenshot.png")
+          $p.Refresh()
+          if ($p.HasExited) { throw "Pulse exited on launch with code $($p.ExitCode)" }
+          "Running, window title: '$($p.MainWindowTitle)'"
+          if ($p.MainWindowHandle -eq 0) { throw "Pulse did not open a window" }
+          $p.Kill(); $p.WaitForExit()
+
+          Start-Process "$env:LOCALAPPDATA\Programs\Pulse\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; $i -lt 20 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw "Uninstall left pulse.exe behind" }
+
+      - name: Package portable zip and checksums
+        run: |
+          New-Item -ItemType Directory -Force dist/stage | Out-Null
+          Copy-Item pulse.exe, README.md, installer/THIRD-PARTY-NOTICES.txt dist/stage
+          Compress-Archive dist/stage/* "dist/pulse-v$env:VERSION-windows-x86_64.zip" -Force
+          Get-ChildItem dist/*.exe, dist/*.zip | ForEach-Object {
+            "$((Get-FileHash $_).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Out-File dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+            dist/screenshot.png
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
+            dist/pulse-*-setup.exe
             dist/pulse-*-windows-x86_64.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true
