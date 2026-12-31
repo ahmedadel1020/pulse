@@ -41,6 +41,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
   - Background `scope` / `fork` HEVC decoder & BT.709 8-bit/10-bit YUV 4:2:0 → BGRA32 converter
 - **Anime4K** — Click **A4K** beside **CC** to sharpen and upscale anime with [Anime4K](https://github.com/bloc97/Anime4K) on the graphics card. **Color** has its modes A, B, and C, and Fast or High quality. It does not run on HDR video.
 - **Picture Colors** — Set brightness, contrast, and saturation in **Color**. They do not work on HDR video.
+- **Equalizer** — Raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB. A limiter keeps raised bands from distorting.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, and position. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
 - **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step) tabs, with resume positions saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
@@ -116,7 +117,7 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, input, files, thumbnails |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer, input, files, thumbnails |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |
 | `*_tests.blood` | Unit tests, next to the code they cover |

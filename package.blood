@@ -29,6 +29,7 @@ Package {
                 "win/subtitle_overlay.c"
                 "win/media_session.c", "win/patched_file.c"
                 "win/anime4k.c"
+                "win/equalizer.c"
                 "win/wasapi.c"
                 "win/input.c"
                 "win/files.c"

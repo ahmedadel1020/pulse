@@ -1,4 +1,4 @@
-/// Applies Anime4K and changed colors to the open video, and tells when they cannot work.
+/// Applies Anime4K, changed colors, and the equalizer to the open file, and tells when they cannot work.
 namespace kineto
 
 priv fn sync_native_anime4k(s: PlayerState) needs { KinetoWinSys } {
@@ -12,8 +12,8 @@ priv fn has_open_video(s: PlayerState) -> bool {
     parse_media_kind(track.kind) == .Video
 }
 
-/// Opens the current video again where it is, because another renderer needs a new session.
-priv fn reopen_video(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+/// Opens the current file again where it is, because some settings need a new session.
+priv fn reopen_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     let .Some(idx) = s.current_index else { return }
     let status = s.status
     let at = s.position_ms
@@ -34,18 +34,26 @@ priv fn apply_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std
     let speed = if s.anime4k_high { "High" } else { "Fast" }
     show_notice(mut s, if s.anime4k { "Anime4K on: ${anime4k_mode_name(s.anime4k_mode)}, $speed" } else { "Anime4K off" })
     s.notice_until_ms = KinetoWinSys.now_ms() + 2500
-    use_own_renderer(mut s)
+    reopen_if_needed(mut s)
     check_anime4k_opened(mut s)
 }
 
-/// Lets Pulse draw the open video in place of Windows when its settings now need that.
-priv fn use_own_renderer(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
-    if has_open_video(s) && KinetoWinSys.mf_needs_own_renderer() != 0 { reopen_video(mut s) }
+/// Opens the current file again when the settings now need Pulse's own video renderer or equalizer.
+priv fn reopen_if_needed(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if s.track_open && KinetoWinSys.mf_needs_reopen() != 0 { reopen_track(mut s) }
+}
+
+/// Plays the open file with a new equalizer setting.
+priv fn apply_equalizer(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    reopen_if_needed(mut s)
+    if s.track_open && KinetoWinSys.mf_equalizer_failed() != 0 {
+        show_notice(mut s, "The equalizer does not work with this file")
+    }
 }
 
 /// Shows new colors in the open video.
 priv fn apply_colors(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
-    use_own_renderer(mut s)
+    reopen_if_needed(mut s)
     if s.video_adjust != VideoAdjust.neutral() && has_open_video(s) && KinetoWinSys.anime4k_state() == 0 {
         show_notice(mut s, "Colors cannot be changed in this video")
     }
@@ -70,7 +78,7 @@ priv fn watch_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std
         let was_on = s.anime4k
         s.anime4k = false
         sync_native_anime4k(s)
-        reopen_video(mut s)
+        reopen_track(mut s)
         show_notice(mut s, if was_on { "Anime4K was turned off: the graphics card failed" } else { "Colors were not changed: the graphics card failed" })
     }
 }

@@ -26,6 +26,8 @@ static void release_session(void) {
     if (kw_ctx.session) { IMFMediaSession_Release(kw_ctx.session); kw_ctx.session = NULL; }
     kw_ctx.has_session = 0;
     kw_ctx.has_video = 0;
+    kw_ctx.has_audio = 0;
+    kw_ctx.has_equalizer = 0;
     kw_ctx.missing_audio = 0;
     kw_ctx.is_playing = 0;
     kw_ctx.duration_100ns = 0;
@@ -68,8 +70,12 @@ static HRESULT add_stream_node(
     if (FAILED(hr)) return hr;
 
     IMFActivate *activate = NULL;
+    IMFTransform *equalizer = NULL;
     if (IsEqualGUID(&major, &MFMediaType_Audio)) {
         hr = MFCreateAudioRendererActivate(&activate);
+        kw_ctx.has_audio = 1;
+        if (kw_eq_wanted() && !kw_ctx.plain_audio) equalizer = kw_eq_create_transform();
+        kw_ctx.has_equalizer = equalizer != NULL;
     } else if (IsEqualGUID(&major, &MFMediaType_Video)) {
         if (out_has_video) *out_has_video = 1;
         if (kw_a4k_wanted() && !kw_ctx.plain_video) activate = kw_a4k_create_sink(sd);
@@ -77,9 +83,13 @@ static HRESULT add_stream_node(
     } else {
         return S_FALSE;
     }
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr)) {
+        if (equalizer) IMFTransform_Release(equalizer);
+        return hr;
+    }
 
     IMFTopologyNode *src_node = NULL;
+    IMFTopologyNode *eq_node = NULL;
     IMFTopologyNode *out_node = NULL;
     hr = MFCreateTopologyNode(MF_TOPOLOGY_SOURCESTREAM_NODE, &src_node);
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUnknown(src_node, &MF_TOPONODE_SOURCE, (IUnknown *)kw_ctx.source);
@@ -90,8 +100,19 @@ static HRESULT add_stream_node(
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUINT32(out_node, &MF_TOPONODE_STREAMID, 0);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, src_node);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, out_node);
-    if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, out_node, 0);
+    if (equalizer) {
+        // Windows adds the decoder in front of it.
+        if (SUCCEEDED(hr)) hr = MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &eq_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetObject(eq_node, (IUnknown *)equalizer);
+        if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, eq_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, eq_node, 0);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(eq_node, 0, out_node, 0);
+    } else if (SUCCEEDED(hr)) {
+        hr = IMFTopologyNode_ConnectOutput(src_node, 0, out_node, 0);
+    }
 
+    if (eq_node) IMFTopologyNode_Release(eq_node);
+    if (equalizer) IMFTransform_Release(equalizer);
     if (out_node) IMFTopologyNode_Release(out_node);
     if (src_node) IMFTopologyNode_Release(src_node);
     if (activate) IMFActivate_Release(activate);
@@ -423,6 +444,14 @@ static int32_t open_with_other_audio(const wchar_t *wpath, const HeaderPatch *pa
 static int32_t open_best(const wchar_t *wpath, const HeaderPatch *patch, int *out_has_video) {
     int has_audio = 0;
     int32_t rc = open_session(wpath, patch, AUDIO_DEFAULT, out_has_video, &has_audio);
+    if (rc != 0 && kw_ctx.has_equalizer) {
+        // Rule out that the equalizer is at fault.
+        release_session();
+        kw_ctx.plain_audio = 1;
+        rc = open_session(wpath, patch, AUDIO_DEFAULT, out_has_video, &has_audio);
+        kw_ctx.plain_audio = 0;
+        if (rc == 0) kw_set_last_error_str("");
+    }
     if (rc != 0 && *out_has_video && has_audio) {
         // One stream without a decoder fails the whole file. In movies that is usually the sound
         // (Dolby, DTS), so keep the video and look for sound that can be played.
@@ -454,6 +483,7 @@ int32_t kineto_mf_open(
 
     release_session();
     kw_ctx.tried_own_renderer = kw_a4k_wanted();
+    kw_ctx.tried_equalizer = kw_eq_wanted();
 
     int has_video = 0;
     int32_t rc = open_best(wpath, &patch, &has_video);
@@ -637,10 +667,17 @@ void kineto_mf_set_speed(float speed) {
     }
 }
 
-// Whether the open video should be opened again, because its settings now need Pulse's own renderer.
-// Not when that was tried and this video does not work with it.
-int32_t kineto_mf_needs_own_renderer(void) {
-    return kw_ctx.has_session && kw_ctx.has_video && kw_a4k_wanted() && !kw_a4k_running() && !kw_ctx.tried_own_renderer;
+// Whether the file should be opened again, because the settings now need Pulse's own video renderer or its
+// equalizer. Not when that was tried and does not work with this file.
+int32_t kineto_mf_needs_reopen(void) {
+    if (!kw_ctx.has_session || !kw_ctx.session) return 0;
+    if (kw_ctx.has_video && kw_a4k_wanted() && !kw_a4k_running() && !kw_ctx.tried_own_renderer) return 1;
+    return kw_ctx.has_audio && kw_eq_wanted() && !kw_ctx.has_equalizer && !kw_ctx.tried_equalizer;
+}
+
+// Whether the open file plays sound that the equalizer cannot change.
+int32_t kineto_mf_equalizer_failed(void) {
+    return kw_ctx.has_session && kw_ctx.has_audio && kw_eq_wanted() && !kw_ctx.has_equalizer;
 }
 
 uint64_t kineto_mf_position_ms(void) {

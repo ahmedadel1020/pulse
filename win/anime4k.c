@@ -826,7 +826,7 @@ static void make_lock(void) {
 }
 
 // Sets the colors of the picture. Each goes from 0 to 2, and 1 leaves it as it is. They show at once when
-// this renderer draws the open video; see kineto_mf_needs_own_renderer.
+// this renderer draws the open video; see kineto_mf_needs_reopen.
 void kineto_set_video_adjust(float brightness, float contrast, float saturation) {
     make_lock();
     EnterCriticalSection(&g.lock);
@@ -850,7 +850,7 @@ void kw_a4k_resize(int w, int h) {
 }
 
 // `mode` is 0 for off, or 1 to 3 for the modes A to C. Changes show at once when this renderer draws the
-// open video; see kineto_mf_needs_own_renderer.
+// open video; see kineto_mf_needs_reopen.
 void kineto_set_anime4k(int32_t mode, int32_t high) {
     make_lock();
     EnterCriticalSection(&g.lock);

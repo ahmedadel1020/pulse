@@ -32,6 +32,8 @@ pub extern service KinetoWinSys {
     fn read_text_file(path: [u8], mut out_buf: [u8]) -> i32 = "kineto_read_text_file"
     fn set_video_title(title: [u8]) = "kineto_set_video_title"
     fn set_video_adjust(brightness: f32, contrast: f32, saturation: f32) = "kineto_set_video_adjust"
+    /// Decibels for each band.
+    fn set_eq(b60: f32, b230: f32, b910: f32, b4k: f32, b14k: f32) = "kineto_set_eq"
     fn now_ms() -> u64 = "kineto_now_ms"
     fn poll_media_key() -> i32 = "kineto_poll_media_key"
     fn pick_folder(mut out_buf: [u8]) -> i32 = "kineto_pick_folder"
@@ -51,11 +53,13 @@ pub extern service KinetoWinSys {
     fn right_edge_idle_ms(width: f32) -> i32 = "kineto_right_edge_idle_ms"
     fn poll_cursor_moved() -> i32 = "kineto_poll_cursor_moved"
     /// Draws the video with Anime4K: `mode` is 0 for off, or 1 to 3 for A to C. Shows at once,
-    /// unless `mf_needs_own_renderer`.
+    /// unless `mf_needs_reopen`.
     fn set_anime4k(mode: i32, high: i32) = "kineto_set_anime4k"
-    /// Whether the open video must be opened again to show the Anime4K setting or changed colors. Windows
-    /// draws videos that need neither.
-    fn mf_needs_own_renderer() -> i32 = "kineto_mf_needs_own_renderer"
+    /// Whether the file must be opened again for the Anime4K setting, changed colors, or the equalizer to
+    /// take effect. Windows plays files that need none of these on its own.
+    fn mf_needs_reopen() -> i32 = "kineto_mf_needs_reopen"
+    /// Whether the open file plays sound that the equalizer cannot change.
+    fn mf_equalizer_failed() -> i32 = "kineto_mf_equalizer_failed"
     /// 0 when Windows draws the open video, 1 when Pulse does, 2 when the graphics card is too slow for
     /// that, and -1 when it has failed.
     fn anime4k_state() -> i32 = "kineto_anime4k_state"

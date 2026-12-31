@@ -20,6 +20,7 @@
 #include <objbase.h>
 #include <mfapi.h>
 #include <mfidl.h>
+#include <mftransform.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <evr.h>
@@ -35,6 +36,17 @@
 
 #define KINETO_MAX_HOLES 8
 #define KINETO_THUMB_PX 96
+#define KINETO_EQ_BANDS 5
+#define KINETO_EQ_CHANNELS 8
+
+// The equalizer for one stream. See equalizer.c.
+typedef struct {
+    int rate, channels;
+    float db[KINETO_EQ_BANDS]; // In use now, on the way to the settings.
+    double coef[KINETO_EQ_BANDS][5];
+    double past[KINETO_EQ_BANDS][KINETO_EQ_CHANNELS][2];
+    float gain; // Of the limiter.
+} KwEqualizer;
 
 typedef struct KinetoWinCtx {
     int initialized;
@@ -56,8 +68,13 @@ typedef struct KinetoWinCtx {
     int fullscreen;
     // The next session draws video as Windows does, whatever the settings.
     int plain_video;
-    // See kineto_mf_needs_own_renderer.
+    // The next session plays sound without the equalizer.
+    int plain_audio;
+    int has_audio;
+    int has_equalizer;       // The sound of the session goes through it.
+    // What the open file was opened with. See kineto_mf_needs_reopen.
     int tried_own_renderer;
+    int tried_equalizer;
     // Points from each host client edge to the video surface, computed by `chrome_layout`.
     int inset_left;
     int inset_top;
@@ -113,6 +130,8 @@ typedef struct KinetoWinCtx {
     UINT32 wasapi_buf_frames;
     UINT32 wasapi_frame_bytes;
     UINT32 wasapi_rate;
+    UINT32 wasapi_bits;
+    KwEqualizer wasapi_eq;
 
     // Global media key edge tracking (works even when the EVR video window has focus).
     uint8_t prev_key_state[17];
@@ -146,6 +165,13 @@ void kw_ensure_subtitle_window(void);
 
 // wasapi.c
 void kw_apply_wasapi_volume(void);
+
+// equalizer.c
+int kw_eq_wanted(void);
+void kw_eq_start(KwEqualizer *eq, int rate, int channels);
+void kw_eq_flush(KwEqualizer *eq);
+void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames);
+IMFTransform *kw_eq_create_transform(void);
 
 // anime4k.c
 int kw_a4k_wanted(void);
