@@ -36,15 +36,19 @@ def screen():
     return ""
 
 
-def tap(label):
+def find(label):
     for _ in range(10):
         m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), screen())
         if m:
             a, b, c, d = map(int, m.groups())
-            return shell(f"input tap {(a + c) // 2} {(b + d) // 2}")
+            return f"{(a + c) // 2} {(b + d) // 2}"
         time.sleep(1)
     shot("missing")
     raise SystemExit(f"'{label}' is not on the screen")
+
+
+def tap(label):
+    shell(f"input tap {find(label)}")
 
 
 def expect(what, ok):
@@ -84,10 +88,13 @@ threading.Thread(target=http.server.ThreadingHTTPServer(("", 8123), Releases).se
 
 adb("install", "-r", old)
 shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+# Android explains full screen once, over the app.
+shell("settings put secure immersive_mode_confirmations confirmed")
 shell(f"am start -W -n {PKG}/.MainActivity")
 time.sleep(3)
 shot("1-home")
 expect("the empty screen offers to open a file", "Open a file to start watching" in screen())
+play = find("Play")
 
 adb("push", video, "/sdcard/Movies/pulse-test.mkv")
 shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
@@ -96,10 +103,12 @@ media_id = re.search(r"_id=(\d+), _display_name=pulse-test", row)
 expect("the test video is on the phone", media_id)
 print(shell(f"am start -W -a android.intent.action.VIEW -d content://media/external/video/media/{media_id.group(1)} "
             f"-t video/x-matroska --grant-read-uri-permission -n {PKG}/.MainActivity"))
-time.sleep(4)
+time.sleep(8)
 shot("2-playing")
-shell("input tap 300 900")
+# The first tap brings the controls up, the second pauses. They stay up while paused.
+shell("input tap 300 900; sleep 0.7; input tap " + play)
 time.sleep(1)
+shot("2-paused")
 xml = screen()
 clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
 expect(f"the video plays ({clock and clock.group(0)})", clock and int(clock.group(2)) >= 2)
@@ -116,10 +125,6 @@ expect("the panel closes by itself", "Delay:" not in screen())
 expect("a download with the wrong checksum is refused", version() == "0.0.1")
 
 sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
-shell("input tap 300 900")
-time.sleep(1)
-if 'content-desc="Settings"' not in screen():
-    shell("input tap 300 900")
 tap("Settings")
 tap("Check for updates")
 time.sleep(5)
@@ -135,3 +140,22 @@ shell(f"am start -W -n {PKG}/.MainActivity")
 time.sleep(3)
 shot("5-updated")
 expect("the new version starts", PKG in shell("dumpsys activity activities | grep -i resumed"))
+
+# The file picker gives lasting access, so the file is there again at the next start, where it was left.
+tap("Open file")
+time.sleep(4)
+shot("6-picker")
+tap("pulse-test.mkv")
+time.sleep(4)
+shell("input tap 300 900; sleep 0.7; input tap " + play)
+time.sleep(1)
+clock = re.search(r'text="00:(\d+) / 00:50"', screen())
+expect(f"it continues where it was left ({clock and clock.group(0)})", clock and int(clock.group(1)) >= 10)
+shell("input keyevent KEYCODE_HOME")
+time.sleep(2)
+shell(f"am force-stop {PKG}")
+shell(f"am start -W -n {PKG}/.MainActivity")
+time.sleep(3)
+shot("7-reopened")
+again = re.search(r'text="00:(\d+) / 00:50"', screen())
+expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
