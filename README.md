@@ -130,7 +130,7 @@ The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default;
 
 Raise `version` in `package.blood` and merge it to `main`.
 
-The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
+The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, Android app, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
 
 ## Project Layout
 
@@ -143,7 +143,8 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer, input, files, thumbnails |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer, input, files, thumbnails, updater |
+| `android/` | The Android app (Kotlin and Media3) and its emulator test |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |
 | `*_tests.blood` | Unit tests, next to the code they cover |
@@ -153,6 +154,7 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 
 - Built with **[Blood](https://github.com/anomalyco/blood)** (`v0.0.28`)
 - Upscaling by **[Anime4K](https://github.com/bloc97/Anime4K)** (MIT)
+- Android playback by **[AndroidX Media3](https://github.com/androidx/media)** (Apache 2.0)
 - Pure-Blood media libraries vendored from **[alecharmon/smear](https://github.com/alecharmon/smear)**
 
 ## License
