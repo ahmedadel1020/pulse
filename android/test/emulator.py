@@ -36,9 +36,9 @@ def screen():
     return ""
 
 
-def find(label):
+def find(label, xml=None):
     for _ in range(10):
-        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), screen())
+        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), xml or screen())
         if m:
             a, b, c, d = map(int, m.groups())
             return f"{(a + c) // 2} {(b + d) // 2}"
@@ -117,7 +117,8 @@ time.sleep(1)
 shot("3-subtitles")
 xml = screen()
 expect("both embedded subtitles are listed", "English" in xml and "Arabic" in xml)
-tap("+0.5")
+# Reading the screen is slow, and the panel closes after five seconds.
+shell("input tap " + find("+0.5", xml))
 time.sleep(1)
 expect("the delay changes", "Delay: +0.5 s" in screen())
 time.sleep(8)

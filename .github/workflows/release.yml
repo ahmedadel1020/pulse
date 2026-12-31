@@ -145,10 +145,12 @@ jobs:
           $now = (Get-Item $app).VersionInfo.FileVersion
           if ($now -ne $latest) { throw "Expected version $latest after closing Pulse, found $now" }
           "Updated itself from 0.0.1 to $now"
-          while (Get-Process "pulse-v*" -ErrorAction Ignore) { Start-Sleep 1 }
+          for ($i = 0; $i -lt 30 -and (Get-Process "pulse-v*" -ErrorAction Ignore); $i++) { Start-Sleep 1 }
 
           # What "Restart to update" does with this version's installer.
-          Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1' -Wait
+          # -Wait would also wait for the Pulse that it opens.
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1' -PassThru
+          if (-not $p.WaitForExit(60000)) { throw "The installer did not finish" }
           Start-Sleep 5
           $p = Get-Process pulse -ErrorAction Ignore
           if (-not $p) { throw "Pulse did not open again after the update" }
