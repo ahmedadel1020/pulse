@@ -30,6 +30,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
                 persist_state_native(s)
             }
         }
+        .UseUpdate => use_update(mut s)
         .OpenSubtitle => {
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)

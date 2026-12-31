@@ -63,6 +63,18 @@ pub extern service KinetoWinSys {
     /// 0 when Windows draws the open video, 1 when Pulse does, 2 when the graphics card is too slow for
     /// that, and -1 when it has failed.
     fn anime4k_state() -> i32 = "kineto_anime4k_state"
+    /// Looks for a newer release and, when the installer put Pulse here, downloads it.
+    fn update_check() = "kineto_update_check"
+    /// See `parse_update_state`.
+    fn update_state() -> i32 = "kineto_update_state"
+    fn update_percent() -> i32 = "kineto_update_percent"
+    /// The version of this Pulse for 0, or of the newer one for 1. See `version_text`.
+    fn update_version(which: i32) -> u64 = "kineto_update_version"
+    fn update_mark_running() = "kineto_update_mark_running"
+    fn update_others_open() -> i32 = "kineto_update_others_open"
+    /// Starts the downloaded installer, if there is one. Pulse must exit right after this.
+    fn update_install(relaunch: i32) -> i32 = "kineto_update_install"
+    fn update_open_page() = "kineto_update_open_page"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"
 }

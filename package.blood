@@ -1,6 +1,6 @@
 Package {
     name: "kineto"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "kineto.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -33,6 +33,7 @@ Package {
                 "win/wasapi.c"
                 "win/input.c"
                 "win/files.c"
+                "win/updater.c"
                 "win/thumbnails.c"
             ]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
@@ -53,6 +54,9 @@ Package {
                 "d3d11"
                 "dxgi"
                 "dxguid"
+                "winhttp"
+                "bcrypt"
+                "version"
                 "uuid"
             ]
         }

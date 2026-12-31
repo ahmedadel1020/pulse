@@ -1,0 +1,71 @@
+/// Looking for a newer Pulse.
+namespace kineto
+
+@derive(Copy, Eq, Show)
+pub enum UpdateState { Idle, Checking, Newest, Available, Downloading, Ready, Failed }
+
+pub struct UpdateInfo {
+    pub state: UpdateState = .Idle
+    /// This Pulse and the newer one, such as "0.5.0".
+    pub own: str = ""
+    pub found: str = ""
+    pub percent: i32 = 0
+    /// The user asked for the check, so its result is told even when there is nothing new.
+    pub asked: bool = false
+    pub checked_ms: u64 = 0
+    /// Close Pulse, install, and open it again.
+    pub restart: bool = false
+}
+
+pub fn parse_update_state(code: i32) -> UpdateState {
+    if code == 1 { return .Checking }
+    if code == 2 { return .Newest }
+    if code == 3 { return .Available }
+    if code == 4 { return .Downloading }
+    if code == 5 { return .Ready }
+    if code == 6 { return .Failed }
+    .Idle
+}
+
+/// Turns a version packed by `update_version` into text.
+pub fn version_text(packed: u64) -> str {
+    let part: u64 = 1048576
+    "${packed / (part * part)}.${packed / part % part}.${packed % part}"
+}
+
+/// The line under "Updates" in the settings.
+pub fn update_line(u: UpdateInfo) -> str {
+    match u.state {
+        .Idle => "Pulse ${u.own}"
+        .Checking => "Checking for updates…"
+        .Newest => "Pulse ${u.own} is the newest version"
+        .Available => "Pulse ${u.found} is available"
+        .Downloading => "Downloading Pulse ${u.found}: ${u.percent}%"
+        .Ready => "Pulse ${u.found} is ready to install"
+        .Failed => "Could not check for or download an update"
+    }
+}
+
+/// The message over the video when a check has ended, if it is worth one.
+pub fn update_notice(u: UpdateInfo, auto_update: bool) -> Option<str> {
+    match u.state {
+        .Ready => .Some(if auto_update { "Pulse ${u.found} will be installed when you close Pulse" } else { "Pulse ${u.found} is ready. Install it in Settings" })
+        .Available => .Some("Pulse ${u.found} is available. See Settings")
+        .Newest => if u.asked { .Some("You have the newest Pulse") } else { .None }
+        .Failed => if u.asked { .Some("Could not check for or download an update") } else { .None }
+        _ => .None
+    }
+}
+
+test "update versions and messages" {
+    assert version_text(0) == "0.0.0"
+    assert version_text(1099511627776u64 * 2 + 1048576u64 * 13 + 7) == "2.13.7"
+    let u = UpdateInfo { state: parse_update_state(2), own: "0.5.0" }
+    assert update_notice(u, true) is .None
+    u.asked = true
+    assert update_notice(u, true) is .Some(_)
+    u.state = parse_update_state(5)
+    u.found = "0.6.0"
+    assert (update_notice(u, true) ?? "") == "Pulse 0.6.0 will be installed when you close Pulse"
+    assert update_line(u) == "Pulse 0.6.0 is ready to install"
+}

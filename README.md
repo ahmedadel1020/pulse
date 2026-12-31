@@ -1,6 +1,6 @@
 # Pulse
 
-A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your video and music files with hardware acceleration, subtitles, three themes, and a playlist.
+A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your video and music files with hardware acceleration, subtitles, three themes, and a playlist. There is also a smaller version for [Android](#android).
 
 ## Install
 
@@ -15,6 +15,21 @@ A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your vi
 **4K / HEVC video:** if an HEVC (H.265) file won't play smoothly, install **HEVC Video Extensions** from the Microsoft Store.
 
 **Uninstall:** go to Settings → Apps → Installed apps → Pulse. Your settings stay in `%APPDATA%\Pulse`; delete that folder to remove them too.
+
+### Updates
+
+Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent.
+
+Turn this off with **Settings → Automatic: off**; **Check for updates** still works. The portable zip only tells you about new versions. Versions before 0.5.0 cannot update themselves, so install 0.5.0 by hand.
+
+## Android
+
+For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, and position, and continues where you stopped. Anime4K, the equalizer, and the color sliders are only on Windows.
+
+1. On your phone, open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-android.apk`.
+2. Open it and allow your browser to install apps when Android asks.
+
+Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
 ## Play something
 
@@ -90,12 +105,23 @@ You can also open a file directly from the command line:
 .\pulse.exe "C:\path\to\movie.mp4"
 ```
 
+### Build the Android app
+
+The app is in `android/`. With JDK 17, Gradle 8.13, and the Android SDK (platform 36) installed:
+
+```powershell
+cd android
+gradle assembleDebug
+```
+
+`android/test/emulator.py` tries the app on an emulator; the release workflow runs it. Published files are signed with the key in the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD`. Phones refuse an update signed with any other key, so keep a backup of it.
+
 ### Build the installer
 
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.4.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.5.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.
@@ -104,7 +130,7 @@ The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default;
 
 Raise `version` in `package.blood` and merge it to `main`.
 
-The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
+The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, Android app, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
 
 ## Project Layout
 
@@ -117,7 +143,8 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer, input, files, thumbnails |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer, input, files, thumbnails, updater |
+| `android/` | The Android app (Kotlin and Media3) and its emulator test |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |
 | `*_tests.blood` | Unit tests, next to the code they cover |
@@ -127,6 +154,7 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 
 - Built with **[Blood](https://github.com/anomalyco/blood)** (`v0.0.28`)
 - Upscaling by **[Anime4K](https://github.com/bloc97/Anime4K)** (MIT)
+- Android playback by **[AndroidX Media3](https://github.com/androidx/media)** (Apache 2.0)
 - Pure-Blood media libraries vendored from **[alecharmon/smear](https://github.com/alecharmon/smear)**
 
 ## License
