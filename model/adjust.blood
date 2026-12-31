@@ -1,0 +1,60 @@
+/// Equalizer, picture, volume, and speed settings with their allowed ranges.
+namespace kineto
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct EqBands {
+    pub b60: f32 = 0.0
+    pub b230: f32 = 0.0
+    pub b910: f32 = 0.0
+    pub b4k: f32 = 0.0
+    pub b14k: f32 = 0.0
+}
+
+pub fn EqBands.flat() -> EqBands {
+    EqBands {}
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct VideoAdjust {
+    pub brightness: f32 = 1.0
+    pub contrast: f32 = 1.0
+    pub saturation: f32 = 1.0
+}
+
+pub fn VideoAdjust.neutral() -> VideoAdjust {
+    VideoAdjust {}
+}
+
+pub fn clamp_volume(v: f32) -> f32 {
+    if v < 0.0 { return 0.0 }
+    if v > 1.0 { return 1.0 }
+    v
+}
+
+pub fn clamp_speed(s: f32) -> f32 {
+    if s < 0.25 { return 0.25 }
+    if s > 4.0 { return 4.0 }
+    s
+}
+
+pub fn cycle_speed(current: f32) -> f32 {
+    if current < 0.4 { return 0.5 }
+    if current < 0.9 { return 1.0 }
+    if current < 1.2 { return 1.25 }
+    if current < 1.4 { return 1.5 }
+    if current < 1.9 { return 2.0 }
+    if current < 3.0 { return 4.0 }
+    0.25
+}
+
+pub fn clamp_eq_db(db: f32) -> f32 {
+    if db < -12.0 { return -12.0 }
+    if db > 12.0 { return 12.0 }
+    db
+}
+
+pub fn clamp_video_param(v: f32) -> f32 {
+    if v < 0.0 { return 0.0 }
+    if v > 2.0 { return 2.0 }
+    v
+}

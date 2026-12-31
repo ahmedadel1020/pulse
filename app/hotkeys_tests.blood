@@ -1,0 +1,13 @@
+/// Hotkey codes.
+namespace kineto
+
+test "hotkey mapping decodes media keys and seek/volume shortcuts" {
+    let s = initial_state()
+    assert hotkey_to_msg(0, s) is .None
+    assert hotkey_to_msg(1, s) == .Some(.TogglePlay)
+    assert hotkey_to_msg(5, s) == .Some(.SeekMs(s.position_ms + 5000))
+    assert hotkey_to_msg(9, s) == .Some(.ToggleMute)
+    assert hotkey_to_msg(10, s) == .Some(.ToggleFullscreen)
+    assert hotkey_to_msg(12, s) == .Some(.StepFrame(1))
+    assert hotkey_to_msg(16, s) == .Some(.OpenSettings)
+}

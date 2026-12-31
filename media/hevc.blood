@@ -1,0 +1,110 @@
+/// HEVC frames to BGRA pixels using the vendored `hevc` package.
+namespace kineto
+
+/// Verify that `smear`'s pure-Blood HEVC Main / Main 10 decoder initializes cleanly.
+pub fn hevc_decoder_available() -> bool {
+    let crew = hevc.Crew.new()
+    crew.close()
+    true
+}
+
+priv fn clamp_u8(v: i64) -> u8 {
+    if v < 0 { return 0u8 }
+    if v > 255 { return 255u8 }
+    v.to_u8()
+}
+
+priv fn read_sample(buf: [u8], idx: u64, wide: bool, shift: u64) -> i64 {
+    if !wide {
+        if idx >= buf.len() { return 0 }
+        return buf[idx].to_i64()
+    }
+    let off = idx * 2
+    if off + 1 >= buf.len() { return 0 }
+    let raw = buf[off].to_u64() | (buf[off + 1].to_u64() << 8)
+    (raw >> shift).to_i64()
+}
+
+/// Convert planar YUV 4:2:0 (8-bit or 10-bit little-endian) to top-down BGRA32
+/// using integer BT.709 coefficients suitable for HD/4K HEVC video.
+pub fn yuv420_to_bgra(yuv: [u8], width: u64, height: u64, depth: u64, mut bgra: std.bytes.Bytes) {
+    bgra.clear()
+    if width == 0 || height == 0 { return }
+    let wide = depth > 8
+    let shift = if wide { depth - 8 } else { 0 }
+    let y_samples = width * height
+    let cw = (width + 1) / 2
+    let ch = (height + 1) / 2
+    let uv_samples = cw * ch
+    let u_base = y_samples
+    let v_base = y_samples + uv_samples
+
+    for py in 0..height {
+        let cy = py / 2
+        let y_row = py * width
+        let uv_row = cy * cw
+        for px in 0..width {
+            let cx = px / 2
+            let yv = read_sample(yuv, y_row + px, wide, shift)
+            let uv = read_sample(yuv, u_base + uv_row + cx, wide, shift) - 128
+            let vv = read_sample(yuv, v_base + uv_row + cx, wide, shift) - 128
+
+            // BT.709 integer approximation (limited range -> full range RGB).
+            let c = yv - 16
+            let r = clamp_u8((298 * c + 459 * vv + 128) >> 8)
+            let g = clamp_u8((298 * c - 55 * uv - 136 * vv + 128) >> 8)
+            let b = clamp_u8((298 * c + 541 * uv + 128) >> 8)
+            bgra.push_byte(b)
+            bgra.push_byte(g)
+            bgra.push_byte(r)
+            bgra.push_byte(255u8)
+        }
+    }
+}
+
+/// Decode a `hevc.Frame` into BGRA32 pixels ready for `KinetoWinSys.blit_bgra`.
+pub fn convert_hevc_frame_to_bgra(frame: hevc.Frame, mut bgra: std.bytes.Bytes) -> (u64, u64) {
+    let raw = std.bytes.Bytes.new()
+    frame.write(mut raw)
+    yuv420_to_bgra(raw.view_of(), frame.width, frame.height, frame.depth, mut bgra)
+    (frame.width, frame.height)
+}
+
+/// Decode one batch of HEVC Annex-B / elementary bytes on a background `scope` / `fork` worker
+/// and return the BGRA32 buffer + dimensions for safe main-thread blitting.
+pub fn decode_hevc_preview_bgra(units_data: [u8], move units: hevc.Units) -> Option<(Vec<u8>, u64, u64)> needs { std.tasks.Tasks } {
+    let tx = std.sync.Channel.new<hevc.Units>(1)
+    let _ = tx.send(move units)
+    let result: Option<(Vec<u8>, u64, u64)> = .None
+    scope {
+        let job = fork {
+            let out: Option<(Vec<u8>, u64, u64)> = .None
+            match try tx.recv() {
+                .Ok(received) => {
+                    let crew = hevc.Crew.new()
+                    let video = hevc.Video.new(move received, hevc.Options { threads: 1 })
+                    let frame_opt = video.next(crew, units_data) catch { _ => .None }
+                    if move frame_opt is .Some(frame) {
+                        let bgra = std.bytes.Bytes.new()
+                        let (w, h) = convert_hevc_frame_to_bgra(frame, mut bgra)
+                        crew.give_back(move frame)
+                        out = .Some((std.bytes.Bytes.into_vec(move bgra), w, h))
+                    }
+                    video.close(crew)
+                    crew.close()
+                }
+                .Err(_) => {}
+            }
+            out
+        }
+        result = std.tasks.Task.join_ok(move job)
+    }
+    std.sync.Channel.release(move tx)
+    result
+}
+
+/// Blit a converted BGRA32 video frame into Kineto's docked video surface.
+pub fn blit_smear_frame(bgra: [u8], width: u64, height: u64) -> bool needs { KinetoWinSys } {
+    if width == 0 || height == 0 { return false }
+    KinetoWinSys.blit_bgra(bgra, width.to_u32(), height.to_u32()) == 0
+}

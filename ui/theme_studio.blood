@@ -1,0 +1,122 @@
+/// Studio Deck: icon rail, docked transport, and a queue column.
+namespace kineto
+
+priv fn render_studio(mut v: ui.View<Msg>, s: PlayerState) {
+    let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
+    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let deck_w = v.width() - panel - (if s.fullscreen { 0.0 } else { STUDIO_RAIL_W })
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.col("page", ui.Box.fill()) { mut v =>
+            if !s.fullscreen || s.controls_visible { studio_title(mut v, s) }
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if !s.fullscreen { studio_rail(mut v, s) }
+                v.col("center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    render_stage(mut v, s, 18.0)
+                    if !s.fullscreen || s.controls_visible { studio_deck(mut v, s, deck_w) }
+                }
+                if panel > 0.0 {
+                    let side = v.style(ui.Style { bg: .Some(rgb(0x060607u32)), pad: ui.Insets { left: 14.0, top: 10.0, right: 14.0, bottom: 12.0 } })
+                    line_v(mut v, "queue_edge")
+                    v.col("queue", ui.Box { style: side, w: .Fixed { pt: STUDIO_PANEL_W - 1.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+                        panel_body(mut v, s, STUDIO_PANEL_W - 29.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn studio_title(mut v: ui.View<Msg>, s: PlayerState) {
+    let bar = v.style(ui.Style { bg: .Some(rgb(0x060607u32)) })
+    // Equal side columns keep the file name centered in the window.
+    let side = CAPTION_W + 12.0
+    v.col("topbar", ui.Box { style: bar, w: .Fill, h: .Fixed { pt: TITLE_H } }) { mut v =>
+        v.row("title_row", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.row("brand", ui.Box { w: .Fixed { pt: side }, gap: 9.0, align: .Center, pad: ui.Insets { left: 20.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                put_text(mut v, "logo", ICON_PULSE, accent_text_hex(s.accent), 17.0, ICON_FACE)
+                put_text(mut v, "app_name", "PULSE", INK, 12.0, ui.FACE_SEMIBOLD)
+            }
+            let name = fit_text(mut v, current_title(s), 12.0, ui.FACE_REGULAR, v.width() - side * 2.0 - 24.0)
+            v.row("now", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
+                put_text(mut v, "now_title", name, INK_MUTED, 12.0)
+            }
+            v.spacer("caption", .Fixed { pt: side }, .Fixed { pt: 1.0 })
+        }
+        line_h(mut v, "title_line")
+    }
+}
+
+priv fn studio_rail(mut v: ui.View<Msg>, s: PlayerState) {
+    let rail = v.style(ui.Style { bg: .Some(rgb(0x060607u32)) })
+    v.col("rail", ui.Box { style: rail, w: .Fixed { pt: STUDIO_RAIL_W - 1.0 }, h: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        rail_item(mut v, s, "Open", ICON_OPEN, false, Msg.OpenFile)
+        rail_tab(mut v, s, .Queue, ICON_QUEUE)
+        rail_tab(mut v, s, .Equalizer, ICON_EQ)
+        rail_tab(mut v, s, .Color, ICON_COLOR)
+        rail_tab(mut v, s, .Recent, ICON_RECENT)
+        v.spacer("rail_fill", .Fixed { pt: 1.0 }, .Fill)
+        rail_tab(mut v, s, .Look, ICON_SETTINGS)
+    }
+    line_v(mut v, "rail_edge")
+}
+
+/// Rail entry for a panel tab; pressing the open one closes the panel.
+priv fn rail_tab(mut v: ui.View<Msg>, s: PlayerState, tab: DrawerTab, glyph: str) {
+    let on = s.playlist_open && s.drawer_tab == tab
+    rail_item(mut v, s, tab_name(tab), glyph, on, if on { Msg.TogglePlaylist } else { Msg.SelectTab(tab) })
+}
+
+priv fn rail_item(mut v: ui.View<Msg>, s: PlayerState, label: str, glyph: str, on: bool, move msg: Msg) {
+    let cell = v.style(ui.Style {
+        bg: .Some(if on { rgb(0x161618u32) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(0x1c1c1fu32))
+        radius: 6.0
+    })
+    let mark = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent), if on { 1.0 } else { 0.0 })), radius: 1.0 })
+    v.row("rail_$label", ui.Box { style: cell, w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 58.0 }, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        v.col("mark", ui.Box { style: mark, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 34.0 } }) { _v => }
+        v.col("face", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            put_text(mut v, "glyph", glyph, if on { accent_text_hex(s.accent) } else { INK_SOFT }, 17.0, ICON_FACE)
+            put_text(mut v, "name", label, if on { INK } else { INK_MUTED }, 10.0)
+        }
+    }
+}
+
+priv fn studio_deck(mut v: ui.View<Msg>, s: PlayerState, deck_w: f32) {
+    let deck = v.style(ui.Style { bg: .Some(rgb(0x060607u32)) })
+    let inner = deck_w - 40.0
+    let look = SliderLook { thumb: 12.0, track: 3.0, accent_thumb: true }
+    // Prev, play, next, repeat, shuffle.
+    let mid_w: f32 = 212.0
+    let side = (inner - mid_w) * 0.5
+    v.col("deck", ui.Box { style: deck, w: .Fill, h: .Fixed { pt: STUDIO_DECK_H } }) { mut v =>
+        line_h(mut v, "deck_line")
+        v.col("deck_in", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+            seek_bar(mut v, s, inner, look)
+            v.row("ctrl", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center }) { mut v =>
+                v.row("left", ui.Box { w: .Fixed { pt: side }, gap: 12.0, align: .Center }) { mut v =>
+                    time_readout(mut v, s, ui.FACE_TABULAR_MONO)
+                    if side > 210.0 || s.duration_ms < 3600000 { speed_button(mut v, s, ui.FACE_TABULAR_MONO, true) }
+                }
+                v.row("mid", ui.Box { w: .Fixed { pt: mid_w }, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                    icon_button(mut v, "btn_prev", ICON_PREV, "Previous", 32.0, 14.0, INK, Msg.PrevTrack)
+                    play_button(mut v, s, 60.0, 34.0, 14.0)
+                    icon_button(mut v, "btn_next", ICON_NEXT, "Next", 32.0, 14.0, INK, Msg.NextTrack)
+                    icon_button(mut v, "btn_repeat", if s.repeat == .One { ICON_REPEAT_ONE } else { ICON_REPEAT }, repeat_label(s.repeat), 32.0, 14.0, if s.repeat == .Off { INK_MUTED } else { accent_text_hex(s.accent) }, Msg.CycleRepeat)
+                    icon_button(mut v, "btn_shuffle", ICON_SHUFFLE, "Shuffle", 32.0, 14.0, if s.shuffle { accent_text_hex(s.accent) } else { INK_MUTED }, Msg.ToggleShuffle)
+                }
+                v.row("right", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+                    volume_control(mut v, s, if side > 150.0 { 84.0 } else { 0.0 }, look)
+                    if side > 290.0 {
+                        divider_v(mut v, "viz_div", 18.0)
+                        mini_spectrum(mut v, s, "deck_viz", 14, 20.0)
+                        cc_button(mut v, s)
+                    }
+                    fullscreen_button(mut v, s)
+                }
+            }
+        }
+    }
+}

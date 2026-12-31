@@ -1,5 +1,4 @@
-/// Platform-agnostic media playback service boundary + pure-Blood FLAC probe.
-/// Windows Media Foundation + WASAPI plugs into `MediaEngine` in Milestone 2.
+/// Platform-independent playback service, with an in-memory layer for tests.
 namespace kineto
 
 @derive(Eq, Show)
@@ -7,24 +6,6 @@ pub enum EngineError {
     OpenFailed { reason: str }
     UnsupportedFormat { path: str }
     NoMediaLoaded
-}
-
-@derive(Copy, Eq, Show)
-pub struct FlacSummary {
-    pub sample_rate: u32
-    pub channels: u8
-    pub bits_per_sample: u8
-}
-
-/// Inspect a FLAC stream header using Blood's pure-Blood `flac` package.
-pub fn probe_flac_header(data: [u8]) -> Option<FlacSummary> {
-    let decoder = flac.Decoder.from_stream_header(data) catch { _ => return .None }
-    let info = decoder.info()
-    .Some(FlacSummary {
-        sample_rate: info.format.sample_rate
-        channels: info.format.channels
-        bits_per_sample: info.format.bits_per_sample
-    })
 }
 
 /// Service interface isolating platform decoding/output from UI and player state.

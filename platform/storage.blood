@@ -1,4 +1,4 @@
-/// JSON persistence for settings, playlist queue, recent history, and resume positions.
+/// JSON encoding and location of the saved session.
 namespace kineto
 
 pub fn encode_state(state: PersistedState) -> str {

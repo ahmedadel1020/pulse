@@ -1,0 +1,39 @@
+/// Every user or system action the player responds to.
+namespace kineto
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Noop
+    OpenFile
+    OpenFolder
+    OpenSubtitle
+    SyncClock
+    TogglePlay
+    Stop
+    PrevTrack
+    NextTrack
+    SelectTrack(u64)
+    RemoveTrack(u64)
+    MoveTrackUp(u64)
+    ClearQueue
+    LoadSamples
+    SeekMs(u64)
+    /// Seek to a place near this one that shows up quickly.
+    SeekNear(u64)
+    StepFrame(i64)
+    SetVolume(f32)
+    ToggleMute
+    CycleSpeed
+    ToggleShuffle
+    CycleRepeat
+    ToggleFullscreen
+    TogglePlaylist
+    ToggleSubtitles
+    OpenSettings
+    SetLayout(UiLayout)
+    SetAccent(AccentColor)
+    SelectTab(DrawerTab)
+    SetEq(u8, f32)
+    SetVideoParam(u8, f32)
+    ResetAdjustments
+}

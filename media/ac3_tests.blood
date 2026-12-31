@@ -1,0 +1,18 @@
+/// AC-3 decoding and sample conversion.
+namespace kineto
+
+test "smear ac3 rejects invalid packet safely and hevc initializes" {
+    let bad: Vec<u8> = [0, 1, 2, 3, 4]
+    if decode_ac3_packet_stereo(bad.view_of()) is .Some(decoded) {
+        assert decoded.pcm_s16_le.len() == 0
+    }
+    assert hevc_decoder_available()
+}
+
+test "f32 to s16 bits handles negative and clamped samples without trapping" {
+    assert f32_to_s16_bits(0.0) == 0u16
+    assert f32_to_s16_bits(1.0) == 32767u16
+    assert f32_to_s16_bits(2.5) == 32767u16
+    assert f32_to_s16_bits(-1.0) == 32769u16
+    assert f32_to_s16_bits(-2.5) == 32769u16
+}

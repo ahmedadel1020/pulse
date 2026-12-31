@@ -1,0 +1,62 @@
+/// Crimson Minimal: full-bleed video inside a hairline rim, with a badge and one compact capsule.
+namespace kineto
+
+priv fn render_minimal(mut v: ui.View<Msg>, s: PlayerState) {
+    let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
+    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let inset = if s.fullscreen { 0.0 } else { RIM_INSET }
+    let stage_w = v.width() - inset * 2.0 - panel
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.row("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(inset) }) { mut v =>
+            stage_with_float(mut v, s, stage_w)
+            // Clears the system buttons, which sit over the panel's top edge.
+            if panel > 0.0 { side_panel(mut v, s, TITLE_H + 4.0) }
+        }
+        if !s.fullscreen {
+            v.col("rim_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(RIM_INSET - 2.0) }) { mut v =>
+                let rim = v.style(ui.Style { border_w: 1.0, border: .Some(rgb(accent_hex(s.accent), 0.7)), radius: RIM_RADIUS })
+                v.col("rim", ui.Box { style: rim, w: .Fill, h: .Fill }) { _v => }
+            }
+        }
+        if !s.fullscreen || s.controls_visible {
+            v.col("badge_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: BADGE_X, top: BADGE_Y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let badge = v.style(ui.Style {
+                    bg: .Some(rgb(0x0c0c0du32))
+                    border_w: 1.0
+                    border: .Some(rgb(accent_hex(s.accent), 0.38))
+                    corners: .Capsule
+                })
+                v.row("badge", ui.Box { style: badge, w: .Fixed { pt: BADGE_W }, h: .Fixed { pt: BADGE_H }, align: .Center, justify: .Center }) { mut v =>
+                    brand_dot(mut v, s)
+                    put_text(mut v, "name", "PULSE", INK, 11.0, ui.FACE_SEMIBOLD)
+                    let chip = if current_track(s) is .Some(t) { media_chip(t.path, t.kind) } else { "READY" }
+                    put_text(mut v, "chip", "  •  $chip", INK_MUTED, 11.0)
+                }
+            }
+        }
+    }
+}
+
+priv fn minimal_capsule(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
+    let glass = v.style(ui.Style {
+        bg: .Some(rgb(0x0c0c0du32))
+        border_w: 1.0
+        border: .Some(rgb(accent_hex(s.accent), 0.38))
+        corners: .Capsule
+        pad: ui.Insets.xy(30.0, 0.0)
+    })
+    let look = SliderLook { thumb: 10.0, track: 3.0, accent_thumb: true }
+    let playing = s.status == .Playing
+    v.col("capsule", ui.Box { style: glass, w: .Fixed { pt: bar.w }, h: .Fixed { pt: bar.h }, gap: 2.0, justify: .Center }) { mut v =>
+        seek_bar(mut v, s, bar.w - 60.0, look)
+        v.row("ctrl", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }) { mut v =>
+            icon_button(mut v, "btn_play", if playing { ICON_PAUSE } else { ICON_PLAY }, if playing { "Pause" } else { "Play" }, 30.0, 14.0, INK, Msg.TogglePlay)
+            time_readout(mut v, s, ui.FACE_TABULAR_MONO)
+            v.spacer("cap_fill", .Fill, .Fixed { pt: 1.0 })
+            volume_control(mut v, s, 60.0, look)
+            cc_button(mut v, s)
+            speed_button(mut v, s, ui.FACE_TABULAR_MONO, true)
+            settings_button(mut v)
+        }
+    }
+}

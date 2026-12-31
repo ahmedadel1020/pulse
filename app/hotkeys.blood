@@ -1,0 +1,24 @@
+/// Maps native hotkey and video-surface mouse codes to messages.
+namespace kineto
+
+pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
+    match code {
+        1 => .Some(.TogglePlay)
+        2 => .Some(.NextTrack)
+        3 => .Some(.PrevTrack)
+        4 => .Some(.Stop)
+        5 => .Some(.SeekMs(s.position_ms + 5000))
+        6 => .Some(.SeekMs(if s.position_ms > 5000 { s.position_ms - 5000 } else { 0 }))
+        7 => .Some(.SetVolume(clamp_volume(s.volume + 0.05)))
+        8 => .Some(.SetVolume(clamp_volume(s.volume - 0.05)))
+        9 => .Some(.ToggleMute)
+        10 => .Some(.ToggleFullscreen)
+        11 => .Some(.ToggleSubtitles)
+        12 => .Some(.StepFrame(1))
+        13 => .Some(.StepFrame(-1))
+        14 => .Some(.CycleSpeed)
+        15 => .Some(.CycleSpeed)
+        16 => .Some(.OpenSettings)
+        _ => .None
+    }
+}

@@ -1,0 +1,296 @@
+/// Plays the AC-3 / E-AC-3 track of an MKV through WASAPI when Windows cannot decode it: next to the
+/// video, following its clock, or alone when Media Foundation cannot open the file at all.
+namespace kineto
+
+pub struct SmearSession {
+    pub active: bool = false
+    pub paused: bool = false
+    /// Media Foundation shows the video, and this session follows its clock.
+    pub companion: bool = false
+    pub path: str = ""
+    pub video_w: u64 = 0
+    pub video_h: u64 = 0
+    pub audio_packets: u64 = 0
+    pub file_size: u64 = 0
+    pub cursor: u64 = 0
+    /// `cursor` may be inside a cluster's data; look for the next cluster before parsing.
+    pub find_cluster: bool = true
+    /// Audio before this time is passed over, to land exactly on a seek target.
+    pub skip_until_ms: u64 = 0
+    pub index: MkvIndex = MkvIndex {}
+    pub tick_ns: u64 = 1_000_000
+    pub cluster_ts_ms: u64 = 0
+    pub position_ms: u64 = 0
+    pub audio_track_num: u64 = 0
+    /// Length of one packet, for packets that share a block.
+    pub packet_ns: u64 = 32_000_000
+    /// Bytes the file leaves off the front of every packet.
+    pub packet_front: Vec<u8> = []
+    /// Packets read but not played yet, starting at `next_packet`.
+    pub packets: Vec<AudioPacket> = []
+    pub next_packet: u64 = 0
+    /// The video clock at the last call, to notice that it started or jumped back.
+    pub last_clock: Option<u64> = .None
+    /// Start of the last long gap in the audio that was looked into.
+    pub gap_ms: Option<u64> = .None
+    /// Packets in a row that could not be played.
+    pub failures: u64 = 0
+    pub wasapi_ready: bool = false
+    pub ac3_dec: ac3.Decoder = ac3.Decoder.new(ac3.Wish { channels: 2 })
+}
+
+pub struct AudioPacket {
+    pub time_ms: u64
+    pub data: Vec<u8>
+}
+
+const EBML_CLUSTER_ID: u64 = 0x1F43B675
+const EBML_TIMESTAMP_ID: u64 = 0xE7
+const EBML_BLOCK_GROUP_ID: u64 = 0xA0
+const EBML_BLOCK_ID: u64 = 0xA1
+const EBML_SIMPLE_BLOCK_ID: u64 = 0xA3
+/// Video frames larger than a slice are stepped over without reading them.
+const STREAM_CHUNK_BYTES: u64 = 262144
+const MAX_SLICES_PER_TICK: u64 = 64
+/// Most samples per channel that one AC-3 / E-AC-3 packet decodes to.
+const AC3_PACKET_FRAMES: i32 = 1536
+/// How far sound may run ahead of the video, or behind it, before it waits or skips.
+const EARLY_MS: u64 = 30
+const LATE_MS: u64 = 60
+/// Sound this far ahead means that the video is somewhere else.
+const LOST_MS: u64 = 3000
+pub const MAX_FAILURES: u64 = 50
+
+/// The track to play: audio track `number`, counted from 1, when it is AC-3 / E-AC-3, or else the first
+/// one that is.
+priv fn pick_dolby_track(tracks: [mkv.Track], number: u64) -> Option<u64> {
+    let first: Option<u64> = .None
+    let seen: u64 = 0
+    for i in 0..tracks.len() {
+        if tracks[i].kind != 2 { continue }
+        seen += 1
+        if tracks[i].codec != .Ac3 && tracks[i].codec != .Eac3 { continue }
+        if seen == number { return .Some(i) }
+        if first is .None { first = .Some(i) }
+    }
+    first
+}
+
+/// Prepares to play an AC-3 / E-AC-3 track of an MKV/WebM file, chosen by `pick_dolby_track`. Inactive
+/// when there is none.
+pub fn open_smear_session(path: str, number: u64) -> SmearSession needs { std.sys.Fs, std.sys.Clock } {
+    if !is_mkv_or_webm(path) { return SmearSession {} }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return SmearSession {} }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return SmearSession {} }
+    let f = mkv.File.read_headers(fd) catch { _ => return SmearSession {} }
+    let sess = SmearSession { path: path.clone(), file_size, tick_ns: f.tick }
+    let chosen = pick_dolby_track(f.tracks.view_of(), number)
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.kind == 1 && sess.video_w == 0 {
+            sess.video_w = if t.shown_width > 0 { t.shown_width } else { t.width }
+            sess.video_h = if t.shown_height > 0 { t.shown_height } else { t.height }
+        } else if chosen == .Some(i) {
+            sess.active = true
+            sess.audio_track_num = t.number
+            if t.step > 0 { sess.packet_ns = t.step }
+            sess.packet_front = f.head.view_of()[t.front.at..t.front.at + t.front.len].to_vec()
+        }
+    }
+    if sess.active { sess.index = read_full_index(fd, file_size, f) }
+    sess
+}
+
+/// Queues sound until the buffer is full. With `clock`, the position of the video, sound waits for the
+/// video or skips ahead to stay with it. Returns false at the end of the file, or after `MAX_FAILURES`.
+pub fn pump_smear_audio(mut sess: SmearSession, clock: Option<u64>) -> bool needs { std.sys.Fs, KinetoWinSys } {
+    if !sess.active || sess.paused { return false }
+    if clock is .Some(now) && !follow_clock(mut sess, now) { return true }
+    for _ in 0..MAX_SLICES_PER_TICK {
+        while sess.next_packet < sess.packets.len() {
+            if !play_next_packet(mut sess, clock) { return sess.failures < MAX_FAILURES }
+        }
+        sess.packets.clear()
+        sess.next_packet = 0
+        if sess.cursor >= sess.file_size || !read_smear_slice(mut sess) { return false }
+    }
+    true
+}
+
+/// Returns whether sound may play now: not before the video clock runs. Finds the place again after the
+/// clock jumped back.
+priv fn follow_clock(mut sess: SmearSession, now: u64) -> bool {
+    let last = sess.last_clock
+    sess.last_clock = .Some(now)
+    let .Some(before) = last else { return false }
+    if now + 300 < before {
+        seek_smear_stream(mut sess, now, sess.index.duration_ms)
+        return false
+    }
+    sess.wasapi_ready || now != before
+}
+
+/// Plays or skips the next packet. Returns false when it has to wait, or when sound does not work.
+priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool needs { KinetoWinSys } {
+    let time = sess.packets[sess.next_packet].time_ms
+    if clock is .Some(now) {
+        // The time in the video at which a packet queued now is heard.
+        let heard = now + (if sess.wasapi_ready { KinetoWinSys.wasapi_queued_ms().to_u64() } else { 0 })
+        if time > heard + LOST_MS && sess.gap_ms != .Some(time) {
+            seek_smear_stream(mut sess, now, sess.index.duration_ms)
+            sess.gap_ms = .Some(time)
+            return false
+        }
+        if time > heard + EARLY_MS { return false }
+        if heard > time + LATE_MS {
+            sess.next_packet += 1
+            return true
+        }
+    }
+    if audio_buffer_full(sess) { return false }
+    let decoded = decode_ac3_packet_with(mut sess.ac3_dec, sess.packets[sess.next_packet].data.view_of())
+    sess.next_packet += 1
+    if move decoded is .Some(pcm) && queue_pcm(mut sess, pcm) {
+        sess.failures = 0
+        sess.audio_packets += 1
+        sess.position_ms = time
+        return true
+    }
+    sess.failures += 1
+    sess.failures < MAX_FAILURES
+}
+
+/// Opens the sound device when needed and queues `pcm`.
+priv fn queue_pcm(mut sess: SmearSession, pcm: Ac3Pcm) -> bool needs { KinetoWinSys } {
+    if !sess.wasapi_ready {
+        if KinetoWinSys.wasapi_open(pcm.sample_rate, pcm.channels, 16u32) != 0 { return false }
+        sess.wasapi_ready = true
+    }
+    if KinetoWinSys.wasapi_write(pcm.pcm_s16_le.view_of()) >= 0 { return true }
+    // The device went away; open the current one for the next packet.
+    close_smear_audio(mut sess)
+    false
+}
+
+/// Whether queueing another packet would wait for playback.
+priv fn audio_buffer_full(sess: SmearSession) -> bool needs { KinetoWinSys } {
+    if !sess.wasapi_ready { return false }
+    let free = KinetoWinSys.wasapi_free_frames()
+    free >= 0 && free < AC3_PACKET_FRAMES
+}
+
+/// Reads one slice of the file at `cursor` and collects its audio packets. Returns false when it cannot be read.
+pub fn read_smear_slice(mut sess: SmearSession) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(sess.path, .Read) catch { _ => return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    let take = std.num.min(sess.file_size - sess.cursor, STREAM_CHUNK_BYTES)
+    let buf = std.bytes.Bytes.with_capacity(take)
+    let read_n = std.sys.Fs.read_at(fd, sess.cursor, take, mut buf) catch { _ => return false }
+    if read_n == 0 || read_n > buf.len() { return false }
+    let view = buf.view_of()[0..read_n]
+    let pos: u64 = 0
+    if sess.find_cluster {
+        let .Some(cluster) = find_next_cluster_offset(view, 0) else {
+            // Keep three bytes back in case a cluster ID spans two slices.
+            sess.cursor += if sess.cursor + read_n < sess.file_size && read_n > 3 { read_n - 3 } else { read_n }
+            return true
+        }
+        pos = cluster
+        sess.find_cluster = false
+    }
+
+    while pos + 4 < read_n {
+        let .Some(el) = mkv.element_at(view, pos) else { break }
+        if el.id == EBML_CLUSTER_ID || el.id == EBML_BLOCK_GROUP_ID {
+            pos = el.at
+            continue
+        }
+        if !el.fits(read_n) {
+            if el.unknown { break }
+            // Read an element that crosses the end of the slice again from its start, or step over one
+            // that is larger than a slice.
+            sess.cursor += if pos > 0 { pos } else { el.end() }
+            return true
+        }
+        let body = view[el.at..el.end()]
+        if el.id == EBML_TIMESTAMP_ID {
+            sess.cluster_ts_ms = ticks_to_ms(ebml_uint(body), sess.tick_ns)
+        } else if el.id == EBML_SIMPLE_BLOCK_ID || el.id == EBML_BLOCK_ID {
+            collect_audio(mut sess, body)
+        }
+        pos = el.end()
+    }
+    if pos == 0 {
+        // Not an element: damaged data, or the end of the file.
+        sess.cursor += read_n
+        sess.find_cluster = true
+    } else {
+        sess.cursor += pos
+    }
+    true
+}
+
+/// Adds the packets of `block` when it belongs to the audio track.
+priv fn collect_audio(mut sess: SmearSession, block: [u8]) {
+    let .Some((track, rel_ticks, at)) = parse_simple_block_header(block) else { return }
+    if track != sess.audio_track_num { return }
+    let start_ms = sess.cluster_ts_ms.to_i64() + rel_ticks * sess.tick_ns.to_i64() / 1_000_000
+    let data = block[at..block.len()]
+    let lacing = (block[at - 1].to_u64() >> 1) & 3
+    let laces = split_laces(data, lacing)
+    for k in 0..laces.len() {
+        let (from, to) = laces[k]
+        let time = start_ms + (k * sess.packet_ns / 1_000_000).to_i64()
+        if time < sess.skip_until_ms.to_i64() { continue }
+        let packet = sess.packet_front.clone()
+        packet.push_bytes(data[from..to])
+        sess.packets.push(AudioPacket { time_ms: if time > 0 { time.to_u64() } else { 0 }, data: move packet })
+    }
+}
+
+/// Moves playback to `target_ms`. With an index it starts at the cluster before the target and skips
+/// to the exact time. Without one it estimates the place and continues from the next cluster there.
+pub fn seek_smear_stream(mut sess: SmearSession, target_ms: u64, duration_ms: u64) {
+    if !sess.active || sess.file_size == 0 { return }
+    let target = if duration_ms > 0 { std.num.min(target_ms, duration_ms) } else { target_ms }
+    rewind_smear_stream(mut sess)
+    if seek_point_before(sess.index.points.view_of(), target) is .Some(point) {
+        sess.cursor = point.offset
+        sess.skip_until_ms = target
+    } else if duration_ms == 0 {
+        sess.skip_until_ms = target
+    } else if target > 0 {
+        sess.cursor = (sess.file_size.to_f64() * (target.to_f64() / duration_ms.to_f64())).to_u64()
+    }
+    sess.position_ms = target
+}
+
+/// Goes back to the start, so that the session can play again.
+pub fn rewind_smear_stream(mut sess: SmearSession) {
+    sess.cursor = 0
+    sess.find_cluster = true
+    sess.skip_until_ms = 0
+    sess.position_ms = 0
+    sess.cluster_ts_ms = 0
+    sess.packets.clear()
+    sess.next_packet = 0
+    sess.last_clock = .None
+    sess.gap_ms = .None
+    sess.failures = 0
+    sess.ac3_dec.reset()
+}
+
+/// Drops queued sound and continues from `position_ms`.
+pub fn resync_smear(mut sess: SmearSession, position_ms: u64) needs { KinetoWinSys } {
+    close_smear_audio(mut sess)
+    seek_smear_stream(mut sess, position_ms, sess.index.duration_ms)
+}
+
+/// Releases the WASAPI stream if this session opened one.
+pub fn close_smear_audio(mut sess: SmearSession) needs { KinetoWinSys } {
+    if sess.wasapi_ready {
+        KinetoWinSys.wasapi_close()
+        sess.wasapi_ready = false
+    }
+}

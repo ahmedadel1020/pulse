@@ -1,0 +1,100 @@
+/// Side panel settings tab: theme cards, accent swatches, and playback extras.
+namespace kineto
+
+priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    heading(mut v, "lay_hdr", "Theme")
+    let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
+    for i in 0..layouts.len() {
+        theme_card(mut v, s, layouts[i])
+    }
+    heading(mut v, "acc_hdr", "Accent")
+    let accents: Vec<AccentColor> = [.Crimson, .Scarlet, .Blood, .Rose, .Amber, .Ice, .Emerald, .Violet]
+    v.row("accents", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        for i in 0..accents.len() {
+            let a = accents[i]
+            let on = s.accent == a
+            let st = v.style(ui.Style {
+                bg: .Some(rgb(accent_hex(a)))
+                border_w: if on { 2.5 } else { 0.0 }
+                border: .Some(rgb(0xffffffu32))
+                hover_opacity: .Some(0.8)
+                corners: .Circle
+            })
+            v.button_box("ac_${accent_tag(a)}", "", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, st, Msg.SetAccent(a))
+            v.describe_label("${accent_name(a)} accent")
+        }
+    }
+    heading(mut v, "play_hdr", "Playback")
+    let half = (width - 8.0) * 0.5
+    v.row("play_row_1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        chip_button(mut v, "step_back", "Previous frame", false, s.accent, half, Msg.StepFrame(-1))
+        chip_button(mut v, "step_fwd", "Next frame", false, s.accent, half, Msg.StepFrame(1))
+    }
+    v.row("play_row_2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        chip_button(mut v, "btn_stop", "Stop", false, s.accent, half, Msg.Stop)
+        chip_button(mut v, "btn_load_sub", "Load subtitles", false, s.accent, half, Msg.OpenSubtitle)
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    put_text(mut v, key, text, INK_MUTED, 12.0, ui.FACE_MEDIUM)
+}
+
+/// Selectable theme row with a miniature of the layout.
+priv fn theme_card(mut v: ui.View<Msg>, s: PlayerState, lay: UiLayout) {
+    let on = s.layout == lay
+    let card = v.style(ui.Style {
+        bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x0b0b0cu32) })
+        hover_bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x151517u32) })
+        border_w: 1.0
+        border: .Some(if on { rgb(accent_hex(s.accent), 0.85) } else { rgb(HAIRLINE) })
+        radius: 8.0
+        pad: ui.Insets.all(9.0)
+    })
+    v.row("theme_${layout_tag(lay)}", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 62.0 }, gap: 12.0, align: .Center }) { mut v =>
+        v.on_click(Msg.SetLayout(lay))
+        v.describe_label(layout_name(lay))
+        theme_thumb(mut v, s, lay)
+        v.col("txt", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            put_text(mut v, "name", layout_name(lay), INK, 12.5, ui.FACE_MEDIUM)
+            put_text(mut v, "about", match lay {
+                .Obsidian => "Floating bar over the video"
+                .Studio => "Icon rail, deck, and queue"
+                .Minimal => "Full bleed with a thin rim"
+            }, INK_MUTED, 11.0)
+        }
+    }
+}
+
+priv fn theme_thumb(mut v: ui.View<Msg>, s: PlayerState, lay: UiLayout) {
+    let screen = v.style(ui.Style {
+        bg: .Some(rgb(0x1a2026u32))
+        radius: 4.0
+        border_w: 1.0
+        border: .Some(if lay == .Minimal { rgb(accent_hex(s.accent)) } else { rgb(0x2a2a2eu32) })
+        clip_children: true
+    })
+    let dark = v.style(ui.Style { bg: .Some(rgb(0x050505u32)) })
+    let bar = v.style(ui.Style { bg: .Some(rgb(0x050505u32)), radius: 3.0, pad: ui.Insets.xy(4.0, 0.0) })
+    let line = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent))), radius: 1.0 })
+    v.stack("mini", ui.Box { style: screen, w: .Fixed { pt: 70.0 }, h: .Fixed { pt: 42.0 } }) { mut v =>
+        v.decorative()
+        if lay == .Studio {
+            v.row("cols", ui.Box.fill()) { mut v =>
+                v.col("rail", ui.Box { style: dark, w: .Fixed { pt: 7.0 }, h: .Fill }) { _v => }
+                v.col("mid", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                    v.col("deck", ui.Box { style: dark, w: .Fill, h: .Fixed { pt: 10.0 }, justify: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                        v.col("seek", ui.Box { style: line, w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 2.0 } }) { _v => }
+                    }
+                }
+                v.col("queue", ui.Box { style: dark, w: .Fixed { pt: 17.0 }, h: .Fill }) { _v => }
+            }
+        } else {
+            v.col("float", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(4.0) }) { mut v =>
+                v.col("pill", ui.Box { style: bar, w: .Fixed { pt: if lay == .Minimal { 30.0 } else { 42.0 } }, h: .Fixed { pt: 8.0 }, justify: .Center }) { mut v =>
+                    v.col("seek", ui.Box { style: line, w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 2.0 } }) { _v => }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+/// MKV length and seek points.
+namespace kineto
+
+/// EBML element with a four-byte size.
+priv fn element(id: [u8], body: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(id)
+    out.push_u32_be((0x10000000 + body.len()).to_u32())
+    out.push_bytes(body)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn joined(parts: [Vec<u8>]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for p in parts { out.push_bytes(p.view_of()) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "mkv index reads length and cues found through the seek head" {
+    // Duration 20000.0 as a 32-bit float.
+    let info = element([0x15, 0x49, 0xA9, 0x66], element([0x44, 0x89], [0x46, 0x9C, 0x40, 0x00]))
+    // The seek head is 34 bytes long, the info 18, and the cluster 9, so the Cues begin at 61.
+    let seek = element([0x11, 0x4D, 0x9B, 0x74], element([0x4D, 0xBB], joined([
+        element([0x53, 0xAB], [0x1C, 0x53, 0xBB, 0x6B]),
+        element([0x53, 0xAC], [0x00, 0x00, 0x00, 61]),
+    ])))
+    assert seek.len() == 34 && info.len() == 18
+    let cluster = element([0x1F, 0x43, 0xB6, 0x75], [0x00])
+    let cue = element([0xBB], joined([
+        element([0xB3], [0x13, 0x88]),
+        element([0xB7], element([0xF1], [52])),
+    ]))
+    let segment = joined([seek, info, cluster, element([0x1C, 0x53, 0xBB, 0x6B], cue)])
+    let file = joined([element([0x1A, 0x45, 0xDF, 0xA3], []), element([0x18, 0x53, 0x80, 0x67], segment)])
+    provide { std.sys.MemFs } {
+        let size = file.len()
+        std.sys.Fs.write("clip.mkv", file)?
+        let fd = std.sys.Fs.open("clip.mkv", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let index = read_mkv_index(fd, size, 1_000_000)
+        assert index.duration_ms == 20000
+        assert index.points.len() == 1
+        // The segment content begins at 16.
+        assert index.points[0] == SeekPoint { time_ms: 5000, offset: 68 }
+        // A file cut off before its Cues keeps the length and loses the points.
+        assert read_mkv_index(fd, 70, 1_000_000).points.len() == 0
+    }
+}
+
+test "seek uses the index and skips to the exact time" {
+    let index = MkvIndex { duration_ms: 20000, points: [SeekPoint { time_ms: 0, offset: 100 }, SeekPoint { time_ms: 5000, offset: 900 }] }
+    let sess = SmearSession { active: true, file_size: 10000, index }
+    seek_smear_stream(mut sess, 7300, 20000)
+    assert sess.cursor == 900 && sess.find_cluster
+    assert sess.skip_until_ms == 7300 && sess.position_ms == 7300
+    seek_smear_stream(mut sess, 4999, 20000)
+    assert sess.cursor == 100
+    seek_smear_stream(mut sess, 99000, 20000)
+    assert sess.position_ms == 20000
+}
+
+test "seek without an index estimates the place and looks for a cluster" {
+    let sess = SmearSession { active: true, file_size: 10000 }
+    seek_smear_stream(mut sess, 5000, 10000)
+    assert sess.cursor == 5000 && sess.find_cluster
+    assert sess.skip_until_ms == 0 && sess.position_ms == 5000
+}

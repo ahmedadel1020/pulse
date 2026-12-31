@@ -1,0 +1,61 @@
+/// Picks the theme to draw and holds the stage and side panel the themes share.
+namespace kineto
+
+pub fn render_shell(mut v: ui.View<Msg>, s: PlayerState) {
+    match s.layout {
+        .Obsidian => render_obsidian(mut v, s)
+        .Studio => render_studio(mut v, s)
+        .Minimal => render_minimal(mut v, s)
+    }
+}
+
+/// Video stage with the theme's floating transport centered near its bottom edge.
+priv fn stage_with_float(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
+    let .Some(bar) = float_bar(s.layout, stage_w) else { return }
+    v.stack("stage_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        render_stage(mut v, s, bar.gap + bar.h + 14.0)
+        if !s.fullscreen || s.controls_visible {
+            v.col("float", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: bar.gap } }) { mut v =>
+                if s.layout == .Minimal { minimal_capsule(mut v, s, bar) } else { obsidian_bar(mut v, s, bar) }
+            }
+        }
+    }
+}
+
+/// What shows when no native video covers the stage. `clear` keeps text above floating chrome.
+priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
+    let title = current_title(s)
+    let is_audio = if current_track(s) is .Some(t) { parse_media_kind(t.kind) == .Audio } else { false }
+    v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: clear } }) { mut v =>
+        v.col("stage_mid", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+            if is_audio {
+                mini_spectrum(mut v, s, "stage_viz", 48, 120.0)
+            } else {
+                put_text(mut v, "stage_glyph", ICON_FILM, 0x3a3a3eu32, 44.0, ICON_FACE)
+            }
+            let shown = fit_text(mut v, title, 18.0, ui.FACE_MEDIUM, 420.0)
+            put_text(mut v, "stage_title", shown, INK, 18.0, ui.FACE_MEDIUM)
+            let note = fit_text(mut v, s.status_message, 12.0, ui.FACE_REGULAR, 480.0)
+            put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
+        }
+        if s.subtitles_enabled {
+            if active_cue_text(s.subtitle_cues.view_of(), s.position_ms) is .Some(cue) {
+                put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)
+            }
+        }
+    }
+}
+
+/// Side panel with its own tab strip, used by the themes that have no icon rail.
+priv fn side_panel(mut v: ui.View<Msg>, s: PlayerState, top: f32) {
+    let side = v.style(ui.Style { bg: .Some(rgb(0x080809u32)), pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 14.0 } })
+    line_v(mut v, "panel_edge")
+    v.col("panel", ui.Box { style: side, w: .Fixed { pt: PANEL_W - 1.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+        panel_tabs(mut v, s)
+        panel_body(mut v, s, PANEL_W - 33.0)
+    }
+}
+
+priv fn current_title(s: PlayerState) -> str {
+    if current_track(s) is .Some(t) { t.title.clone() } else { "No media loaded" }
+}

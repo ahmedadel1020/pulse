@@ -1,0 +1,37 @@
+/// Text formatting for times, gains, speeds, and percentages.
+namespace kineto
+
+pub fn format_two_digits(n: u64) -> str {
+    if n < 10 {
+        return "0$n"
+    }
+    "$n"
+}
+
+pub fn format_timecode(ms: u64) -> str {
+    let total_sec = ms / 1000
+    let secs = total_sec % 60
+    let total_min = total_sec / 60
+    let mins = total_min % 60
+    let hours = total_min / 60
+    if hours > 0 {
+        return "$hours:${format_two_digits(mins)}:${format_two_digits(secs)}"
+    }
+    "${format_two_digits(mins)}:${format_two_digits(secs)}"
+}
+
+/// Formats a gain in dB with one decimal, e.g. `+3.0 dB`.
+pub fn format_db(db: f32) -> str {
+    let tenths = std.f32.round((if db < 0.0 { -db } else { db }) * 10.0).to_u64()
+    let sign = if tenths == 0 { "" } else if db < 0.0 { "-" } else { "+" }
+    "$sign${tenths / 10}.${tenths % 10} dB"
+}
+
+priv fn format_speed_label(speed: f32) -> str {
+    let pct = (speed * 100.0).to_u64()
+    "${pct / 100}.${format_two_digits(pct % 100)}x"
+}
+
+priv fn format_pct(v: f32) -> str {
+    "${std.f32.round(v * 100.0).to_u64()}%"
+}

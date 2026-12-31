@@ -1,0 +1,28 @@
+/// Saved session round trip.
+namespace kineto
+
+test "json state persistence round trip with MemFs" {
+    provide { std.sys.MemFs } {
+        let state = PersistedState {
+            volume: 0.65
+            muted: false
+            speed: 1.5
+            shuffle: true
+            repeat: "all"
+            playlist_open: false
+            subtitles_enabled: true
+            eq: EqBands { b60: 3.0, b230: 0.0, b910: -2.0, b4k: 1.5, b14k: 4.0 }
+            video_adjust: VideoAdjust { brightness: 1.1, contrast: 1.2, saturation: 0.9 }
+            queue: sample_tracks()
+            recent: ["C:\\Media\\a.mp4"]
+            resume: [ResumeEntry { path: "C:\\Media\\a.mp4", position_ms: 42000, duration_ms: 120000 }]
+        }
+        save_state("state/kineto.json", state)?
+        let loaded = load_state("state/kineto.json")
+        assert loaded.shuffle
+        assert loaded.repeat == "all"
+        assert loaded.queue.len() == 3
+        assert loaded.resume.len() == 1
+        assert loaded.resume[0].position_ms == 42000
+    }
+}

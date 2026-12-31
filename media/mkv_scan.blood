@@ -1,0 +1,280 @@
+/// Finds the length and seek points of MKV files that do not state them, such as recordings and partly
+/// downloaded films, by stepping from cluster to cluster.
+namespace kineto
+
+const EBML_TRACKS_ID: u64 = 0x1654AE6B
+const EBML_REFERENCE_ID: u64 = 0xFB
+const EBML_CRC_ID: u64 = 0xBF
+/// Longest time to look, for slow drives. The rest of the file is then estimated.
+const SCAN_LIMIT_MS: u64 = 3000
+/// Blocks to look at in a cluster for its first video frame.
+const MAX_LEADING_BLOCKS: u64 = 64
+
+/// `header` stands in for the first `resume_at` bytes of a file.
+pub struct HeaderPatch {
+    pub header: Vec<u8>
+    pub resume_at: u64
+}
+
+/// The index from the file's headers, with what is missing found by a scan.
+pub fn read_full_index(fd: std.os.Fd, file_size: u64, f: mkv.File) -> MkvIndex needs { std.sys.Fs, std.sys.Clock } {
+    let index = read_mkv_index(fd, file_size, f.tick)
+    if index.points.len() > 0 && index.duration_ms > 0 { return index }
+    let .Some((_, _, first_cluster)) = header_spans(fd, file_size) else { return index }
+    // With seek points at hand, only the end is unknown.
+    let from = seek_point_before(index.points.view_of(), std.u64.MAX) ?? SeekPoint { time_ms: 0, offset: first_cluster }
+    let (points, end_ms) = scan_clusters(fd, file_size, from.offset, video_track(f), f.tick)
+    if index.points.len() == 0 { index.points = move points }
+    if index.duration_ms == 0 { index.duration_ms = end_ms }
+    index
+}
+
+/// A header with a length and an index for an MKV file that lacks either one. `.None` when the file is
+/// complete, or is not an MKV.
+pub fn mkv_header_patch(path: str) -> Option<HeaderPatch> needs { std.sys.Fs, std.sys.Clock } {
+    if !is_mkv_or_webm(path) { return .None }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return .None }
+    let f = mkv.File.read_headers(fd) catch { _ => return .None }
+    let stated = read_mkv_index(fd, file_size, f.tick)
+    if stated.points.len() > 0 && stated.duration_ms > 0 { return .None }
+    let index = read_full_index(fd, file_size, f)
+    if index.points.len() == 0 || index.duration_ms == 0 { return .None }
+    build_header(fd, file_size, index, video_track(f), f.tick)
+}
+
+/// The times of the seek points of an MKV file, none when it is not one.
+pub fn mkv_quick_spots(path: str) -> Vec<u64> needs { std.sys.Fs, std.sys.Clock } {
+    if !is_mkv_or_webm(path) { return [] }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return [] }
+    let f = mkv.File.read_headers(fd) catch { _ => return [] }
+    let index = read_full_index(fd, file_size, f)
+    let out: Vec<u64> = []
+    for p in index.points { out.push(p.time_ms) }
+    out
+}
+
+/// Number of the first video track, or zero.
+priv fn video_track(f: mkv.File) -> u64 {
+    for i in 0..f.tracks.len() {
+        if f.tracks[i].kind == 1 { return f.tracks[i].number }
+    }
+    0
+}
+
+/// The Info and Tracks elements of the segment, and the offset of its first cluster.
+priv fn header_spans(fd: std.os.Fd, file_size: u64) -> Option<(mkv.Element, mkv.Element, u64)> needs { std.sys.Fs } {
+    let .Some(head) = file_element(fd, 0) else { return .None }
+    if !head.fits(file_size) { return .None }
+    let .Some(segment) = file_element(fd, head.end()) else { return .None }
+    if segment.id != EBML_SEGMENT_ID { return .None }
+    let info: Option<mkv.Element> = .None
+    let tracks: Option<mkv.Element> = .None
+    let at = segment.at
+    while at < file_size {
+        let .Some(el) = file_element(fd, at) else { return .None }
+        if el.id == EBML_CLUSTER_ID {
+            let .Some(i) = info else { return .None }
+            let .Some(t) = tracks else { return .None }
+            return .Some((i, t, at))
+        }
+        if !el.fits(file_size) { return .None }
+        if el.id == EBML_INFO_ID { info = .Some(el) }
+        if el.id == EBML_TRACKS_ID { tracks = .Some(el) }
+        at = el.end()
+    }
+    .None
+}
+
+/// Steps through the clusters from file offset `from`. Returns those that begin with a full picture of
+/// video track `track`, and the time at the end of the file.
+priv fn scan_clusters(fd: std.os.Fd, file_size: u64, from: u64, track: u64, tick_ns: u64) -> (Vec<SeekPoint>, u64) needs { std.sys.Fs, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    let points: Vec<SeekPoint> = []
+    let last_cluster: Option<mkv.Element> = .None
+    let last_ms: u64 = 0
+    let at = from
+    let steps: u64 = 0
+    while at < file_size {
+        steps += 1
+        if steps % 64 == 0 && timer.elapsed_ms() > SCAN_LIMIT_MS {
+            let share = (at - from).to_f64() / (file_size - from).to_f64()
+            return (points, if share > 0.0 { (last_ms.to_f64() / share).to_u64() } else { last_ms })
+        }
+        let .Some(el) = file_element(fd, at) else { break }
+        if el.id != EBML_CLUSTER_ID {
+            if el.unknown { break }
+            at = el.end()
+            continue
+        }
+        let (start, key) = cluster_start(fd, el, file_size, track)
+        last_ms = ticks_to_ms(start, tick_ns)
+        last_cluster = .Some(el)
+        if key is .Some(time) { points.push(SeekPoint { time_ms: ticks_to_ms(time, tick_ns), offset: at }) }
+        // The blocks of a cluster without a size are stepped over one by one.
+        at = if el.unknown { el.at } else { el.end() }
+    }
+    if last_cluster is .Some(el) { last_ms = std.num.max(last_ms, ticks_to_ms(cluster_end(fd, el, file_size), tick_ns)) }
+    (points, last_ms)
+}
+
+/// The timestamp of a cluster, and the time of its first video block when that is a full picture.
+priv fn cluster_start(fd: std.os.Fd, cluster: mkv.Element, file_size: u64, track: u64) -> (u64, Option<u64>) needs { std.sys.Fs } {
+    let base: u64 = 0
+    let end = if cluster.unknown { file_size } else { std.num.min(cluster.end(), file_size) }
+    let at = cluster.at
+    for _ in 0..MAX_LEADING_BLOCKS {
+        if at >= end { break }
+        let .Some(el) = file_element(fd, at) else { break }
+        if el.unknown || el.id == EBML_CLUSTER_ID { break }
+        if el.id == EBML_TIMESTAMP_ID {
+            base = ebml_uint(file_body(fd, el).view_of())
+        } else if block_in(fd, el) is .Some(block) {
+            let head = block_head(fd, block)
+            if parse_simple_block_header(head.view_of()) is .Some((number, rel, data)) && number == track {
+                let key = if el.id == EBML_BLOCK_GROUP_ID { !has_reference(fd, el) } else { head[data - 1] & 0x80 != 0 }
+                return (base, if key { .Some(shifted(base, rel)) } else { .None })
+            }
+        }
+        at = el.end()
+    }
+    (base, .None)
+}
+
+/// The latest block time in a cluster, in ticks.
+priv fn cluster_end(fd: std.os.Fd, cluster: mkv.Element, file_size: u64) -> u64 needs { std.sys.Fs } {
+    let base: u64 = 0
+    let latest: u64 = 0
+    let end = if cluster.unknown { file_size } else { std.num.min(cluster.end(), file_size) }
+    let at = cluster.at
+    while at < end {
+        let .Some(el) = file_element(fd, at) else { break }
+        if el.unknown || el.id == EBML_CLUSTER_ID { break }
+        if el.id == EBML_TIMESTAMP_ID {
+            base = ebml_uint(file_body(fd, el).view_of())
+        } else if block_in(fd, el) is .Some(block) {
+            if parse_simple_block_header(block_head(fd, block).view_of()) is .Some((_, rel, _)) {
+                latest = std.num.max(latest, shifted(base, rel))
+            }
+        }
+        at = el.end()
+    }
+    std.num.max(latest, base)
+}
+
+priv fn shifted(base: u64, rel: i64) -> u64 {
+    let t = base.to_i64() + rel
+    if t > 0 { t.to_u64() } else { 0 }
+}
+
+/// The block that `el` is or contains.
+priv fn block_in(fd: std.os.Fd, el: mkv.Element) -> Option<mkv.Element> needs { std.sys.Fs } {
+    if el.id == EBML_SIMPLE_BLOCK_ID { return .Some(el) }
+    if el.id != EBML_BLOCK_GROUP_ID { return .None }
+    let at = el.at
+    while at < el.end() {
+        let .Some(part) = file_element(fd, at) else { return .None }
+        if part.unknown { return .None }
+        if part.id == EBML_BLOCK_ID { return .Some(part) }
+        at = part.end()
+    }
+    .None
+}
+
+/// Whether a block group depends on another picture.
+priv fn has_reference(fd: std.os.Fd, group: mkv.Element) -> bool needs { std.sys.Fs } {
+    let at = group.at
+    while at < group.end() {
+        let .Some(part) = file_element(fd, at) else { return true }
+        if part.unknown { return true }
+        if part.id == EBML_REFERENCE_ID { return true }
+        at = part.end()
+    }
+    false
+}
+
+priv fn block_head(fd: std.os.Fd, block: mkv.Element) -> Vec<u8> needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(12)
+    let _ = std.sys.Fs.read_at(fd, block.at, std.num.min(block.size, 12), mut buf) catch { _ => return [] }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+/// The file's own header with a length and an index in place of its seek head.
+priv fn build_header(fd: std.os.Fd, file_size: u64, index: MkvIndex, track: u64, tick_ns: u64) -> Option<HeaderPatch> needs { std.sys.Fs } {
+    if tick_ns == 0 { return .None }
+    let .Some((info, tracks, first_cluster)) = header_spans(fd, file_size) else { return .None }
+    let .Some(head) = file_element(fd, 0) else { return .None }
+    let old_info = file_body(fd, info)
+    let track_bytes = file_body(fd, tracks)
+    if old_info.len() != info.size || track_bytes.len() != tracks.size { return .None }
+
+    let new_info = std.bytes.Bytes.new()
+    for el in child_elements(old_info.view_of()) {
+        // The checksum would no longer match.
+        if el.id == EBML_CRC_ID || el.id == EBML_DURATION_ID { continue }
+        put_element(mut new_info, el.id, old_info.view_of()[el.at..el.end()])
+    }
+    let duration = std.bytes.Bytes.new()
+    duration.push_u64_be(std.f64.to_bits(index.duration_ms.to_f64() * 1000000.0 / tick_ns.to_f64()))
+    put_element(mut new_info, EBML_DURATION_ID, duration.view_of())
+
+    let body = std.bytes.Bytes.new()
+    put_element(mut body, EBML_INFO_ID, new_info.view_of())
+    put_element(mut body, EBML_TRACKS_ID, track_bytes.view_of())
+    // Positions have a fixed width, so the size of the index does not depend on them.
+    let cues_len = cues_element(index.points.view_of(), track, tick_ns, first_cluster, 0).len()
+    let shift = body.len() + cues_len
+    body.push_bytes(cues_element(index.points.view_of(), track, tick_ns, first_cluster, shift).view_of())
+
+    let out = std.bytes.Bytes.new()
+    let start = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, head.end(), mut start) catch { _ => return .None }
+    if start.len() != head.end() { return .None }
+    out.push_bytes(start.view_of())
+    put_element_head(mut out, EBML_SEGMENT_ID, body.len() + file_size - first_cluster)
+    out.push_bytes(body.view_of())
+    .Some(HeaderPatch { header: std.bytes.Bytes.into_vec(move out), resume_at: first_cluster })
+}
+
+/// Cues for clusters that lie `shift` bytes into the segment, counted from `first_cluster`.
+priv fn cues_element(points: [SeekPoint], track: u64, tick_ns: u64, first_cluster: u64, shift: u64) -> std.bytes.Bytes {
+    let cues = std.bytes.Bytes.new()
+    for p in points {
+        if p.offset < first_cluster { continue }
+        let place = std.bytes.Bytes.new()
+        put_number(mut place, 0xF7, track)
+        put_number(mut place, EBML_CUE_CLUSTER_ID, p.offset - first_cluster + shift)
+        let point = std.bytes.Bytes.new()
+        put_number(mut point, EBML_CUE_TIME_ID, p.time_ms * 1_000_000 / tick_ns)
+        put_element(mut point, EBML_CUE_PLACE_ID, place.view_of())
+        put_element(mut cues, EBML_CUE_POINT_ID, point.view_of())
+    }
+    let out = std.bytes.Bytes.new()
+    put_element(mut out, EBML_CUES_ID, cues.view_of())
+    out
+}
+
+priv fn put_number(mut out: std.bytes.Bytes, id: u64, value: u64) {
+    let body = std.bytes.Bytes.new()
+    body.push_u64_be(value)
+    put_element(mut out, id, body.view_of())
+}
+
+priv fn put_element(mut out: std.bytes.Bytes, id: u64, body: [u8]) {
+    put_element_head(mut out, id, body.len())
+    out.push_bytes(body)
+}
+
+/// An element ID, then its size in eight bytes.
+priv fn put_element_head(mut out: std.bytes.Bytes, id: u64, size: u64) {
+    let shift: u64 = 24
+    loop {
+        if id >> shift > 0 || shift == 0 { out.push_byte(((id >> shift) & 0xFF).to_u8()) }
+        if shift == 0 { break }
+        shift -= 8
+    }
+    out.push_u64_be((1u64 << 56) | size)
+}

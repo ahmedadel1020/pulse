@@ -1,0 +1,25 @@
+/// Media kinds, chips, and path helpers.
+namespace kineto
+
+test "classify media audio vs video" {
+    assert classify_media("song.FLAC") == .Audio
+    assert classify_media("track.mp3") == .Audio
+    assert classify_media("movie.mp4") == .Video
+    assert classify_media("clip.mkv") == .Video
+}
+
+test "strip extension and sibling subtitle candidates" {
+    assert strip_extension("C:\\Movies\\film.2026.mp4") == "C:\\Movies\\film.2026"
+    assert strip_extension("C:\\Movies\\noext") == "C:\\Movies\\noext"
+    let cands = sibling_subtitle_paths("C:\\Movies\\inception.mp4")
+    assert cands[0] == "C:\\Movies\\inception.srt"
+    assert cands[1] == "C:\\Movies\\inception.vtt"
+    assert cands[2] == "C:\\Movies\\inception.en.srt"
+    assert cands[4] == "C:\\Movies\\inception.mp4.srt"
+}
+
+test "media chips show the file extension" {
+    assert media_chip("C:\\v1.2\\Movie.2049.mkv", "video") == "MKV"
+    assert media_chip("song.flac", "audio") == "FLAC"
+    assert media_chip("C:\\media\\noext", "audio") == "AUDIO"
+}

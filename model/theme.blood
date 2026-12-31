@@ -1,0 +1,127 @@
+/// Layout themes and accent colors, with the tags used to save them.
+namespace kineto
+
+@derive(Eq, Show, Copy)
+pub enum UiLayout {
+    Obsidian
+    Studio
+    Minimal
+}
+
+@derive(Eq, Show, Copy)
+pub enum AccentColor {
+    Crimson
+    Scarlet
+    Blood
+    Rose
+    Amber
+    Ice
+    Emerald
+    Violet
+}
+
+pub fn layout_tag(l: UiLayout) -> str {
+    match l {
+        .Obsidian => "obsidian"
+        .Studio => "studio"
+        .Minimal => "minimal"
+    }
+}
+
+pub fn layout_name(l: UiLayout) -> str {
+    match l {
+        .Obsidian => "Obsidian Cinema"
+        .Studio => "Studio Deck"
+        .Minimal => "Crimson Minimal"
+    }
+}
+
+pub fn parse_layout(tag: str) -> UiLayout {
+    match std.text.ascii_lower_str(tag) {
+        "studio" => .Studio
+        "minimal" => .Minimal
+        _ => .Obsidian
+    }
+}
+
+pub fn accent_tag(a: AccentColor) -> str {
+    match a {
+        .Crimson => "crimson"
+        .Scarlet => "scarlet"
+        .Blood => "blood"
+        .Rose => "rose"
+        .Amber => "amber"
+        .Ice => "ice"
+        .Emerald => "emerald"
+        .Violet => "violet"
+    }
+}
+
+pub fn parse_accent(tag: str) -> AccentColor {
+    match std.text.ascii_lower_str(tag) {
+        "scarlet" => .Scarlet
+        "blood" => .Blood
+        "rose" => .Rose
+        "amber" => .Amber
+        "ice" => .Ice
+        "emerald" => .Emerald
+        "violet" => .Violet
+        _ => .Crimson
+    }
+}
+
+pub fn accent_name(a: AccentColor) -> str {
+    match a {
+        .Crimson => "Crimson"
+        .Scarlet => "Scarlet"
+        .Blood => "Blood"
+        .Rose => "Rose"
+        .Amber => "Amber"
+        .Ice => "Ice"
+        .Emerald => "Emerald"
+        .Violet => "Violet"
+    }
+}
+
+pub fn accent_hex(a: AccentColor) -> u32 {
+    match a {
+        .Crimson => 0xe50914u32
+        .Scarlet => 0xff2e3bu32
+        .Blood => 0x9b111eu32
+        .Rose => 0xf43f5eu32
+        .Amber => 0xf59e0bu32
+        .Ice => 0x38bdf8u32
+        .Emerald => 0x10b981u32
+        .Violet => 0xa855f7u32
+    }
+}
+
+pub fn accent_dim_hex(a: AccentColor) -> u32 {
+    match a {
+        .Crimson => 0x2b0a0cu32
+        .Scarlet => 0x330b0eu32
+        .Blood => 0x220609u32
+        .Rose => 0x2f0c14u32
+        .Amber => 0x2b1e06u32
+        .Ice => 0x0a2433u32
+        .Emerald => 0x07261cu32
+        .Violet => 0x201033u32
+    }
+}
+
+/// Label color on top of an accent fill, chosen for at least 4.5:1 contrast.
+pub fn accent_ink_hex(a: AccentColor) -> u32 {
+    match a {
+        .Crimson | .Blood => 0xffffffu32
+        _ => 0x0a0a0au32
+    }
+}
+
+/// Accent for small text on black. Blood is too dark to read there, so it is lightened.
+pub fn accent_text_hex(a: AccentColor) -> u32 {
+    match a {
+        .Crimson => 0xf0323bu32
+        .Blood => 0xd9434fu32
+        _ => accent_hex(a)
+    }
+}

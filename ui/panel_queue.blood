@@ -1,0 +1,77 @@
+/// Side panel queue tab: cards with artwork, reorder, and remove.
+namespace kineto
+
+priv fn queue_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.queue.len() == 0 {
+        put_text(mut v, "q_empty", "Nothing queued. Use Add to open a file.", INK_MUTED, 12.0)
+        return
+    }
+    for i in 0..s.queue.len() {
+        queue_card(mut v, s, i, width)
+    }
+    v.row("q_modes", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        chip_button(mut v, "q_shuffle", "Shuffle", s.shuffle, s.accent, 84.0, Msg.ToggleShuffle)
+        chip_button(mut v, "q_repeat", repeat_label(s.repeat), s.repeat != .Off, s.accent, 104.0, Msg.CycleRepeat)
+    }
+}
+
+priv fn queue_card(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let item = s.queue[i]
+    let active = s.current_index == .Some(i)
+    let card = v.style(ui.Style {
+        bg: .Some(if active { rgb(accent_dim_hex(s.accent)) } else { rgb(0x0b0b0cu32) })
+        hover_bg: .Some(if active { rgb(accent_dim_hex(s.accent)) } else { rgb(0x151517u32) })
+        border_w: 1.0
+        border: .Some(if active { rgb(accent_hex(s.accent), 0.85) } else { rgb(HAIRLINE) })
+        radius: 8.0
+        pad: ui.Insets.xy(9.0, 9.0)
+    })
+    v.row("q_$i", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 66.0 }, gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(Msg.SelectTrack(i))
+        let id = v.scope_id()
+        let hovered = v.hover_within(id)
+        queue_art(mut v, s, item)
+        v.col("info", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+            v.row("line1", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+                // Card padding, artwork, and the trailing icon slot.
+                let title = fit_text(mut v, item.title, 12.5, ui.FACE_MEDIUM, width - 128.0)
+                put_text(mut v, "title", title, INK, 12.5, ui.FACE_MEDIUM)
+                v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+                if hovered {
+                    icon_button(mut v, "rm", ICON_REMOVE, "Remove ${item.title}", 20.0, 10.0, INK_SOFT, Msg.RemoveTrack(i))
+                } else if active {
+                    mini_spectrum(mut v, s, "now", 6, 12.0)
+                }
+            }
+            v.row("line2", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }) { mut v =>
+                let chip = v.style(ui.Style { bg: .Some(rgb(0x1f1f22u32)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                v.row("chip", ui.Box { style: chip, w: .Hug, align: .Center }) { mut v =>
+                    put_text(mut v, "ext", media_chip(item.path, item.kind), INK_SOFT, 10.0, ui.FACE_MEDIUM)
+                }
+                v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+                if hovered && i > 0 {
+                    icon_button(mut v, "up", ICON_UP, "Move ${item.title} up", 20.0, 10.0, INK_SOFT, Msg.MoveTrackUp(i))
+                } else {
+                    put_text(mut v, "dur", format_timecode(item.duration_ms), INK_MUTED, 11.0)
+                }
+            }
+        }
+    }
+}
+
+/// File thumbnail, or a tinted media glyph while loading and for files without one.
+priv fn queue_art(mut v: ui.View<Msg>, s: PlayerState, item: Track) {
+    for t in s.thumbs {
+        if t.path == item.path && !t.image.is_none() {
+            let clip = v.style(ui.Style { radius: 6.0, clip_children: true })
+            v.image_styled("art", ui.Size { w: 46.0, h: 46.0 }, t.image, clip)
+            return
+        }
+    }
+    let audio = parse_media_kind(item.kind) == .Audio
+    let tile = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent), 0.05)), radius: 6.0 })
+    v.col("art", ui.Box { style: tile, w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 46.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        put_text(mut v, "glyph", if audio { ICON_MUSIC } else { ICON_FILM }, accent_text_hex(s.accent), 18.0, ICON_FACE)
+    }
+}

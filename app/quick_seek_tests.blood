@@ -1,0 +1,24 @@
+/// Places for the seek bar.
+namespace kineto
+
+test "seek bar lands on the nearest full picture" {
+    let spots: Vec<u64> = [0, 10000, 20000, 30000]
+    assert near_spot(spots.view_of(), 1000, 17000, .None) == 20000
+    assert near_spot(spots.view_of(), 29000, 12000, .None) == 10000
+    assert near_spot(spots.view_of(), 5000, 1000, .None) == 0
+    assert near_spot([], 5000, 1234, .None) == 1234
+}
+
+test "seek bar never lands on the wrong side of the current place" {
+    let spots: Vec<u64> = [0, 10000, 20000]
+    assert near_spot(spots.view_of(), 11000, 13000, .None) == 13000
+    assert near_spot(spots.view_of(), 10000, 12000, .None) == 12000
+    assert near_spot(spots.view_of(), 9000, 7000, .None) == 7000
+}
+
+test "a drag stays on the spot it has just reached" {
+    let spots: Vec<u64> = [0, 10000, 20000]
+    // From 1 s to 17 s went to 20 s; moving on to 18 s keeps that, and 13 s goes back.
+    assert near_spot(spots.view_of(), 20000, 18000, .Some(20000)) == 20000
+    assert near_spot(spots.view_of(), 20000, 13000, .Some(20000)) == 10000
+}

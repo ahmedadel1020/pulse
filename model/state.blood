@@ -1,0 +1,183 @@
+/// The player's full in-memory state and the part of it saved to disk.
+namespace kineto
+
+@derive(Eq, Show, Copy)
+pub enum PlaybackStatus {
+    Stopped
+    Playing
+    Paused
+    Buffering
+}
+
+@derive(Eq, Show, Copy)
+pub enum DrawerTab {
+    Queue
+    Equalizer
+    Color
+    Look
+    Recent
+}
+
+/// Queue card artwork. `image` is empty when the shell has no thumbnail for the file.
+pub struct Thumb {
+    pub path: str
+    pub image: ui.ImageId
+}
+
+pub struct PlayerState {
+    pub status: PlaybackStatus = .Stopped
+    pub queue: Vec<Track> = []
+    pub current_index: Option<u64> = .None
+    pub position_ms: u64 = 0
+    pub duration_ms: u64 = 0
+    pub volume: f32 = 0.85
+    pub muted: bool = false
+    pub speed: f32 = 1.0
+    pub shuffle: bool = false
+    pub repeat: RepeatMode = .Off
+    pub fullscreen: bool = false
+    pub controls_visible: bool = true
+    pub playlist_open: bool = true
+    pub drawer_tab: DrawerTab = .Queue
+    pub layout: UiLayout = .Obsidian
+    pub accent: AccentColor = .Crimson
+    pub subtitles_enabled: bool = true
+    pub subtitle_cues: Vec<SubtitleCue> = []
+    pub eq: EqBands = EqBands {}
+    pub video_adjust: VideoAdjust = VideoAdjust {}
+    pub recent: Vec<str> = []
+    pub resume: Vec<ResumeEntry> = []
+    pub status_message: str = "Ready — open a local file or load the sample queue"
+    pub viz_phase: u64 = 0
+    pub state_path: str = ""
+    pub last_activity_ms: u64 = 0
+    pub smear: SmearSession = SmearSession {}
+    /// Whether the current track has been opened. A queue restored at startup has a selected track that has not.
+    pub track_open: bool = false
+    /// The media engine refused the current track, and the fallback player has not been tried yet.
+    pub needs_fallback: bool = false
+    /// The current track was just opened, and it is not known yet whether its sound plays.
+    pub check_audio: bool = false
+    /// Times in the current MKV that Windows shows quickly: its full pictures.
+    pub quick_spots: Vec<u64> = []
+    /// The last seek with the seek bar: what was asked for, where it went, and when.
+    pub near_asked_ms: u64 = 0
+    pub near_went_ms: u64 = 0
+    pub near_at_ms: u64 = 0
+    /// Short message shown over the video until `notice_until_ms` of the system clock.
+    pub notice: str = ""
+    pub notice_until_ms: u64 = 0
+    pub thumbs: Vec<Thumb> = []
+    pub thumb_pending: Option<str> = .None
+}
+
+pub fn initial_state() -> PlayerState {
+    let tracks = sample_tracks()
+    let recent: Vec<str> = []
+    recent.push(tracks[0].path.clone())
+    PlayerState {
+        status: .Paused
+        queue: move tracks
+        current_index: .Some(0)
+        position_ms: 2500
+        duration_ms: 215000
+        volume: 0.85
+        muted: false
+        speed: 1.0
+        shuffle: false
+        repeat: .Off
+        fullscreen: false
+        controls_visible: true
+        playlist_open: true
+        drawer_tab: .Queue
+        subtitles_enabled: true
+        subtitle_cues: sample_subtitle_cues()
+        eq: EqBands.flat()
+        video_adjust: VideoAdjust.neutral()
+        recent: move recent
+        resume: []
+        status_message: "Open a file to start watching"
+        viz_phase: 0
+    }
+}
+
+/// The selected queue entry, if any.
+pub fn current_track(s: PlayerState) -> Option<Track> {
+    let .Some(idx) = s.current_index else { return .None }
+    s.queue.get_cloned(idx)
+}
+
+@derive(std.Json)
+pub struct PersistedState {
+    pub volume: f32 = 0.85
+    pub muted: bool = false
+    pub speed: f32 = 1.0
+    pub shuffle: bool = false
+    pub repeat: str = "off"
+    pub playlist_open: bool = true
+    pub subtitles_enabled: bool = true
+    pub layout: str = "obsidian"
+    pub accent: str = "crimson"
+    pub eq: EqBands = EqBands {}
+    pub video_adjust: VideoAdjust = VideoAdjust {}
+    pub queue: Vec<Track> = []
+    pub recent: Vec<str> = []
+    pub resume: Vec<ResumeEntry> = []
+}
+
+pub fn to_persisted(s: PlayerState) -> PersistedState {
+    PersistedState {
+        volume: s.volume
+        muted: s.muted
+        speed: s.speed
+        shuffle: s.shuffle
+        repeat: repeat_tag(s.repeat)
+        playlist_open: s.playlist_open
+        subtitles_enabled: s.subtitles_enabled
+        layout: layout_tag(s.layout)
+        accent: accent_tag(s.accent)
+        eq: s.eq
+        video_adjust: s.video_adjust
+        queue: s.queue.clone()
+        recent: s.recent.clone()
+        resume: s.resume.clone()
+    }
+}
+
+/// Restores saved settings into `s`. An empty saved queue or history keeps what `s` already has.
+pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
+    s.volume = clamp_volume(saved.volume)
+    s.muted = saved.muted
+    s.speed = clamp_speed(saved.speed)
+    s.shuffle = saved.shuffle
+    s.repeat = parse_repeat_mode(saved.repeat)
+    s.playlist_open = saved.playlist_open
+    s.subtitles_enabled = saved.subtitles_enabled
+    s.layout = parse_layout(saved.layout)
+    s.accent = parse_accent(saved.accent)
+    s.eq = saved.eq
+    s.video_adjust = saved.video_adjust
+    if saved.queue.len() > 0 {
+        s.queue = saved.queue.clone()
+        s.current_index = .Some(0)
+        s.duration_ms = s.queue[0].duration_ms
+        let resume_ms = find_resume_ms(saved.resume.view_of(), s.queue[0].path)
+        s.position_ms = if resume_ms < s.duration_ms { resume_ms } else { 0 }
+    }
+    if saved.recent.len() > 0 {
+        s.recent = saved.recent.clone()
+    }
+    s.resume = saved.resume.clone()
+}
+
+pub const FULLSCREEN_HIDE_AFTER_MS: u64 = 500
+
+pub fn should_auto_hide_controls(fullscreen: bool, status: PlaybackStatus, now_ms: u64, last_activity_ms: u64) -> bool {
+    if !fullscreen || status != .Playing {
+        return false
+    }
+    if now_ms < last_activity_ms {
+        return false
+    }
+    (now_ms - last_activity_ms) >= FULLSCREEN_HIDE_AFTER_MS
+}

@@ -1,0 +1,38 @@
+/// FLAC header probe and WASAPI playback using Blood's `flac` package.
+namespace kineto
+
+@derive(Copy, Eq, Show)
+pub struct FlacSummary {
+    pub sample_rate: u32
+    pub channels: u8
+    pub bits_per_sample: u8
+}
+
+/// Inspect a FLAC stream header using Blood's pure-Blood `flac` package.
+pub fn probe_flac_header(data: [u8]) -> Option<FlacSummary> {
+    let decoder = flac.Decoder.from_stream_header(data) catch { _ => return .None }
+    let info = decoder.info()
+    .Some(FlacSummary {
+        sample_rate: info.format.sample_rate
+        channels: info.format.channels
+        bits_per_sample: info.format.bits_per_sample
+    })
+}
+
+/// Probe a local `.flac` file using Blood's pure-Blood `flac` package.
+pub fn probe_flac_file(path: str) -> Option<FlacSummary> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return .None }
+    probe_flac_header(data.view_of())
+}
+
+/// Decode a pure-Blood FLAC buffer and push interleaved signed LE PCM directly to WASAPI.
+pub fn play_flac_via_wasapi(data: [u8], max_pcm_bytes: u64) -> bool needs { KinetoWinSys } {
+    let pcm: Vec<u8> = []
+    let fmt = flac.decode_into(data, max_pcm_bytes, mut pcm) catch { _ => return false }
+    if KinetoWinSys.wasapi_open(fmt.sample_rate, fmt.channels.to_u32(), fmt.bits_per_sample.to_u32()) != 0 {
+        return false
+    }
+    let wrote = KinetoWinSys.wasapi_write(pcm.view_of())
+    KinetoWinSys.wasapi_close()
+    wrote >= 0
+}

@@ -1,0 +1,126 @@
+/// Opens a media file: queues it, finds its subtitles, and falls back to the `smear` player.
+namespace kineto
+
+/// Adds `path` to the queue and starts playing it.
+priv fn add_and_open_media(mut s: PlayerState, path: str) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let title = file_title(path)
+    s.queue.push(Track {
+        path: path.clone()
+        title: title.clone()
+        kind: media_kind_tag(classify_media(path))
+        duration_ms: 0
+    })
+    let idx = s.queue.len() - 1
+    let has_subtitles = load_subtitles_for(mut s, path)
+    let opened = load_track_at(mut s, idx)
+    s.queue[idx].duration_ms = s.duration_ms
+    settle_fallback(mut s)
+    if opened {
+        s.status = .Playing
+        MediaEngine.play()
+        s.status_message = if has_subtitles { "Playing ${title} (subtitles loaded)" } else { "Playing ${title}" }
+    }
+    push_overlay_subtitle(s)
+}
+
+/// Replaces the current cues with a sibling `.srt` / `.vtt`, or subtitles embedded in an MKV/WebM.
+priv fn load_subtitles_for(mut s: PlayerState, path: str) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    s.subtitle_cues = []
+    for candidate in sibling_subtitle_paths(path) {
+        if try_load_subtitle_native(mut s, candidate) { return true }
+    }
+    let embedded = extract_mkv_subtitles(path)
+    if embedded.len() == 0 { return false }
+    s.subtitle_cues = move embedded
+    s.subtitles_enabled = true
+    true
+}
+
+/// Call after anything that may load a track: releases the audio of a fallback that was replaced, and
+/// starts one when the media engine refused the current track or cannot play its sound.
+priv fn settle_fallback(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if !s.smear.active { close_smear_audio(mut s.smear) }
+    let opened = s.check_audio
+    let refused = s.needs_fallback
+    let missing = if s.check_audio { KinetoWinSys.mf_missing_audio() } else { 0 }
+    s.needs_fallback = false
+    s.check_audio = false
+    if refused { s.quick_spots = [] }
+    if !refused && !opened { return }
+    let .Some(track) = current_track(s) else { return }
+    if opened { s.quick_spots = mkv_quick_spots(track.path) }
+    if !refused && missing == 0 { return }
+    if missing != 0 {
+        start_companion_audio(mut s, track.path, if missing > 0 { missing.to_u64() } else { 0 })
+        return
+    }
+    if probe_mkv_summary(track.path) is .Some(summary) {
+        start_smear_fallback(mut s, track.path, summary)
+    }
+}
+
+/// Plays audio track `number` of a file whose video Media Foundation shows without sound, or says why
+/// there is none.
+priv fn start_companion_audio(mut s: PlayerState, path: str, number: u64) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let smear = open_smear_session(path, number)
+    if smear.active {
+        smear.companion = true
+        s.smear = move smear
+        seek_smear_stream(mut s.smear, s.position_ms, s.smear.index.duration_ms)
+        return
+    }
+    let format = mkv_audio_label(path) ?? "this file's"
+    show_notice(mut s, "No sound: Windows cannot decode $format audio")
+}
+
+/// Shows `text` over the video for a few seconds.
+priv fn show_notice(mut s: PlayerState, text: str) needs { KinetoWinSys } {
+    s.notice = text.clone()
+    s.notice_until_ms = KinetoWinSys.now_ms() + 6000
+}
+
+/// Plays what `smear` can decode of an MKV/WebM that Media Foundation refused.
+priv fn start_smear_fallback(mut s: PlayerState, path: str, summary: str) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let smear = open_smear_session(path, 0)
+    if !smear.active {
+        s.status_message = "${s.status_message}  [$summary]"
+        return
+    }
+    let size = if smear.video_w > 0 && smear.video_h > 0 { " ${smear.video_w}x${smear.video_h}" } else { "" }
+    s.duration_ms = smear.index.duration_ms
+    if s.current_index is .Some(idx) { s.queue[idx].duration_ms = s.duration_ms }
+    s.smear = move smear
+    s.track_open = true
+    s.status = .Playing
+    s.status_message = "smear AC-3/E-AC-3 audio ($summary)$size"
+    // Keep the docked video surface hidden until a decoded video frame is blitted.
+    KinetoWinSys.show_software_video(0)
+}
+
+/// Loads the subtitle file at `path`. Returns false, changing nothing, when it has no cues.
+priv fn try_load_subtitle_native(mut s: PlayerState, path: str) -> bool needs { KinetoWinSys } {
+    let .Some(text) = read_text_native(path) else { return false }
+    let cues = parse_subtitles(path, text)
+    if cues.len() == 0 { return false }
+    s.subtitle_cues = move cues
+    s.subtitles_enabled = true
+    s.status_message = "Loaded subtitles: ${file_title(path)}"
+    true
+}
+
+/// Sends the current notice or the cue at the current position to the native overlay, or clears it.
+priv fn push_overlay_subtitle(s: PlayerState) needs { KinetoWinSys } {
+    if !s.notice.is_empty() && KinetoWinSys.now_ms() < s.notice_until_ms {
+        sync_native_subtitle(s.notice)
+        return
+    }
+    if !s.subtitles_enabled {
+        sync_native_subtitle("")
+        return
+    }
+    if active_cue_text(s.subtitle_cues.view_of(), s.position_ms) is .Some(cue) {
+        sync_native_subtitle(cue)
+    } else {
+        sync_native_subtitle("")
+    }
+}

@@ -1,0 +1,27 @@
+/// Subtitle parsing.
+namespace kineto
+
+test "parse srt subtitles and lookup active cue" {
+    let srt = "1\r\n00:00:01,500 --> 00:00:04,000\r\nHello world\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\nSecond line\r\n"
+    let cues = parse_subtitles("movie.srt", srt)
+    assert cues.len() == 2
+    assert active_cue_text(cues.view_of(), 1000) is .None
+    assert active_cue_text(cues.view_of(), 2000) == .Some("Hello world")
+    assert active_cue_text(cues.view_of(), 6000) == .Some("Second line")
+}
+
+test "parse vtt subtitles with header and cue settings" {
+    let vtt = "WEBVTT\n\n00:01.000 --> 00:03.500 align:start\nCaption A\n\n00:04.000 --> 00:06.000\nCaption B\n"
+    let cues = parse_subtitles("movie.vtt", vtt)
+    assert cues.len() == 2
+    assert cues[0].start_ms == 1000
+    assert cues[0].end_ms == 3500
+    assert active_cue_text(cues.view_of(), 2500) == .Some("Caption A")
+}
+
+test "parse vtt with utf8 bom" {
+    let bom_vtt = "\u{FEFF}WEBVTT\n\n00:00.500 --> 00:02.000\nBOM line\n"
+    let cues = parse_subtitles("test.vtt", bom_vtt)
+    assert cues.len() == 1
+    assert active_cue_text(cues.view_of(), 1000) == .Some("BOM line")
+}

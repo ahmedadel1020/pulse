@@ -1,0 +1,113 @@
+/// Queue order, repeat modes, recent files, and resume positions.
+namespace kineto
+
+@derive(Eq, Show, Copy)
+pub enum RepeatMode {
+    Off
+    All
+    One
+}
+
+pub fn repeat_tag(mode: RepeatMode) -> str {
+    match mode {
+        .Off => "off"
+        .All => "all"
+        .One => "one"
+    }
+}
+
+pub fn parse_repeat_mode(tag: str) -> RepeatMode {
+    match std.text.ascii_lower_str(tag) {
+        "all" => .All
+        "one" => .One
+        _ => .Off
+    }
+}
+
+pub fn cycle_repeat(mode: RepeatMode) -> RepeatMode {
+    match mode {
+        .Off => .All
+        .All => .One
+        .One => .Off
+    }
+}
+
+pub fn repeat_label(mode: RepeatMode) -> str {
+    match mode {
+        .Off => "Repeat: Off"
+        .All => "Repeat: All"
+        .One => "Repeat: One"
+    }
+}
+
+pub fn next_track_index(len: u64, current: Option<u64>, repeat: RepeatMode, shuffle: bool, seed: u64) -> Option<u64> {
+    if len == 0 { return .None }
+    let .Some(idx) = current else { return .Some(0) }
+    if repeat == .One {
+        return .Some(idx)
+    }
+    if shuffle && len > 1 {
+        let offset = (seed % (len - 1)) + 1
+        return .Some((idx + offset) % len)
+    }
+    if idx + 1 < len {
+        return .Some(idx + 1)
+    }
+    if repeat == .All {
+        return .Some(0)
+    }
+    .None
+}
+
+pub fn prev_track_index(len: u64, current: Option<u64>, repeat: RepeatMode) -> Option<u64> {
+    if len == 0 { return .None }
+    let .Some(idx) = current else { return .Some(0) }
+    if idx > 0 {
+        return .Some(idx - 1)
+    }
+    if repeat == .All {
+        return .Some(len - 1)
+    }
+    .Some(0)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ResumeEntry {
+    pub path: str
+    pub position_ms: u64
+    pub duration_ms: u64
+}
+
+pub fn find_resume_ms(entries: [ResumeEntry], path: str) -> u64 {
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.path == path {
+            return e.position_ms
+        }
+    }
+    0
+}
+
+pub fn upsert_resume(mut entries: Vec<ResumeEntry>, path: str, pos_ms: u64, dur_ms: u64) {
+    if path.is_empty() { return }
+    for i in 0..entries.len() {
+        if entries[i].path == path {
+            entries[i] = ResumeEntry { path: path.clone(), position_ms: pos_ms, duration_ms: dur_ms }
+            return
+        }
+    }
+    entries.push(ResumeEntry { path: path.clone(), position_ms: pos_ms, duration_ms: dur_ms })
+}
+
+pub fn record_recent(mut recent: Vec<str>, path: str) {
+    if path.is_empty() { return }
+    let next: Vec<str> = []
+    next.push(path.clone())
+    for i in 0..recent.len() {
+        if next.len() >= 12 { break }
+        if recent[i] != path {
+            next.push(recent[i].clone())
+        }
+    }
+    recent = move next
+}

@@ -1,0 +1,70 @@
+/// AC-3 / E-AC-3 packets to 16-bit stereo PCM using the vendored `ac3` package.
+namespace kineto
+
+/// Summary of a decoded AC-3 / E-AC-3 stereo audio packet produced by `smear`'s pure-Blood `ac3` decoder.
+pub struct Ac3Pcm {
+    pub sample_rate: u32
+    pub channels: u32
+    pub pcm_s16_le: Vec<u8>
+}
+
+/// Convert a normalized float audio sample (`-1.0..=1.0`) into two's-complement signed 16-bit bits.
+pub fn f32_to_s16_bits(sample: f32) -> u16 {
+    let clamped = std.num.clamp(sample, -1.0, 1.0)
+    let scaled = (clamped * 32767.0).to_i64()
+    if scaled < 0 {
+        return (scaled + 65536).to_u16()
+    }
+    scaled.to_u16()
+}
+
+/// Decode one AC-3 or E-AC-3 (DDP 5.1) packet using a persistent `ac3.Decoder`
+/// so MDCT overlap-add state is preserved cleanly across consecutive packets.
+pub fn decode_ac3_packet_with(mut dec: ac3.Decoder, packet: [u8]) -> Option<Ac3Pcm> {
+    let floats: Vec<f32> = []
+    let got = dec.packet(packet, mut floats) catch { _ => return .None }
+    if got.rate == 0 || got.channels == 0 || floats.len() == 0 {
+        return .None
+    }
+    let pcm: std.bytes.Bytes = std.bytes.Bytes.with_capacity(floats.len() * 2)
+    for i in 0..floats.len() {
+        pcm.push_u16_le(f32_to_s16_bits(floats[i]))
+    }
+    .Some(Ac3Pcm {
+        sample_rate: got.rate.to_u32()
+        channels: got.channels.to_u32()
+        pcm_s16_le: std.bytes.Bytes.into_vec(move pcm)
+    })
+}
+
+/// Decode one AC-3 or E-AC-3 (DDP 5.1) packet into stereo 16-bit signed LE PCM using `smear`'s `ac3`.
+pub fn decode_ac3_packet_stereo(packet: [u8]) -> Option<Ac3Pcm> {
+    let dec = ac3.Decoder.new(ac3.Wish { channels: 2 })
+    decode_ac3_packet_with(mut dec, packet)
+}
+
+/// Run a pure-Blood AC-3 / E-AC-3 packet batch through `ac3` -> WASAPI PCM output.
+pub fn pump_ac3_to_wasapi(packets: [Vec<u8>]) -> u64 needs { KinetoWinSys } {
+    let opened = false
+    let sent: u64 = 0
+    defer {
+        if opened {
+            KinetoWinSys.wasapi_close()
+        }
+    }
+    for i in 0..packets.len() {
+        if decode_ac3_packet_stereo(packets[i].view_of()) is .Some(decoded) {
+            if decoded.pcm_s16_le.len() == 0 { continue }
+            if !opened {
+                if KinetoWinSys.wasapi_open(decoded.sample_rate, decoded.channels, 16u32) != 0 {
+                    return sent
+                }
+                opened = true
+            }
+            if KinetoWinSys.wasapi_write(decoded.pcm_s16_le.view_of()) >= 0 {
+                sent += 1
+            }
+        }
+    }
+    sent
+}

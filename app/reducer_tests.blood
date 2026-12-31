@@ -1,0 +1,67 @@
+/// Playback reducer.
+namespace kineto
+
+test "playback reducer controls queue eq and color" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, Msg.TogglePlay)
+        assert s.status == .Playing
+        apply_msg(mut s, Msg.StepFrame(1))
+        assert s.status == .Paused
+        assert s.position_ms > 2500
+        apply_msg(mut s, Msg.SetEq(0, 99.0))
+        assert s.eq.b60 == 12.0
+        apply_msg(mut s, Msg.SetVideoParam(0, -5.0))
+        assert s.video_adjust.brightness == 0.0
+        apply_msg(mut s, Msg.ResetAdjustments)
+        assert s.eq.b60 == 0.0
+        assert s.video_adjust.brightness == 1.0
+        apply_msg(mut s, Msg.NextTrack)
+        assert s.current_index == .Some(1)
+        apply_msg(mut s, Msg.MoveTrackUp(1))
+        assert s.current_index == .Some(0)
+        assert s.queue[0].title == "ambient_pulse.flac"
+    }
+}
+
+test "loading a track ends the fallback and asks for a new one only when refused" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        // The memory engine refuses an empty path.
+        s.queue[1].path = ""
+        s.smear = SmearSession { active: true }
+        apply_msg(mut s, Msg.SelectTrack(1))
+        assert !s.smear.active && s.needs_fallback
+        assert s.current_index == .Some(1) && s.status == .Stopped
+        s.smear = SmearSession { active: true }
+        apply_msg(mut s, Msg.SelectTrack(0))
+        assert !s.smear.active && !s.needs_fallback
+        assert s.status == .Playing
+    }
+}
+
+test "play opens a restored track at its saved position" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        let track = Track { path: "C:\\Media\\a.mp4", title: "a.mp4", kind: "video", duration_ms: 120000 }
+        let saved = PersistedState { queue: [track], resume: [ResumeEntry { path: "C:\\Media\\a.mp4", position_ms: 42000, duration_ms: 120000 }] }
+        apply_persisted(mut s, saved)
+        assert !s.track_open && s.position_ms == 42000
+        apply_msg(mut s, Msg.TogglePlay)
+        assert s.track_open && s.status == .Playing && s.position_ms == 42000
+        // The length now comes from the opened file.
+        assert s.duration_ms == 215000
+        // Pausing and playing again does not reopen it.
+        s.position_ms = 50000
+        apply_msg(mut s, Msg.TogglePlay)
+        apply_msg(mut s, Msg.TogglePlay)
+        assert s.position_ms == 50000
+
+        // A track that cannot be opened must not look as if it plays.
+        s.queue[0].path = ""
+        s.track_open = false
+        s.status = .Stopped
+        apply_msg(mut s, Msg.TogglePlay)
+        assert s.status == .Stopped && !s.track_open
+    }
+}
