@@ -43,6 +43,8 @@ pub struct PlayerState {
     pub accent: AccentColor = .Crimson
     pub subtitles_enabled: bool = true
     pub subtitle_cues: Vec<SubtitleCue> = []
+    /// The media file that `subtitle_cues` were looked up for.
+    pub subtitles_for: str = ""
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
     pub recent: Vec<str> = []

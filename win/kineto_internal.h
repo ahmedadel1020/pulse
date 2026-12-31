@@ -79,6 +79,7 @@ typedef struct KinetoWinCtx {
     // Windows takes up to seconds for one jump, so only one runs at a time and the newest target waits.
     int starts_pending;      // Start calls that have not reported back.
     int seek_active;
+    int ended;               // Playback reached the end and nothing has been started since.
     int seek_queued;
     int seek_settling;       // Done, but the clock may not show the new place yet.
     int64_t seek_target_100ns;

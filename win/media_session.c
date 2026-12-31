@@ -5,6 +5,7 @@ static void cancel_seek(void) {
     kw_ctx.seek_active = 0;
     kw_ctx.seek_queued = 0;
     kw_ctx.seek_settling = 0;
+    kw_ctx.ended = 0;
 }
 
 static void release_session(void) {
@@ -472,6 +473,7 @@ void kineto_mf_play(void) {
     if (SUCCEEDED(IMFMediaSession_Start(kw_ctx.session, &GUID_NULL, &var))) {
         kw_ctx.starts_pending++;
         kw_ctx.is_playing = 1;
+        kw_ctx.ended = 0;
     }
     PropVariantClear(&var);
 }
@@ -518,6 +520,8 @@ void kw_pump_session(void) {
         IMFMediaEvent_Release(evt);
         evt = NULL;
         if (type == MESessionStarted && kw_ctx.starts_pending > 0) kw_ctx.starts_pending--;
+        // A jump that was asked for at the last moment goes on instead.
+        if (type == MESessionEnded && !kw_ctx.seek_active && !kw_ctx.seek_queued) kw_ctx.ended = 1;
     }
     ULONGLONG now = GetTickCount64();
     if (kw_ctx.seek_active && now - kw_ctx.seek_tick > 15000ULL) kw_ctx.starts_pending = 0;
@@ -534,7 +538,16 @@ void kineto_mf_seek_ms(uint64_t pos_ms) {
     kw_ctx.seek_target_100ns = (int64_t)(pos_ms * 10000ULL);
     kw_ctx.last_pos_100ns = kw_ctx.seek_target_100ns;
     kw_ctx.seek_queued = 1;
+    kw_ctx.ended = 0;
     kw_pump_session();
+}
+
+// Whether the open file has played to its end. Reports each end once.
+int32_t kineto_mf_take_ended(void) {
+    kw_pump_session();
+    int ended = kw_ctx.ended;
+    kw_ctx.ended = 0;
+    return ended;
 }
 
 // Finds the full pictures around `pos_ms`, which show up without decoding others first. Times are

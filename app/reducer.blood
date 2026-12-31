@@ -58,6 +58,18 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
                 s.status_message = "End of queue"
             }
         }
+        .TrackEnded => {
+            // It starts from the beginning the next time.
+            s.position_ms = 0
+            save_current_resume(mut s)
+            if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase) is .Some(idx) {
+                play_track_at(mut s, idx)
+            } else {
+                s.status = .Stopped
+                MediaEngine.stop()
+                s.status_message = "End of queue"
+            }
+        }
         .SelectTrack(idx) => {
             if idx < s.queue.len() {
                 save_current_resume(mut s)

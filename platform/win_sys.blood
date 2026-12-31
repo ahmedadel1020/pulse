@@ -16,6 +16,8 @@ pub extern service KinetoWinSys {
     fn mf_set_volume(volume: f32) = "kineto_mf_set_volume"
     fn mf_set_muted(muted: i32) = "kineto_mf_set_muted"
     fn mf_set_speed(speed: f32) = "kineto_mf_set_speed"
+    /// Nonzero once after the open file has played to its end.
+    fn mf_take_ended() -> i32 = "kineto_mf_take_ended"
     fn mf_position_ms() -> u64 = "kineto_mf_position_ms"
     fn mf_duration_ms() -> u64 = "kineto_mf_duration_ms"
     fn mf_shutdown() = "kineto_mf_shutdown"
