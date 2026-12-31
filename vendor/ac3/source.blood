@@ -1,0 +1,287 @@
+/// Where the frames of a file are: elementary streams, MP4 and Matroska files.
+namespace ac3
+
+pub struct Bad { why: str }
+
+/// Everything that sounds at the same time: a frame that stands alone and those that belong to it (E.2.8). The table can have millions of
+/// them, so the types are small.
+@derive(Copy)
+pub struct Unit {
+    pub at: u64
+    pub len: u32
+    pub blocks: u8
+    /// The first bytes are missing in the file and stand in `Source.front`.
+    pub fronted: bool = false
+}
+
+/// The most units: 71 hours of the usual frames at 48 kHz.
+pub const MOST_UNITS: u64 = 8_000_000
+/// The most frames that belong together: one and eight more.
+pub const MOST_PARTS: u64 = 9
+priv const MOST_UNIT: u64 = MOST_PARTS * MOST_FRAME
+/// Packets without a frame become silence. So many of them are taken without a question; beyond that they must be fewer than the others.
+priv const MOST_EMPTY: u64 = 1000
+/// The most pieces of an edit list, as in the package `aac`.
+priv const MOST_PIECES: u64 = 1000
+
+pub struct Source {
+    pub kind: str
+    pub rate: u64
+    /// Bytes that every packet starts with (Matroska can leave them out).
+    pub front: Vec<u8> = []
+    pub units: Vec<Unit> = []
+    /// Samples of all units, and the pieces of them that are to be heard: from, to.
+    pub samples: u64 = 0
+    pub pieces: Vec<(u64, u64)> = []
+    /// Bytes that belong to no frame, packets without one, and programmes beside the one that is decoded.
+    pub junk: u64 = 0
+    pub empty: u64 = 0
+    pub others: u64 = 0
+    /// Some frames are E-AC-3.
+    pub extended: bool = false
+}
+
+/// Up to `len` bytes at `at`, behind what is in `into`; fewer only at the end of the file.
+pub fn read_more(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = into.len()
+    while into.len() - from < len {
+        let done = into.len() - from
+        if std.sys.Fs.read_at(fd, at + done, len - done, mut into)? == 0 { break }
+    }
+}
+
+/// Puts frames together into units.
+priv struct Binder { open: bool = false, end: u64 = 0, seen: [bool; 8] = [false; 8] }
+
+/// Takes the frame `s`, which starts at `at`. `here` is the first frame of its packet.
+priv fn Binder.take(mut b: Binder, s: Start, at: u64, fronted: bool, mut out: Source) fails { Bad } {
+    if s.extended { out.extended = true }
+    if s.kind == 1 {
+        // It belongs to the frame before, if that is one of ours.
+        let last = out.units.len()
+        if b.open && b.end == at && last > 0 && out.units[last - 1].blocks.to_u64() == s.blocks && out.units[last - 1].len.to_u64() + s.bytes <= MOST_UNIT {
+            out.units[last - 1].len += s.bytes.to_u32()
+            b.end = at + s.bytes
+        }
+        return
+    }
+    // The first programme is number 0. AC-3 has no number and counts as that.
+    if s.id != 0 {
+        b.open = false
+        if !b.seen[s.id] {
+            b.seen[s.id] = true
+            out.others += 1
+        }
+        return
+    }
+    if RATES[s.rate_code] != out.rate {
+        if out.rate != 0 { fail Bad { why: "the sampling rate changes from ${out.rate} to ${RATES[s.rate_code]} Hz; one rate for the whole file is supported" } }
+        out.rate = RATES[s.rate_code]
+    }
+    if out.units.len() >= MOST_UNITS { fail Bad { why: "more than $MOST_UNITS frames" } }
+    out.units.push(Unit { at, len: s.bytes.to_u32(), blocks: s.blocks.to_u8(), fronted })
+    out.samples += s.blocks * 256
+    b.open = true
+    b.end = at + s.bytes
+}
+
+/// A window on a file, for reading it from front to back.
+priv struct Window { data: std.bytes.Bytes, base: u64 = 0, size: u64 }
+
+priv const READ: u64 = 1048576
+
+/// The bytes from `at` on, `len` of them or what is left of the file.
+priv fn Window.need(mut w: Window, fd: std.os.Fd, at: u64, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let want = std.num.min(len, if at < w.size { w.size - at } else { 0 })
+    if at >= w.base && at + want <= w.base + w.data.len() { return }
+    w.data.clear()
+    w.base = at
+    read_more(fd, at, std.num.max(want, READ), mut w.data)?
+}
+
+@inline(always)
+priv fn Window.start(w: Window, at: u64) -> Option<Start> {
+    if at < w.base || at + SHORT_HEAD > w.base + w.data.len() { return .None }
+    Start.read(w.data.view_of()[at - w.base..])
+}
+
+/// An elementary stream: frame after frame. Where the chain is broken, the next place counts that looks like a frame and is followed by
+/// another one, or that has a right check word. The work stays in proportion to the file: check words are worked out for no more than
+/// four times its size.
+priv fn read_plain(fd: std.os.Fd, size: u64) -> Source needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    let out = Source { kind: "elementary stream", rate: 0 }
+    let w = Window { data: std.bytes.Bytes.new(), size }
+    let check = Check.new()
+    let binder = Binder {}
+    let budget = size * 4 + READ
+    let at: u64 = 0
+    while at + SHORT_HEAD <= size {
+        w.need(fd, at, 2 * MOST_FRAME + SHORT_HEAD)?
+        if w.start(at) is .Some(s) {
+            let end = at + s.bytes
+            let good = false
+            if end <= size {
+                if w.start(end) is .Some(n) { good = n.rate_code == s.rate_code || out.rate == 0 }
+                if !good && budget >= s.bytes {
+                    budget -= s.bytes
+                    good = check.of(w.data.view_of()[at + 2 - w.base..end - w.base]) == 0
+                }
+                // A damaged frame in an unbroken chain keeps its time.
+                if !good && end == size && out.junk == 0 && !out.units.is_empty() { good = RATES[s.rate_code] == out.rate }
+            }
+            if good {
+                binder.take(s, at, false, mut out)?
+                at = end
+                continue
+            }
+        }
+        // To the next place that could be a sync word.
+        let b = w.data.view_of()
+        let i = at + 1 - w.base
+        while i + 1 < b.len() && !(b[i] == 0x0B && b[i + 1] == 0x77) { i += 1 }
+        out.junk += w.base + i - at
+        at = w.base + i
+    }
+    if at < size { out.junk += size - at }
+    if out.units.is_empty() { fail Bad { why: "neither AC-3 nor E-AC-3, nor an MP4 or Matroska file with such sound" } }
+    out.pieces.push((0, out.samples))
+    out
+}
+
+/// Refuses tables that name the same bytes again and again, or mostly nothing: a small file could ask for days of sound with them.
+priv fn check_tables(s: Source, bytes: u64, size: u64) fails { Bad } {
+    if bytes > size + s.front.len() * s.units.len() { fail Bad { why: "the packets of the sound overlap" } }
+    if s.empty > MOST_EMPTY && s.empty > s.units.len() / 2 { fail Bad { why: "${s.empty} of ${s.units.len()} packets hold no frame" } }
+}
+
+/// The frames of one packet. `front` stands before its bytes in the file.
+priv fn read_packet(fd: std.os.Fd, mut w: Window, mut b: Binder, at: u64, len: u64, mut out: Source) needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    let before = out.units.len()
+    let skip = out.front.len()
+    b.open = false
+    // The start of the packet with what was left out, then the rest as it is in the file. All frames of a packet lie side by side, and
+    // files with pictures have much in between, so only what is needed is read.
+    let head: Vec<u8> = []
+    let i: u64 = 0
+    while i + SHORT_HEAD <= len + skip {
+        head.clear()
+        let place = if i >= skip { at + i - skip } else { at }
+        if place < w.base || place + SHORT_HEAD > w.base + w.data.len() {
+            w.data.clear()
+            w.base = place
+            read_more(fd, place, std.num.min(4096, at + len - place), mut w.data)?
+        }
+        for k in i..std.num.min(skip, i + SHORT_HEAD) { head.push(out.front[k]) }
+        let rest = w.data.view_of()[place - w.base..]
+        for k in 0..SHORT_HEAD - head.len() { if k < rest.len() { head.push(rest[k]) } }
+        let .Some(s) = Start.read(head) else { break }
+        if s.bytes > len + skip - i || s.bytes <= skip { break }
+        // A packet with a damaged rate must not end the whole file.
+        if out.rate != 0 && RATES[s.rate_code] != out.rate && !out.units.is_empty() { break }
+        b.take(s, place, i < skip, mut out)?
+        if i < skip && !out.units.is_empty() && out.units[out.units.len() - 1].at == place {
+            // The first bytes are not in the file.
+            out.units[out.units.len() - 1].len -= skip.to_u32()
+            b.end = place + s.bytes - skip
+        }
+        i += s.bytes
+    }
+    if out.units.len() == before {
+        // Time goes on without sound.
+        out.empty += 1
+        if out.units.len() >= MOST_UNITS { fail Bad { why: "more than $MOST_UNITS frames" } }
+        out.units.push(Unit { at, len: 0, blocks: 6 })
+        out.samples += 1536
+    }
+}
+
+priv fn read_matroska(fd: std.os.Fd) -> Source needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    let f = mkv.File.read(fd, .Storable) catch {
+        mp4.Bad { why } => fail Bad { why }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let n: u64 = 0
+    while n < f.tracks.len() && f.tracks[n].codec != .Ac3 && f.tracks[n].codec != .Eac3 { n += 1 }
+    if n == f.tracks.len() { fail Bad { why: "no AC-3 or E-AC-3 in this file" } }
+    let k = f.tracks[n]
+    if k.closed != "" { fail Bad { why: "the sound cannot be read: ${k.closed}" } }
+    if k.packets.is_empty() { fail Bad { why: "the sound has no packets" } }
+    if k.front.len > 256 { fail Bad { why: "the packets have ${k.front.len} common bytes; 256 are supported" } }
+    let out = Source { kind: "matroska", rate: 0, front: f.head.view_of()[k.front.at..k.front.at + k.front.len].to_vec(), junk: f.damaged }
+    let w = Window { data: std.bytes.Bytes.new(), size: f.size }
+    let binder = Binder {}
+    let bytes: u64 = 0
+    for p in k.packets {
+        bytes += p.size.to_u64()
+        read_packet(fd, mut w, mut binder, p.pos, p.size.to_u64(), mut out)?
+        check_tables(out, bytes, f.size)?
+    }
+    if out.rate == 0 { fail Bad { why: "no packet of the sound holds a frame" } }
+    let drop = std.num.min(k.drop_front, 86_400_000_000_000) / 1000 * out.rate / 1_000_000
+    if drop < out.samples { out.pieces.push((drop, out.samples)) }
+    if out.pieces.is_empty() { fail Bad { why: "the file leaves no sound" } }
+    out
+}
+
+/// A time of the track as a sample, not before its start and not behind its end.
+priv fn to_samples(x: i64, start: i64, scale: u64, rate: u64, all: u64) -> u64 fails { mp4.Bad } {
+    if x <= start { return 0 }
+    let n = (x - start).to_u64()
+    if n >= mp4.TIME_LIMIT.to_u64() { return all }
+    std.num.min(if scale == rate { n } else { mp4.scale(n, rate, scale)? }, all)
+}
+
+priv fn read_movie(fd: std.os.Fd, size: u64) -> Source needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    try {
+        let m = mp4.Movie.read(fd)?
+        let n: u64 = 0
+        while n < m.tracks.len() && m.tracks[n].codec != "ac3" && m.tracks[n].codec != "eac3" { n += 1 }
+        if n == m.tracks.len() { fail Bad { why: "no AC-3 or E-AC-3 in this file" } }
+        if mp4.count(m, n) == 0 { fail Bad { why: "the sound has no packets" } }
+        let out = Source { kind: "mp4", rate: 0 }
+        let w = Window { data: std.bytes.Bytes.new(), size }
+        let binder = Binder {}
+        let walk = mp4.Samples.new(n)
+        let start: Option<i64> = .None
+        let bytes: u64 = 0
+        while walk.next(m)? is .Some(x) {
+            if start is .None { start = .Some(x.pts) }
+            if x.size > size { fail Bad { why: "a packet of ${x.size} bytes" } }
+            bytes += x.size
+            read_packet(fd, mut w, mut binder, x.pos, x.size, mut out)?
+            check_tables(out, bytes, size)?
+        }
+        if out.rate == 0 { fail Bad { why: "no packet of the sound holds a frame" } }
+        let heard: u64 = 0
+        for p in mp4.plan(m, n)?.parts {
+            let from = to_samples(p.from, start ?? 0, m.tracks[n].timescale, out.rate, out.samples)?
+            let to = to_samples(p.to, start ?? 0, m.tracks[n].timescale, out.rate, out.samples)?
+            if to <= from { continue }
+            if out.pieces.len() >= MOST_PIECES { fail Bad { why: "the edit list has more than $MOST_PIECES pieces" } }
+            out.pieces.push((from, to))
+            heard += to - from
+            // Pieces may repeat, as after joining files; a file that plays itself a million times is refused.
+            if heard > 2 * out.samples { fail Bad { why: "the edit list plays the sound more than twice" } }
+        }
+        if out.pieces.is_empty() { fail Bad { why: "the edit list leaves no sound" } }
+        out
+    } catch {
+        mp4.Bad { why } => fail Bad { why }
+        Bad { why } => fail Bad { why }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+/// Finds the frames in an open file.
+pub fn read_source(fd: std.os.Fd) -> Source needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    let b = std.bytes.Bytes.new()
+    read_more(fd, 0, 12, mut b)?
+    let x = b.view_of()
+    if x.len() < 8 { fail Bad { why: "the file is too short" } }
+    if x[0..4] == b"\x1A\x45\xDF\xA3" { return read_matroska(fd)? }
+    let kind = x[4..8]
+    if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"skip" || kind == b"wide" || kind == b"styp" || kind == b"moof" { return read_movie(fd, size)? }
+    if x[0] == 0x77 && x[1] == 0x0B { fail Bad { why: "the bytes of this stream stand in pairs the wrong way round, which is not supported" } }
+    read_plain(fd, size)?
+}

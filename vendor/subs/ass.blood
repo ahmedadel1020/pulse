@@ -1,0 +1,609 @@
+/// ASS and its older form SSA. There is no published standard; the reading follows the description of the format that the
+/// Matroska project keeps (subtitles.md, "SSA/ASS Subtitles") and, where that is silent, what mpv and ffmpeg show.
+namespace subs
+
+/// The fields between the times and the text, in the order of Matroska's blocks.
+const FIELDS: [str; 7] = ["layer", "style", "name", "marginl", "marginr", "marginv", "effect"]
+
+const ASS_EVENTS: str = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+const SSA_EVENTS: str = "Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+
+/// Where each field stands in a line, from a line "Format: ...". The numbers 7, 8 and 9 stand for start, end and text.
+fn read_format(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at <= b.len() && out.len() < 64 {
+        let end = std.bytes.find_byte(b, at, b.len(), ',')
+        let w = trim_blank(b[at..end])
+        let k: u8 = 255
+        for i in 0..7u64 { if named(w, 0, w.len(), FIELDS[i]) { k = i.to_u8() } }
+        if named(w, 0, w.len(), "marked") { k = 0 }
+        if named(w, 0, w.len(), "actor") { k = 2 }
+        if named(w, 0, w.len(), "start") { k = 7 }
+        if named(w, 0, w.len(), "end") { k = 8 }
+        if named(w, 0, w.len(), "text") { k = 9 }
+        out.push(k)
+        at = end + 1
+    }
+    out
+}
+
+/// Whether a text is ASS or SSA.
+pub fn is_ass(text: str) -> bool {
+    let b: [u8] = text
+    let at: u64 = 0
+    // Comments and empty lines may come first.
+    for _ in 0..1000 {
+        if at >= b.len() { return false }
+        let end = line_end(b, at)
+        let line = trim_blank(b[at..end])
+        if line.len() > 0 && line[0] != ';' && line[0] != '!' { return named(line, 0, line.len(), "[script info]") || named(line, 0, line.len(), "[v4+ styles]") || named(line, 0, line.len(), "[v4 styles]") || named(line, 0, line.len(), "[events]") }
+        at = end + 1
+    }
+    false
+}
+
+/// Reads a file.
+pub fn read_ass(text: str) -> Script fails { mp4.Bad } {
+    let b: [u8] = text
+    let head = std.bytes.Bytes.new()
+    let tail = std.bytes.Bytes.new()
+    let s = Script { format: .Ass }
+    let form = read_format("Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
+    // 0 in front of the events, 1 in them, 2 in a part that belongs behind them.
+    let part: u64 = 0
+    let at: u64 = 0
+    let strange: u64 = 0
+    while at < b.len() {
+        let end = line_end(b, at)
+        let line = b[at..end]
+        let l = trim_blank(line)
+        // Where `l` begins.
+        let begin = at + place_of(line, l)
+        at = end + 1
+        if l.len() > 1 && l[0] == '[' && l[l.len() - 1] == ']' {
+            part = if named(l, 0, l.len(), "[events]") { 1 } else if named(l, 0, l.len(), "[fonts]") || named(l, 0, l.len(), "[graphics]") || s.cues.len() > 0 { 2 } else { 0 }
+            if named(l, 0, l.len(), "[v4 styles]") { s.format = .Ssa }
+            if part == 1 { continue }
+        }
+        if part == 0 {
+            head.push_bytes(line)
+            head.push_byte(10)
+            continue
+        }
+        if part == 2 {
+            tail.push_bytes(line)
+            tail.push_byte(10)
+            continue
+        }
+        let colon = std.bytes.find_byte(l, 0, l.len(), ':')
+        if named(l, 0, colon, "format") && colon < l.len() {
+            form = read_format(l[colon + 1..])
+            continue
+        }
+        let silent = named(l, 0, colon, "comment")
+        if colon == l.len() || !(silent || named(l, 0, colon, "dialogue")) { continue }
+        check_room(s.cues.len())?
+        if read_event(b[begin + colon + 1..end], form) is .Some(c) {
+            let x = Cue { from: c.from, to: c.to, text: c.text.clone(), settings: c.settings.clone(), silent }
+            s.cues.push(move x)
+        } else { strange += 1 }
+    }
+    if strange > 0 { s.notes.push("${titles(strange)} have no readable times and are left out") }
+    s.head = trim_lines(head)
+    s.tail = trim_lines(tail)
+    s
+}
+
+/// Where `part`, which was cut out of `line` by [[trim_blank]], begins in it.
+fn place_of(line: [u8], part: [u8]) -> u64 {
+    let k: u64 = 0
+    while k < line.len() && is_blank(line[k]) { k += 1 }
+    if part.len() == 0 { 0 } else { k }
+}
+
+/// The fields of one line behind "Dialogue:". The text is the last field and may hold commas.
+fn read_event(b: [u8], form: Vec<u8>) -> Option<Cue> {
+    let from: Option<i64> = .None
+    let to: Option<i64> = .None
+    let places: [(u64, u64); 7] = [(0, 0); 7]
+    let text = ""
+    let at: u64 = 0
+    for i in 0..form.len() {
+        if at > b.len() { break }
+        let last = i + 1 == form.len()
+        let end = if last { b.len() } else { std.bytes.find_byte(b, at, b.len(), ',') }
+        let k: u64 = form[i].to_u64()
+        // Blanks around a field do not count, but those before the text do.
+        if k == 9 { text = text_of(b[at..end]) } else {
+            let w = trim_blank(b[at..end])
+            if k == 7 { from = ass_stamp(w) } else if k == 8 { to = ass_stamp(w) } else if k < 7 {
+                let begin = at + (if w.len() == 0 { 0 } else { place_of(b[at..end], w) })
+                places[k] = (begin, begin + w.len())
+            }
+        }
+        at = end + 1
+    }
+    let settings = std.bytes.Bytes.new()
+    for i in 0..7u64 {
+        if i > 0 { settings.push_byte(',') }
+        settings.push_bytes(b[places[i].0..places[i].1])
+    }
+    .Some(Cue { from: from?, to: to?, text: move text, settings: settings.to_str() ?? "" })
+}
+
+/// "h:mm:ss.cc". What stands behind the point is a number of hundredths, as players read it.
+fn ass_stamp(b: [u8]) -> Option<i64> {
+    let at: u64 = 0
+    let below = b.len() > 0 && b[0] == '-'
+    if below { at = 1 }
+    let h = digits(b, mut at)?.0
+    if at >= b.len() || b[at] != ':' { return .None }
+    at += 1
+    let m = digits(b, mut at)?.0
+    if at >= b.len() || b[at] != ':' { return .None }
+    at += 1
+    let s = digits(b, mut at)?.0
+    let c: u64 = 0
+    if at < b.len() && (b[at] == '.' || b[at] == ':' || b[at] == ',') {
+        at += 1
+        c = digits(b, mut at)?.0
+    }
+    if h > 100_000 || m > 10_000 || s > 10_000 || c > 10_000 { return .None }
+    let t = (((h * 60 + m) * 60 + s) * 100 + c).to_i64() * (10 * MS)
+    if t >= MOST_TIME { return .None }
+    .Some(if below { - t } else { t })
+}
+
+fn put_ass_stamp(mut out: std.bytes.Bytes, t: i64) {
+    let c = units(t, 10 * MS)
+    out.push_u64(c / 360_000)
+    out.push_byte(':')
+    put_digits(mut out, c / 6000 % 60, 2)
+    out.push_byte(':')
+    put_digits(mut out, c / 100 % 60, 2)
+    out.push_byte('.')
+    put_digits(mut out, c % 100, 2)
+}
+
+/// Writes a file.
+pub fn write_ass(s: Script) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(if s.head.is_empty() { "[Script Info]\nScriptType: v4.00+" } else { s.head })
+    out.push_str("\n\n[Events]\n")
+    out.push_str(if s.format == .Ssa { SSA_EVENTS } else { ASS_EVENTS })
+    out.push_byte(10)
+    for c in s.cues {
+        out.push_str(if c.silent { "Comment: " } else { "Dialogue: " })
+        // The first field, the times, the other fields, the text.
+        let f: [u8] = c.settings
+        let comma = std.bytes.find_byte(f, 0, f.len(), ',')
+        out.push_bytes(f[0..comma])
+        out.push_byte(',')
+        put_ass_stamp(mut out, c.from)
+        out.push_byte(',')
+        put_ass_stamp(mut out, c.to)
+        out.push_bytes(f[comma..])
+        out.push_byte(',')
+        // A line end would end the event.
+        let b: [u8] = c.text
+        for x in b { if x == 10 { out.push_str(r"\N") } else { out.push_byte(x) } }
+        out.push_byte(10)
+    }
+    if !s.tail.is_empty() {
+        out.push_byte(10)
+        out.push_str(s.tail)
+        out.push_byte(10)
+    }
+    out
+}
+
+/// The style of a line: how it looks if nothing else is said.
+struct Style { name: str, look: Look, place: u8 }
+
+/// The most styles that are read.
+const MOST_STYLES: u64 = 10_000
+
+/// The styles of a script, by name.
+pub struct Styles {
+    priv list: Vec<Style> = []
+    /// The numbers of the styles in the order of their names. Of two with one name the later comes later.
+    priv order: Vec<u64> = []
+    /// Whether "\n" ends a line, too.
+    priv hard: bool = false
+}
+
+/// A colour as "&HAABBGGRR" or as a whole number, without its transparency.
+fn ass_colour(b: [u8]) -> Option<u32> {
+    let v = ass_number(b)?
+    .Some(((v & 255) << 16) | (v & 0xFF00) | ((v >> 16) & 255))
+}
+
+/// The number of a colour: transparency, blue, green, red.
+fn ass_number(b: [u8]) -> Option<u32> {
+    let from: u64 = 0
+    let to = b.len()
+    while from < to && b[from] == '&' { from += 1 }
+    while to > from && b[to - 1] == '&' { to -= 1 }
+    let v: u32 = 0
+    if from < to && low(b[from]) == 'h' {
+        from += 1
+        // More than eight digits stand in some files; the last ones count.
+        while to - from > 8 { from += 1 }
+        v = hex_number(b[from..to])?
+    } else {
+        let below = from < to && b[from] == '-'
+        if below { from += 1 }
+        let x: u64 = 0
+        if from == to || to - from > 10 { return .None }
+        for i in from..to {
+            if !is_digit(b[i]) { return .None }
+            x = x * 10 + (b[i] - '0').to_u64()
+        }
+        // Ten digits fit in 64 bits; what counts are the low 32.
+        v = if below { (0x1_0000_0000_0000 - x).to_u32() } else { x.to_u32() }
+    }
+    .Some(v)
+}
+
+/// The place of a number of SSA: 1 to 3 below, 5 to 7 above, 9 to 11 in the middle.
+fn old_place(n: u64) -> u8 { if n >= 9 && n <= 11 { (n - 5).to_u8() } else if n >= 5 && n <= 7 { (n + 2).to_u8() } else if n >= 1 && n <= 3 { n.to_u8() } else { 2 } }
+
+/// Reads the styles in the header of a script.
+pub fn read_styles(s: Script) -> Styles {
+    let b: [u8] = s.head
+    let out = Styles {}
+    let names: Vec<str> = []
+    for x in "name,fontname,fontsize,primarycolour,secondarycolour,outlinecolour,backcolour,bold,italic,underline,strikeout,scalex,scaley,spacing,angle,borderstyle,outline,shadow,alignment,marginl,marginr,marginv,encoding".split(",") { names.push(x.clone()) }
+    let old = s.format == .Ssa
+    if old {
+        names = []
+        for x in "name,fontname,fontsize,primarycolour,secondarycolour,tertiarycolour,backcolour,bold,italic,borderstyle,outline,shadow,alignment,marginl,marginr,marginv,alphalevel,encoding".split(",") { names.push(x.clone()) }
+    }
+    let at: u64 = 0
+    while at < b.len() {
+        let end = line_end(b, at)
+        let l = trim_blank(b[at..end])
+        at = end + 1
+        let colon = std.bytes.find_byte(l, 0, l.len(), ':')
+        if colon == l.len() { continue }
+        let rest = l[colon + 1..]
+        if named(l, 0, colon, "wrapstyle") {
+            let w = trim_blank(rest)
+            out.hard = w.len() == 1 && w[0] == '2'
+        } else if named(l, 0, colon, "format") {
+            names = []
+            let k: u64 = 0
+            while k <= rest.len() && names.len() < 64 {
+                let e = std.bytes.find_byte(rest, k, rest.len(), ',')
+                let w = std.bytes.Bytes.new()
+                for x in trim_blank(rest[k..e]) { w.push_byte(low(x)) }
+                names.push(w.to_str() ?? "")
+                k = e + 1
+            }
+        } else if named(l, 0, colon, "style") {
+            if out.list.len() >= MOST_STYLES { break }
+            let y = Style { name: "", look: Look {}, place: 0 }
+            let k: u64 = 0
+            for n in names {
+                if k > rest.len() { break }
+                let e = std.bytes.find_byte(rest, k, rest.len(), ',')
+                let w = trim_blank(rest[k..e])
+                k = e + 1
+                let on = w.len() > 0 && !(w.len() == 1 && w[0] == '0')
+                if n == "name" { y.name = style_name(w) } else if n == "primarycolour" {
+                    let c = ass_colour(w) ?? PLAIN
+                    y.look.colour = if c == 0xFFFFFF { PLAIN } else { c }
+                } else if n == "bold" { if on { y.look.style |= BOLD } } else if n == "italic" { if on { y.look.style |= ITALIC } } else if n == "underline" { if on { y.look.style |= UNDER } } else if n == "strikeout" { if on { y.look.style |= STRUCK } } else if n == "alignment" {
+                    let z: u64 = 0
+                    let v = if digits(w, mut z) is .Some(d) { d.0 } else { 2 }
+                    y.place = if old { old_place(v) } else if v >= 1 && v <= 9 { v.to_u8() } else { 2 }
+                }
+            }
+            out.list.push(move y)
+        }
+    }
+    let order = [i for i in 0..out.list.len()]
+    order.sort_by { i, j => if out.list[i].name == out.list[j].name { i.cmp(j) } else { out.list[i].name.cmp(out.list[j].name) } }
+    out.order = move order
+    out
+}
+
+/// The last style with this name.
+fn find_style(s: Styles, name: str) -> Option<u64> {
+    // The number of styles whose names are not behind `name`.
+    let (from, to) = (0u64, s.order.len())
+    while from < to {
+        let middle = (from + to) / 2
+        if s.list[s.order[middle]].name.cmp(name) == .Greater { to = middle } else { from = middle + 1 }
+    }
+    if from > 0 && s.list[s.order[from - 1]].name == name { .Some(s.order[from - 1]) } else { .None }
+}
+
+/// A name of a style as lines use it: some programs write "*Default".
+fn style_name(b: [u8]) -> str {
+    let from: u64 = 0
+    while from < b.len() && b[from] == '*' { from += 1 }
+    text_of(b[from..])
+}
+
+fn style_of(s: Styles, name: [u8]) -> (Look, u8) {
+    let n = style_name(trim_blank(name))
+    let k = find_style(s, n)
+    // A name that is not there stands for "Default".
+    if k is .None { k = find_style(s, "Default") }
+    if k is .Some(i) { return (s.list[i].look, s.list[i].place) }
+    (Look {}, 2)
+}
+
+/// Field number `i` of the seven beside a line.
+fn field(settings: [u8], i: u64) -> [u8] {
+    let at: u64 = 0
+    for _ in 0..i { at = std.num.min(std.bytes.find_byte(settings, at, settings.len(), ',') + 1, settings.len()) }
+    // The last field, the effect, may hold no comma either: the text comes behind it.
+    settings[at..std.bytes.find_byte(settings, at, settings.len(), ',')]
+}
+
+fn is_zero(b: [u8]) -> bool {
+    for x in b { if x != '0' && x != ' ' { return false } }
+    true
+}
+
+/// Reads the text of a line of ASS or SSA.
+pub fn rich_from_ass(c: Cue, styles: Styles) -> Rich {
+    let r = Rich.new()
+    let f: [u8] = c.settings
+    let base = style_of(styles, field(f, 1))
+    r.place = base.1
+    if trim_blank(field(f, 2)).len() > 0 { r.lost |= VOICE }
+    if trim_blank(field(f, 6)).len() > 0 { r.lost |= EFFECT }
+    if !is_zero(field(f, 3)) || !is_zero(field(f, 4)) || !is_zero(field(f, 5)) { r.lost |= PLACE }
+    let look = base.0
+    let given = false
+    let drawing = false
+    let b: [u8] = c.text
+    let brace = Finder { sign: '}' }
+    let i: u64 = 0
+    while i < b.len() {
+        let x = b[i]
+        if x == '{' {
+            if next_sign(mut brace, b, i) is .Some(e) {
+                r.close(look)
+                read_overrides(mut r, b[i + 1..e], styles, base.0, mut look, mut given, mut drawing)
+                i = e + 1
+                continue
+            }
+        }
+        if x == '\\' && i + 1 < b.len() {
+            let y = b[i + 1]
+            let known = y == 'N' || y == 'n' || y == 'h' || y == '{' || y == '}'
+            if known {
+                if !drawing {
+                    if y == 'N' || (y == 'n' && styles.hard) { r.text.push_byte(10) } else if y == 'n' { r.text.push_byte(' ') } else if y == 'h' { r.text.push_bytes([0xC2u8, 0xA0]) } else { r.text.push_byte(y) }
+                }
+                i += 2
+                continue
+            }
+        }
+        if drawing { r.lost |= DRAWING } else { r.text.push_byte(x) }
+        i += 1
+    }
+    r.close(look)
+    if r.place == 2 { r.place = 0 }
+    r.trim()
+    r
+}
+
+/// Reads what stands between { and }: overrides that begin with \, and comments.
+fn read_overrides(mut r: Rich, b: [u8], styles: Styles, base: Look, mut look: Look, mut given: bool, mut drawing: bool) {
+    let i = std.bytes.find_byte(b, 0, b.len(), '\\')
+    while i < b.len() {
+        // One goes to the next \ that is not inside brackets.
+        let from = i + 1
+        let depth: u64 = 0
+        let e = from
+        while e < b.len() && !(b[e] == '\\' && depth == 0) {
+            if b[e] == '(' { depth += 1 } else if b[e] == ')' && depth > 0 { depth -= 1 }
+            e += 1
+        }
+        let w = trim_blank(b[from..e])
+        i = e
+        if w.len() == 0 { continue }
+        let k: u64 = 0
+        while k < w.len() && low(w[k]) >= 'a' && low(w[k]) <= 'z' { k += 1 }
+        let v = w[k..]
+        let n = number_of(v)
+        if starts(w, "fn") {
+            look.face = if w.len() > 2 { r.face(text_of(trim_blank(w[2..]))) } else { base.face }
+        } else if starts(w, "r") && !starts(w, "rnd") {
+            look = if w.len() > 1 { style_of(styles, w[1..]).0 } else { base }
+        } else if named(w, 0, k, "b") { set_style(mut look, base, BOLD, v, n) } else if named(w, 0, k, "i") { set_style(mut look, base, ITALIC, v, n) } else if named(w, 0, k, "u") { set_style(mut look, base, UNDER, v, n) } else if named(w, 0, k, "s") { set_style(mut look, base, STRUCK, v, n) } else if named(w, 0, k, "c") || (k == 0 && w.len() > 1 && w[0] == '1' && low(w[1]) == 'c') {
+            let value = if k == 0 { w[2..] } else { v }
+            if value.len() == 0 { look.colour = base.colour } else if ass_colour(value) is .Some(x) { look.colour = if x == 0xFFFFFF && base.colour == PLAIN { PLAIN } else { x } }
+        } else if named(w, 0, k, "fs") && (v.len() == 0 || is_digit(v[0])) {
+            look.size = if n is .Some(x) { std.num.min(x, 999).to_u32() } else { 0 }
+        } else if named(w, 0, k, "an") {
+            // The first place in a line counts.
+            if n is .Some(x) { if x >= 1 && x <= 9 && !given {
+                r.place = x.to_u8()
+                given = true
+            } }
+        } else if named(w, 0, k, "a") {
+            if n is .Some(x) { if !given {
+                r.place = old_place(x)
+                given = true
+            } }
+        } else if named(w, 0, k, "pos") || named(w, 0, k, "move") { r.lost |= PLACE } else if named(w, 0, k, "p") {
+            drawing = (n ?? 0) > 0
+        } else if named(w, 0, k, "k") || named(w, 0, k, "kf") || named(w, 0, k, "ko") { r.lost |= PARTS } else if named(w, 0, k, "q") {
+            if n is .Some(x) { if x != 2 { continue } }
+        } else { r.lost |= EFFECT }
+    }
+}
+
+fn starts(b: [u8], name: str) -> bool { b.len() >= name.len() && named(b, 0, name.len(), name) }
+
+/// The whole number at the beginning; what follows does not count.
+fn number_of(b: [u8]) -> Option<u64> {
+    let k: u64 = 0
+    if digits(b, mut k) is .Some(x) { .Some(x.0) } else { .None }
+}
+
+fn set_style(mut look: Look, base: Look, bit: u8, v: [u8], n: Option<u64>) {
+    // Without a number the style of the line comes back. A weight of 100 to 400 is not bold.
+    let on = if v.len() == 0 { base.style & bit != 0 } else { (n ?? 0) > (if bit == BOLD && (n ?? 0) >= 100 { 400u64 } else { 0 }) }
+    if on { look.style |= bit } else { look.style &= ~bit }
+}
+
+/// The header for titles that come from another format: a small picture that players enlarge, letters of a sixteenth of
+/// its height.
+pub const PLAIN_HEAD: str = """
+    [Script Info]
+    ScriptType: v4.00+
+    PlayResX: 384
+    PlayResY: 288
+    ScaledBorderAndShadow: yes
+
+    [V4+ Styles]
+    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+    Style: Default,Arial,16,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+    """
+
+pub const PLAIN_FIELDS: str = "0,Default,,0,0,0,"
+
+fn put_ass_colour(mut out: std.bytes.Bytes, c: u32) {
+    out.push_str(r"\c&H")
+    put_hex(mut out, ((c & 255) << 16) | (c & 0xFF00) | ((c >> 16) & 255), 6)
+    out.push_byte('&')
+}
+
+/// The text of a title in ASS, for the style of [[PLAIN_HEAD]].
+pub fn ass_from_rich(r: Rich) -> str {
+    let out = std.bytes.Bytes.with_capacity(r.text.len() + 16)
+    let b = r.text.view_of()
+    if r.place != 0 && r.place != 2 {
+        out.push_str(r"{\an")
+        out.push_byte('0' + r.place)
+        out.push_byte('}')
+    }
+    let now = Look {}
+    let at: u64 = 0
+    let all: [(u8, str); 4] = [(BOLD, r"\b"), (ITALIC, r"\i"), (UNDER, r"\u"), (STRUCK, r"\s")]
+    for x in r.runs {
+        let look = x.look
+        if look != now {
+            out.push_byte('{')
+            for k in 0..4u64 {
+                if look.style & all[k].0 != now.style & all[k].0 {
+                    out.push_str(all[k].1)
+                    out.push_byte(if look.style & all[k].0 != 0 { '1' } else { '0' })
+                }
+            }
+            if look.face != now.face {
+                out.push_str(r"\fn")
+                if look.face != 0 && look.face.to_u64() <= r.faces.len() { out.push_str(r.faces[look.face.to_u64() - 1]) }
+            }
+            if look.size != now.size {
+                out.push_str(r"\fs")
+                if look.size != 0 { out.push_u64(look.size.to_u64()) }
+            }
+            if look.colour != now.colour { if look.colour == PLAIN { out.push_str(r"\c") } else { put_ass_colour(mut out, look.colour) } }
+            out.push_byte('}')
+            now = look
+        }
+        for i in at..x.end {
+            let c = b[i]
+            if c == 10 { out.push_str(r"\N") } else if c == '{' || c == '}' {
+                out.push_byte('\\')
+                out.push_byte(c)
+            } else if c == 0xA0 && i > at && b[i - 1] == 0xC2 {
+                // The hard space has its own sign.
+                out.truncate(out.len() - 1)
+                out.push_str(r"\h")
+            } else { out.push_byte(c) }
+        }
+        at = x.end
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether text would be read as something else in ASS: a backslash before one of these letters.
+fn looks_like_ass(b: [u8]) -> bool {
+    for i in 0..b.len() { if b[i] == '\\' && i + 1 < b.len() && (b[i + 1] == 'N' || b[i + 1] == 'n' || b[i + 1] == 'h') { return true } }
+    false
+}
+
+/// The header of an SSA file in the newer form. Only the styles differ.
+pub fn new_head(s: Script) -> str {
+    if s.format != .Ssa { return s.head.clone() }
+    let b: [u8] = s.head
+    let out = std.bytes.Bytes.new()
+    let names: Vec<str> = []
+    let styles = false
+    let at: u64 = 0
+    while at < b.len() {
+        let end = line_end(b, at)
+        let line = b[at..end]
+        let l = trim_blank(line)
+        at = end + 1
+        let colon = std.bytes.find_byte(l, 0, l.len(), ':')
+        if l.len() > 0 && l[0] == '[' {
+            styles = named(l, 0, l.len(), "[v4 styles]")
+            if styles {
+                names = []
+                for x in "name,fontname,fontsize,primarycolour,secondarycolour,tertiarycolour,backcolour,bold,italic,borderstyle,outline,shadow,alignment,marginl,marginr,marginv,alphalevel,encoding".split(",") { names.push(x.clone()) }
+                out.push_str("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+                continue
+            }
+        }
+        if named(l, 0, colon, "scripttype") && colon < l.len() {
+            out.push_str("ScriptType: v4.00+\n")
+            continue
+        }
+        if !styles || colon == l.len() {
+            out.push_bytes(line)
+            out.push_byte(10)
+            continue
+        }
+        let rest = l[colon + 1..]
+        let words: Vec<str> = []
+        let k: u64 = 0
+        while k <= rest.len() && words.len() < 64 {
+            let e = std.bytes.find_byte(rest, k, rest.len(), ',')
+            words.push(text_of(trim_blank(rest[k..e])))
+            k = e + 1
+        }
+        if named(l, 0, colon, "format") {
+            names = []
+            for w in words {
+                let y = std.bytes.Bytes.new()
+                let wb: [u8] = w
+                for x in wb { y.push_byte(low(x)) }
+                names.push(y.to_str() ?? "")
+            }
+            continue
+        }
+        if !named(l, 0, colon, "style") { continue }
+        out.push_str("Style: ")
+        let wanted = "name,fontname,fontsize,primarycolour,secondarycolour,tertiarycolour,backcolour,bold,italic,underline,strikeout,scalex,scaley,spacing,angle,borderstyle,outline,shadow,alignment,marginl,marginr,marginv,encoding".split(",")
+        for i in 0..wanted.len() {
+            if i > 0 { out.push_byte(',') }
+            let value = match wanted[i] {
+                "scalex" | "scaley" => "100",
+                "fontname" => "Arial",
+                "fontsize" => "18",
+                "borderstyle" => "1",
+                "primarycolour" | "secondarycolour" => "16777215",
+                _ => "0",
+            }
+            for j in 0..names.len() { if names[j] == wanted[i] && j < words.len() { value = words[j].clone() } }
+            let vb: [u8] = value
+            if wanted[i].ends_with("colour") {
+                out.push_str("&H")
+                put_hex(mut out, ass_number(vb) ?? 0xFFFFFF, 8)
+            } else if wanted[i] == "alignment" { out.push_byte('0' + old_place(number_of(vb) ?? 2)) } else { out.push_str(value) }
+        }
+        out.push_byte(10)
+    }
+    trim_lines(out)
+}

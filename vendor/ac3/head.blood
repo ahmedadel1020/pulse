@@ -1,0 +1,186 @@
+/// The headers of a frame: synchronization and "bit stream information" (ETSI TS 102 366, clauses 4.3.1, 4.3.2, D.1.2 and E.1.2.2).
+namespace ac3
+
+/// The largest frame: 2048 words.
+pub const MOST_FRAME: u64 = 4096
+/// Bytes that tell how long a frame is.
+pub const SHORT_HEAD: u64 = 6
+
+/// What the first bytes of a frame say.
+@derive(Copy, Eq)
+pub struct Start {
+    /// E-AC-3 and not AC-3.
+    pub extended: bool
+    /// 0 a stream that stands alone, 1 one that belongs to the one before, 2 one that was AC-3 once.
+    pub kind: u64
+    /// Which of these streams.
+    pub id: u64
+    pub bytes: u64
+    /// 0, 1, 2 for 48000, 44100, 32000 Hz.
+    pub rate_code: u64
+    /// Blocks of 256 samples.
+    pub blocks: u64
+    pub acmod: u64
+    pub lfe: bool
+}
+
+pub const RATES: [u64; 3] = [48000, 44100, 32000]
+/// Channels of full bandwidth by acmod.
+pub const FULL: [u64; 8] = [2, 1, 2, 3, 3, 4, 4, 5]
+
+/// Reads the start of a frame, or says that this cannot be one. `b` has SHORT_HEAD bytes or more.
+@inline
+pub fn Start.read(b: [u8]) -> Option<Start> {
+    if b.len() < SHORT_HEAD || b[0] != 0x0B || b[1] != 0x77 { return .None }
+    let version = b[5] >> 3
+    if version <= 8 {
+        let code = (b[4] >> 6).to_u64()
+        let size = (b[4] & 63).to_u64()
+        if code == 3 || size > 37 { return .None }
+        return .Some(Start { extended: false, kind: 0, id: 0, bytes: FRAME_WORDS[size * 3 + code].to_u64() * 2, rate_code: code, blocks: 6, acmod: 0, lfe: false })
+    }
+    if version < 11 || version > 16 { return .None }
+    let kind = (b[2] >> 6).to_u64()
+    let code = (b[4] >> 6).to_u64()
+    let bytes = (((b[2] & 7).to_u64() << 8) | b[3].to_u64()) * 2 + 2
+    // The rate code 3 is reserved in this version of the standard.
+    if kind == 3 || code == 3 || bytes < 16 { return .None }
+    .Some(Start {
+        extended: true, kind, id: (b[2] >> 3 & 7).to_u64(), bytes, rate_code: code, blocks: [1u64, 2, 3, 6][(b[4] >> 4 & 3).to_u64()],
+        acmod: (b[4] >> 1 & 7).to_u64(), lfe: b[4] & 1 == 1,
+    })
+}
+
+/// Everything in the header that decoding needs. Levels are as in the stream; 255 stands for a field that is not there.
+@derive(Copy)
+pub struct Head {
+    pub start: Start
+    pub acmod: u64
+    pub lfe: bool
+    pub version: u64
+    /// How far dialogue lies below full scale, in dB: 1 to 31.
+    pub dialogue: u64
+    pub dialogue2: u64
+    /// Heavy compression, for the first and the second channel of dual mono.
+    pub heavy: [u64; 2]
+    /// cmixlev and surmixlev.
+    pub center: u64 = 255
+    pub surround: u64 = 255
+    /// The wish for a kind of mix, and the finer levels for Lt/Rt and Lo/Ro: center, surround.
+    pub wish: u64 = 0
+    pub ltrt: [u64; 2] = [255; 2]
+    pub loro: [u64; 2] = [255; 2]
+    pub bass: u64 = 255
+    /// Which speakers the channels of a dependent stream belong to, or 0.
+    pub places: u64 = 0
+    /// Sound objects (Dolby Atmos) in the additional data.
+    pub objects: u64 = 0
+}
+
+priv const NONE: u64 = 255
+
+/// Reads the header of the frame at bit `r.at`; `s` is its start, already read. Afterwards `r.at` is behind it.
+pub fn Head.read(d: [u8], s: Start, mut r: Reader) -> Head {
+    let h = Head { start: s, acmod: s.acmod, lfe: s.lfe, version: 0, dialogue: 31, dialogue2: 31, heavy: [NONE; 2] }
+    if s.extended { h.extended_info(d, mut r) } else { h.plain_info(d, mut r) }
+    h.start.acmod = h.acmod
+    h.start.lfe = h.lfe
+    // The value 0 is reserved and means 31 (4.4.2.8).
+    if h.dialogue == 0 { h.dialogue = 31 }
+    if h.dialogue2 == 0 { h.dialogue2 = 31 }
+    h
+}
+
+priv fn Head.plain_info(mut h: Head, d: [u8], mut r: Reader) {
+    // Behind the sync word, crc1, fscod and frmsizecod.
+    r.at += 40
+    h.version = take(d, mut r, 5)
+    r.at += 3
+    h.acmod = take(d, mut r, 3)
+    let ac = h.acmod
+    if ac & 1 != 0 && ac != 1 { h.center = take(d, mut r, 2) }
+    if ac & 4 != 0 { h.surround = take(d, mut r, 2) }
+    if ac == 2 { r.at += 2 }
+    h.lfe = flag(d, mut r)
+    for c in 0..(if ac == 0 { 2u64 } else { 1 }) {
+        let level = take(d, mut r, 5)
+        if c == 0 { h.dialogue = level } else { h.dialogue2 = level }
+        if flag(d, mut r) { h.heavy[c] = take(d, mut r, 8) }
+        if flag(d, mut r) { r.at += 8 }
+        if flag(d, mut r) { r.at += 7 }
+    }
+    r.at += 2
+    let first = flag(d, mut r)
+    let more = if first { take(d, mut r, 14) } else { 0 }
+    // With version 6 the two time codes hold levels (annex D).
+    if first && h.version == 6 {
+        h.wish = more >> 12
+        h.ltrt = [more >> 9 & 7, more >> 6 & 7]
+        h.loro = [more >> 3 & 7, more & 7]
+    }
+    if flag(d, mut r) { r.at += 14 }
+    h.addition(d, mut r)
+}
+
+/// Additional data (addbsi). TS 103 420, clause C.2, tells there of sound objects.
+priv fn Head.addition(mut h: Head, d: [u8], mut r: Reader) {
+    if !flag(d, mut r) { return }
+    let bytes = take(d, mut r, 6) + 1
+    let x = peek(d, r.at)
+    if h.start.extended && bytes >= 2 && x >> 56 & 1 == 1 && x >> 48 & 255 <= 16 { h.objects = x >> 48 & 255 }
+    r.at += bytes * 8
+}
+
+priv fn Head.extended_info(mut h: Head, d: [u8], mut r: Reader) {
+    // Behind everything that Start.read has read.
+    r.at += 40
+    h.version = take(d, mut r, 5)
+    let ac = h.acmod
+    let s = h.start
+    let ones: u64 = if ac == 0 { 2 } else { 1 }
+    for c in 0..ones {
+        let level = take(d, mut r, 5)
+        if c == 0 { h.dialogue = level } else { h.dialogue2 = level }
+        if flag(d, mut r) { h.heavy[c] = take(d, mut r, 8) }
+    }
+    if s.kind == 1 && flag(d, mut r) { h.places = take(d, mut r, 16) }
+    if flag(d, mut r) { h.mixing(d, mut r, s, ones) }
+    if flag(d, mut r) {
+        r.at += 5
+        if ac == 2 { r.at += 4 }
+        if ac >= 6 { r.at += 2 }
+        for _ in 0..ones { if flag(d, mut r) { r.at += 8 } }
+        r.at += 1
+    }
+    if s.kind == 0 && s.blocks != 6 { r.at += 1 }
+    if s.kind == 2 && (s.blocks == 6 || flag(d, mut r)) { r.at += 6 }
+    h.addition(d, mut r)
+}
+
+/// How to mix the channels, and this sound with another one. Only the levels for fewer channels are kept.
+priv fn Head.mixing(mut h: Head, d: [u8], mut r: Reader, s: Start, ones: u64) {
+    let ac = h.acmod
+    if ac > 2 { h.wish = take(d, mut r, 2) }
+    if ac & 1 != 0 && ac > 2 {
+        h.ltrt[0] = take(d, mut r, 3)
+        h.loro[0] = take(d, mut r, 3)
+    }
+    if ac & 4 != 0 {
+        h.ltrt[1] = take(d, mut r, 3)
+        h.loro[1] = take(d, mut r, 3)
+    }
+    if h.lfe && flag(d, mut r) { h.bass = take(d, mut r, 5) }
+    if s.kind != 0 { return }
+    for _ in 0..ones + 1 { if flag(d, mut r) { r.at += 6 } }
+    let more = take(d, mut r, 2)
+    if more == 1 { r.at += 5 }
+    if more == 2 { r.at += 12 }
+    if more == 3 {
+        let bytes = take(d, mut r, 5) + 2
+        r.at += bytes * 8
+    }
+    if ac < 2 { for _ in 0..ones { if flag(d, mut r) { r.at += 14 } } }
+    if flag(d, mut r) {
+        if s.blocks == 1 { r.at += 5 } else { for _ in 0..s.blocks { if flag(d, mut r) { r.at += 5 } } }
+    }
+}

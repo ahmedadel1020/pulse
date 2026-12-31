@@ -1,0 +1,191 @@
+/// Subtitles as text: reading and writing files, and what a conversion between the formats keeps.
+namespace subs
+
+/// Nanoseconds in a millisecond. All times are in nanoseconds, because films count in many different units.
+pub const MS: i64 = 1_000_000
+
+/// Limits for one set of subtitles; long films have about 100 KB and 2,000 titles.
+pub const MOST_TEXT: u64 = 67_108_864
+pub const MOST_CUES: u64 = 500_000
+/// No time may be further from zero than this: 100,000 hours. Sums and differences of such times fit.
+pub const MOST_TIME: i64 = 360_000_000_000_000_000
+
+/// The formats of files. SSA is the older form of ASS.
+@derive(Copy, Eq, Show)
+pub enum Format { Srt, Vtt, Ass, Ssa }
+
+pub fn Format.name(f: Format) -> str {
+    match f {
+        .Srt => "SRT",
+        .Vtt => "WebVTT",
+        .Ass => "ASS",
+        .Ssa => "SSA",
+    }
+}
+
+/// One title, still with the markup of its format. It is shown from `from` up to but not including `to`.
+@derive(Default)
+pub struct Cue {
+    pub from: i64 = 0
+    pub to: i64 = 0
+    pub text: str = ""
+    /// The identifier of WebVTT.
+    pub id: str = ""
+    /// What stands beside the times: the settings of WebVTT, the coordinates of SubRip. In ASS the fields
+    /// "Layer,Style,Name,MarginL,MarginR,MarginV,Effect" (in SSA "Marked" is the first).
+    pub settings: str = ""
+    /// Comments of WebVTT that stand before the title.
+    pub notes: str = ""
+    /// A line of ASS that is a comment and never shown.
+    pub silent: bool = false
+}
+
+/// A whole set of subtitles.
+pub struct Script {
+    pub format: Format
+    /// What stands before the first title: the header, styles and regions of WebVTT; the header and the styles of
+    /// ASS, without the line "[Events]".
+    pub head: str = ""
+    pub cues: Vec<Cue> = []
+    /// What stands behind the last title: comments of WebVTT, attached fonts and pictures of ASS.
+    pub tail: str = ""
+    /// What the reader had to repair, in words for the user.
+    pub notes: Vec<str> = []
+}
+
+/// Puts the titles in the order of time. Titles that begin together keep their order.
+pub fn Script.sort(mut s: Script) {
+    let sorted = true
+    for i in 1..std.num.max(s.cues.len(), 1) { if s.cues[i].from < s.cues[i - 1].from { sorted = false } }
+    if !sorted { s.cues.sort_by { a, b => a.from.cmp(b.from) } }
+}
+
+/// A title that ends before it begins is a mistake in the file. In SubRip it is shown until the next one begins, as
+/// players do it; in WebVTT and ASS it is never shown. The titles must be in the order of time.
+pub fn Script.repair(mut s: Script) {
+    if s.format != .Srt {
+        let before = s.cues.len()
+        s.cues.retain { c => c.to >= c.from || c.silent }
+        if s.cues.len() < before { s.notes.push("${titles(before - s.cues.len())} would end before the beginning and are never shown; left out") }
+        return
+    }
+    let count: u64 = 0
+    let n = s.cues.len()
+    for i in 0..n {
+        if s.cues[i].to >= s.cues[i].from || s.cues[i].silent { continue }
+        s.cues[i].to = if i + 1 < n { s.cues[i + 1].from } else { s.cues[i].from }
+        count += 1
+    }
+    if count > 0 { s.notes.push("${titles(count)} would end before the beginning; shown until the next one begins") }
+}
+
+/// "1 title", "2 titles".
+pub fn titles(n: u64) -> str { if n == 1 { "1 title" } else { "$n titles" } }
+
+/// Changes all times: first they are multiplied by `top` / `by`, then `add` is added. What ends before zero is left
+/// out, what begins before zero begins there. Times inside titles of WebVTT change too.
+pub fn Script.shift(mut s: Script, top: u64, by: u64, add: i64) fails { mp4.Bad } {
+    if top == 0 || by == 0 { fail mp4.Bad { why: "times cannot be stretched by zero" } }
+    let gone: u64 = 0
+    let cut: u64 = 0
+    for c in mut s.cues {
+        c.from = moved(c.from, top, by, add)?
+        c.to = moved(c.to, top, by, add)?
+        if s.format == .Vtt && c.text.contains("<") { c.text = move_stamps(c.text, top, by, add)? }
+        if c.to < 0 || (c.to == 0 && c.from < 0) { gone += 1 } else if c.from < 0 { cut += 1 }
+    }
+    s.cues.retain { c => !(c.to < 0 || (c.to == 0 && c.from < 0)) }
+    for c in mut s.cues { c.from = std.num.max(c.from, 0) }
+    if gone > 0 { s.notes.push("${titles(gone)} would be before the beginning of the film and left out") }
+    if cut > 0 { s.notes.push("${titles(cut)} would begin before the film; shown from its beginning") }
+}
+
+/// One time after the change of [[Script.shift]].
+fn moved(t: i64, top: u64, by: u64, add: i64) -> i64 fails { mp4.Bad } {
+    let x = mp4.scale_signed(t, top, by) catch { mp4.Bad { .. } => MOST_TIME }
+    // Both are far below the limits of 64 bits: `x` was checked just now, `add` by the caller or here.
+    if x >= MOST_TIME || x <= - MOST_TIME || add >= MOST_TIME || add <= - MOST_TIME { fail mp4.Bad { why: "a time would be more than 100,000 hours" } }
+    let y = x + add
+    if y >= MOST_TIME || y <= - MOST_TIME { fail mp4.Bad { why: "a time would be more than 100,000 hours" } }
+    y
+}
+
+/// Nanoseconds as whole units of `unit` nanoseconds, to the nearest; halves go up. Times below zero count as zero.
+pub fn units(t: i64, unit: i64) -> u64 { if t <= 0 { 0 } else { ((t + unit / 2) / unit).to_u64() } }
+
+/// Appends a number with at least `width` digits.
+fn put_digits(mut out: std.bytes.Bytes, x: u64, width: u64) {
+    let least: u64 = 1
+    for _ in 1..width { least *= 10 }
+    while least > 1 && x < least {
+        out.push_byte('0')
+        least /= 10
+    }
+    out.push_u64(x)
+}
+
+/// Appends a time with milliseconds as hours, minutes and seconds.
+fn put_stamp(mut out: std.bytes.Bytes, t: i64, point: u8) {
+    let ms = units(t, MS)
+    put_digits(mut out, ms / 3_600_000, 2)
+    out.push_byte(':')
+    put_digits(mut out, ms / 60_000 % 60, 2)
+    out.push_byte(':')
+    put_digits(mut out, ms / 1000 % 60, 2)
+    out.push_byte(point)
+    put_digits(mut out, ms % 1000, 3)
+}
+
+/// Lower case for the letters of ASCII.
+fn low(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// A blank, a tab or a form feed, which WebVTT counts among them.
+fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' || c == 12 }
+
+/// Whether the bytes from `from` to `to` are `name`, which is in lower case, in any case.
+fn named(b: [u8], from: u64, to: u64, name: str) -> bool {
+    let n: [u8] = name
+    if to < from || to - from != n.len() { return false }
+    for i in 0..n.len() { if low(b[from + i]) != n[i] { return false } }
+    true
+}
+
+/// Text from bytes that were cut out of text at the places of ASCII characters.
+fn text_of(b: [u8]) -> str { std.bytes.to_str(b) ?? std.text.from_utf8_lossy(b) }
+
+/// A whole number of 1 to 9 digits, and how many there were. `at` moves behind it.
+fn digits(b: [u8], mut at: u64) -> Option<(u64, u64)> {
+    let v: u64 = 0
+    let n: u64 = 0
+    while at < b.len() && is_digit(b[at]) {
+        if n == 9 { return .None }
+        v = v * 10 + (b[at] - '0').to_u64()
+        n += 1
+        at += 1
+    }
+    if n == 0 { .None } else { .Some((v, n)) }
+}
+
+fn skip_blank(b: [u8], mut at: u64) { while at < b.len() && is_blank(b[at]) { at += 1 } }
+
+/// The end of the line that begins at `at`: the place of its LF, or the end of the text.
+fn line_end(b: [u8], at: u64) -> u64 { std.bytes.find_byte(b, at, b.len(), 10) }
+
+/// Fails if there is no room for one more title.
+fn check_room(n: u64) fails { mp4.Bad } { if n >= MOST_CUES { fail mp4.Bad { why: "there are more than $MOST_CUES titles" } } }
+
+/// Takes empty lines and blanks off both ends, but no blanks before the first word.
+fn trim_lines(b: [u8]) -> str {
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < b.len() && (is_blank(b[at]) || b[at] == 10) {
+        at += 1
+        if b[at - 1] == 10 { from = at }
+    }
+    if at == b.len() { return "" }
+    let to = b.len()
+    while to > from && (is_blank(b[to - 1]) || b[to - 1] == 10) { to -= 1 }
+    text_of(b[from..to])
+}

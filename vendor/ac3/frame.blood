@@ -1,0 +1,869 @@
+/// One frame from its bits to the spectral lines of its channels (ETSI TS 102 366, clauses 4.3.3, 6 and E.1.2.3 to E.2.6).
+///
+/// Everything in a frame may be wrong. Fields are narrow, and each one that chooses a place or a size is checked before use; reading
+/// behind the end of a frame gives bits that are there and is noticed after each block.
+///
+/// Four functions at the end run without overflow checks (`fill_holes`, `uncouple`, `unmix`, `fill`). They work on numbers with a
+/// fraction; their whole numbers are bins and bands, at most 256 and 22 by the checks in `Coupling.read` and `Extension.read`.
+namespace ac3
+
+/// Why a frame cannot be decoded.
+pub struct Torn { why: str }
+
+/// Tools of the format, as bits: which of them a stream makes use of.
+pub const TOOLS: [str; 20] = [
+    "short blocks", "dither", "coupling", "phase flags", "rematrixing", "delta bit allocation", "dynamic range", "heavy compression", "adaptive hybrid transform",
+    "gain adaptive quantization", "spectral extension", "spectral extension attenuation", "enhanced coupling", "transient pre-noise processing", "exponent strategy for a frame",
+    "offsets for a block", "offsets for a channel", "fast gain codes", "skipped bytes", "levels for a mix",
+]
+priv const SHORT: u32 = 1
+priv const DITHER: u32 = 2
+priv const COUPLING: u32 = 4
+priv const PHASE: u32 = 8
+priv const REMATRIX: u32 = 16
+priv const DELTA: u32 = 32
+priv const DYNAMIC: u32 = 64
+priv const HEAVY: u32 = 128
+priv const HYBRID: u32 = 256
+priv const ADAPTIVE: u32 = 512
+priv const EXTENSION: u32 = 1024
+priv const NOTCH: u32 = 2048
+priv const ENHANCED: u32 = 4096
+priv const PRE_NOISE: u32 = 8192
+priv const FRAME_STRATEGY: u32 = 16384
+priv const BLOCK_OFFSETS: u32 = 32768
+priv const CHANNEL_OFFSETS: u32 = 65536
+priv const FAST_GAINS: u32 = 131072
+priv const SKIPPED: u32 = 262144
+priv const LEVELS: u32 = 524288
+
+/// Lines from one block to the next in `Sheet.line`: six channels of 256.
+pub const BLOCK: u64 = 1536
+/// The LFE channel and the coupling channel among the seven that have exponents.
+priv const BASS: u64 = 5
+priv const SHARED: u64 = 6
+
+/// A decoded frame.
+pub struct Sheet {
+    pub head: Head
+    pub channels: u64
+    /// Line `i` of channel `c` in block `b` is at BLOCK * b + 256 * c + i. The LFE channel is the last one.
+    pub line: Vec<f32>
+    /// The channel was made with two short transforms in this block.
+    pub short: [bool; 36]
+    /// The gain word dynrng of each block, for the first and the second channel of dual mono.
+    pub dynamic: [u8; 12]
+    pub tools: u32 = 0
+}
+
+pub fn Sheet.new() -> Sheet {
+    let s = Start { extended: false, kind: 0, id: 0, bytes: 0, rate_code: 0, blocks: 0, acmod: 0, lfe: false }
+    Sheet { head: Head { start: s, acmod: 0, lfe: false, version: 0, dialogue: 31, dialogue2: 31, heavy: [255; 2] }, channels: 0, line: Vec.filled(6 * BLOCK, 0.0), short: [false; 36], dynamic: [0; 12] }
+}
+
+/// What one channel keeps from block to block.
+struct Lane {
+    exponent: [u8; 256] = [0; 256]
+    mask: Mask = Mask {}
+    end: u64 = 0
+    /// What the mask and the quantizers were worked out from.
+    fine: i32 = 0
+    fast_gain: i32 = 0x280
+    delta: Delta = Delta {}
+    shaped: bool = false
+    chosen: bool = false
+    offset: i32 = 0
+}
+
+/// Spectral extension (E.2.6).
+struct Extension {
+    on: bool = false
+    has: [bool; 5] = [false; 5]
+    from: u64 = 0
+    begin: u64 = 0
+    end: u64 = 0
+    /// The band structure, by sub-band: whether it belongs to the band before.
+    joined: [bool; 17] = [false; 17]
+    bands: u64 = 0
+    size: [u64; 17] = [0; 17]
+    /// Factors for the copied lines and for the noise, by channel and band.
+    signal: [f32; 85] = [0.0; 85]
+    noise: [f32; 85] = [0.0; 85]
+    first: [bool; 5] = [true; 5]
+    /// The code for the dip at the borders, or 255.
+    dip: [u64; 5] = [255; 5]
+}
+
+/// Coupling (6.4) and enhanced coupling (E.2.5).
+struct Coupling {
+    on: bool = false
+    enhanced: bool = false
+    has: [bool; 5] = [false; 5]
+    phase: bool = false
+    code: u64 = 0
+    from: u64 = 0
+    to: u64 = 0
+    joined: [bool; 22] = [false; 22]
+    /// The enhanced form has a structure of its own.
+    joined_fine: [bool; 22] = [false; 22]
+    bands: u64 = 0
+    size: [u64; 22] = [0; 22]
+    factor: [f32; 110] = [0.0; 110]
+    turned: [bool; 22] = [false; 22]
+    first: [bool; 5] = [true; 5]
+    first_leak: bool = true
+    leak: [i32; 2] = [768; 2]
+}
+
+/// Everything a thread needs to read frames.
+pub struct Scan {
+    lanes: Vec<Lane>
+    ext: Extension = Extension {}
+    cpl: Coupling = Coupling {}
+    /// The lines of the coupling channel, for six blocks because of the hybrid transform.
+    shared: Vec<f32>
+    /// How loud noise is where the coupling channel has nothing.
+    hole: Vec<f32>
+    silence: Vec<f32>
+    remat: [bool; 4] = [false; 4]
+}
+
+pub fn Scan.new() -> Scan {
+    let s = Scan { lanes: [], shared: Vec.filled(1536, 0.0), hole: Vec.filled(256, 0.0), silence: Vec.filled(256, 0.0) }
+    for _ in 0..7u64 { s.lanes.push(Lane {}) }
+    s
+}
+
+/// Fields at the start of an E-AC-3 frame that hold for all its blocks (E.1.2.3). AC-3 has the values that are set here.
+struct Plan {
+    switches: bool = true
+    dithers: bool = true
+    models: bool = true
+    gains: bool = true
+    deltas: bool = true
+    skips: bool = true
+    /// 0 one offset for the frame, 1 for the block, 2 for each channel.
+    offsets: u64 = 2
+    coarse: i32 = 0
+    /// Strategies: whether there is news of the coupling, whether it is in use, and exponents by channel (5 LFE, 6 coupling).
+    news: [bool; 6] = [false; 6]
+    coupled: [bool; 6] = [false; 6]
+    strategy: [u8; 42] = [0; 42]
+    hybrid: [bool; 7] = [false; 7]
+}
+
+priv const DEFAULT_COUPLING: [bool; 22] = [false, false, false, false, false, false, false, false, true, false, true, true, false, true, true, true, true, true, false, false, false, false]
+priv const DEFAULT_EXTENSION: [bool; 17] = [false, false, false, false, false, false, false, false, true, false, true, false, true, false, true, false, true]
+priv const DEFAULT_ENHANCED: [bool; 22] = [false, false, false, false, false, false, false, false, false, true, false, true, false, true, false, true, true, true, false, true, true, true]
+/// Where the sub-bands of enhanced coupling start (table E.2.9).
+priv const FINE_AT: [u64; 23] = [13, 19, 25, 31, 37, 49, 61, 73, 85, 97, 109, 121, 133, 145, 157, 169, 181, 193, 205, 217, 229, 241, 253]
+
+/// The first line of a sub-band of the spectral extension (table E.2.11).
+@inline(always)
+priv fn extension_at(band: u64) -> u64 { 25 + 12 * band }
+
+/// Reads the frame that starts at byte `at` of `d`, behind which SLACK bytes must follow. `seed` starts the noise; it should be the
+/// number of the frame in the stream, so that the sound does not depend on where decoding began.
+pub fn Scan.frame(mut z: Scan, k: Keys, d: [u8], at: u64, seed: u64, mut out: Sheet) fails { Torn } {
+    if at > d.len() || d.len() - at < SHORT_HEAD + SLACK { fail Torn { why: "the frame is cut off" } }
+    let .Some(s) = Start.read(d[at..]) else { fail Torn { why: "no frame starts here" } }
+    if s.bytes > d.len() - at - SLACK { fail Torn { why: "the frame is cut off" } }
+    // The check word covers all behind the sync word (6.10.1, E.2.2).
+    if k.check.of(d[at + 2..at + s.bytes]) != 0 { fail Torn { why: "wrong check word" } }
+    // The last 17 or 18 bits are auxdatae, crcrsv or encinfo, and crc2.
+    let r = Reader { at: at * 8, end: (at + s.bytes) * 8 - 18 }
+    let h = Head.read(d, s, mut r)
+    if r.at > r.end { fail Torn { why: "the header does not fit into the frame" } }
+    let full = FULL[h.acmod]
+    out.head = h
+    out.channels = full + (if h.lfe { 1 } else { 0 })
+    out.tools = 0
+    if h.wish != 0 || h.loro[0] != 255 || h.loro[1] != 255 || h.bass != 255 { out.tools |= LEVELS }
+    if h.heavy[0] != 255 { out.tools |= HEAVY }
+    let p = Plan {}
+    z.ext = Extension { joined: DEFAULT_EXTENSION }
+    z.cpl = Coupling { joined: DEFAULT_COUPLING, joined_fine: DEFAULT_ENHANCED }
+    for c in 0..7u64 {
+        z.lanes[c].delta = Delta {}
+        z.lanes[c].end = if c == BASS { 7 } else { 0 }
+        z.lanes[c].fast_gain = 0x280
+    }
+    if h.start.extended {
+        z.plan_frame(d, mut r, h, mut p, mut out)?
+        if r.at > r.end { fail Torn { why: "the frame is too short for its settings" } }
+    }
+    let state = ((seed & 0xFFFFFFFF).to_u32() ^ 0x9E3779B9) | 1
+    let model = Model.of(2, 1, 1, 2, 7)
+    for b in 0..h.start.blocks {
+        z.block(k, d, mut r, h, b, mut p, mut model, mut state, mut out)?
+        if r.at > r.end { fail Torn { why: "the blocks do not fit into the frame" } }
+    }
+}
+
+/// The settings of a frame of E-AC-3.
+priv fn Scan.plan_frame(mut z: Scan, d: [u8], mut r: Reader, h: Head, mut p: Plan, mut out: Sheet) fails { Torn } {
+    let blocks = h.start.blocks
+    let full = FULL[h.acmod]
+    let each = true
+    let hybrid = false
+    if blocks == 6 {
+        each = flag(d, mut r)
+        hybrid = flag(d, mut r)
+    }
+    p.offsets = take(d, mut r, 2)
+    if p.offsets == 3 { fail Torn { why: "a reserved strategy for the offsets" } }
+    let pre_noise = flag(d, mut r)
+    p.switches = flag(d, mut r)
+    p.dithers = flag(d, mut r)
+    p.models = flag(d, mut r)
+    p.gains = flag(d, mut r)
+    p.deltas = flag(d, mut r)
+    p.skips = flag(d, mut r)
+    let dips = flag(d, mut r)
+    let count: u64 = 0
+    if h.acmod > 1 {
+        for b in 0..blocks {
+            p.news[b] = b == 0 || flag(d, mut r)
+            p.coupled[b] = if p.news[b] { flag(d, mut r) } else { p.coupled[b - 1] }
+            if p.coupled[b] { count += 1 }
+        }
+    }
+    if each {
+        for b in 0..blocks {
+            if p.coupled[b] { p.strategy[7 * b + SHARED] = take(d, mut r, 2).to_u8() }
+            for c in 0..full { p.strategy[7 * b + c] = take(d, mut r, 2).to_u8() }
+        }
+    } else {
+        out.tools |= FRAME_STRATEGY
+        if count > 0 {
+            let row = take(d, mut r, 5) * 6
+            for b in 0..6u64 { p.strategy[7 * b + SHARED] = STRATEGY[row + b] }
+        }
+        for c in 0..full {
+            let row = take(d, mut r, 5) * 6
+            for b in 0..6u64 { p.strategy[7 * b + c] = STRATEGY[row + b] }
+        }
+    }
+    if h.lfe { for b in 0..blocks { p.strategy[7 * b + BASS] = take(d, mut r, 1).to_u8() } }
+    // For those who make AC-3 of it.
+    if h.start.kind == 0 && (blocks == 6 || flag(d, mut r)) { r.at += 5 * full }
+    if hybrid {
+        out.tools |= HYBRID
+        // Only for a channel whose exponents come once.
+        for i in 0..7u64 {
+            let c = if i == 0 { SHARED } else { i - 1 }
+            if (c == SHARED && count < 6) || (c < BASS && c >= full) || (c == BASS && !h.lfe) { continue }
+            let sent: u64 = 0
+            for b in 0..6u64 { if p.strategy[7 * b + c] != 0 || (c == SHARED && p.news[b]) { sent += 1 } }
+            if sent == 1 { p.hybrid[c] = flag(d, mut r) }
+        }
+    }
+    if p.offsets == 0 {
+        p.coarse = take(d, mut r, 6).to_i32()
+        let fine = take(d, mut r, 4).to_i32()
+        for c in 0..7u64 { z.lanes[c].fine = fine }
+    } else {
+        out.tools |= if p.offsets == 1 { BLOCK_OFFSETS } else { CHANNEL_OFFSETS }
+    }
+    if pre_noise {
+        // Where a loud start lies and how much in front of it to replace (E.2.7). It is read and not done.
+        for _ in 0..full {
+            if flag(d, mut r) {
+                r.at += 18
+                out.tools |= PRE_NOISE
+            }
+        }
+    }
+    if dips { for c in 0..full { if flag(d, mut r) { z.ext.dip[c] = take(d, mut r, 5) } } }
+    if blocks > 1 && flag(d, mut r) {
+        // Where the blocks start: 4 bits and those that a number of words takes, for each block but the first.
+        let words = h.start.bytes / 2
+        let bits: u64 = 0
+        while 1u64 << bits < words { bits += 1 }
+        r.at += (blocks - 1) * (4 + bits)
+    }
+}
+
+/// Reads the differences of the exponents of a channel (6.1.3): `groups` words of three, each for `size` bins, from bin `at` on.
+@inline(never)
+priv fn read_exponents(d: [u8], mut r: Reader, first: u64, at: u64, size: u64, groups: u64, mut out: [u8; 256]) fails { Torn } {
+    let e = first.to_i64()
+    let i = at
+    for _ in 0..groups {
+        let g = take(d, mut r, 7)
+        if g > 124 { fail Torn { why: "an exponent word that stands for nothing" } }
+        for m in [g / 25, g / 5 % 5, g % 5] {
+            e += m.to_i64() - 2
+            if e < 0 || e > 24 { fail Torn { why: "an exponent out of range" } }
+            for _ in 0..size {
+                if i < 256 { out[i] = e.to_u8() }
+                i += 1
+            }
+        }
+    }
+}
+
+/// Which spectral extension there is, and its factors (E.1.3.3.1 to 13, E.2.6.2 to E.2.6.4.2.1).
+priv fn Extension.read(mut x: Extension, d: [u8], mut r: Reader, fresh: bool, acmod: u64, mut tools: u32) fails { Torn } {
+    let full = FULL[acmod]
+    if fresh || flag(d, mut r) {
+        x.on = flag(d, mut r)
+        if x.on {
+            tools |= EXTENSION
+            for c in 0..full { x.has[c] = acmod == 1 || flag(d, mut r) }
+            x.from = take(d, mut r, 2)
+            let low = take(d, mut r, 3)
+            let high = take(d, mut r, 3)
+            x.begin = if low < 6 { low + 2 } else { low * 2 - 3 }
+            x.end = if high < 3 { high + 5 } else { high * 2 + 3 }
+            if x.begin >= x.end || x.from >= x.begin { fail Torn { why: "an impossible range of the spectral extension" } }
+            if flag(d, mut r) { for i in x.begin + 1..x.end { x.joined[i] = flag(d, mut r) } }
+            x.bands = 0
+            for i in x.begin..x.end {
+                if i > x.begin && x.joined[i] {
+                    x.size[x.bands - 1] += 12
+                } else {
+                    x.size[x.bands] = 12
+                    x.bands += 1
+                }
+            }
+        } else {
+            for c in 0..5u64 {
+                x.has[c] = false
+                x.first[c] = true
+            }
+        }
+    }
+    if !x.on { return }
+    for c in 0..full {
+        if !x.has[c] {
+            x.first[c] = true
+            continue
+        }
+        let news = x.first[c] || flag(d, mut r)
+        x.first[c] = false
+        if !news { continue }
+        let blend = take(d, mut r, 5).to_f32() * 0.03125
+        let master = take(d, mut r, 2) * 3
+        let at = extension_at(x.begin)
+        for n in 0..x.bands {
+            let e = take(d, mut r, 4)
+            let m = take(d, mut r, 2)
+            // The last step multiplies by 32 (E.2.6.4.3).
+            let g = (if e == 15 { m * 2 } else { m + 4 }).to_f32() * 4.0 / (1u64 << (e + master)).to_f32()
+            let ratio = std.f32.clamp((at.to_f32() + 0.5 * x.size[n].to_f32()) / extension_at(x.end).to_f32() - blend, 0.0, 1.0)
+            x.signal[17 * c + n] = g * std.f32.sqrt(1.0 - ratio)
+            // Even noise from -1 to 1 has the variance 1/3.
+            x.noise[17 * c + n] = g * std.f32.sqrt(ratio * 3.0)
+            at += x.size[n]
+        }
+    }
+}
+
+/// Which channels are coupled, and in which bands (4.4.3.7 to 13, E.1.3.3.14 to 19).
+priv fn Coupling.read(mut x: Coupling, d: [u8], mut r: Reader, on: bool, extended: bool, acmod: u64, ext: Extension, mut tools: u32) fails { Torn } {
+    let full = FULL[acmod]
+    x.on = on
+    if !on {
+        for c in 0..5u64 {
+            x.has[c] = false
+            x.first[c] = true
+        }
+        x.first_leak = true
+        x.phase = false
+        x.enhanced = false
+        return
+    }
+    if acmod < 2 { fail Torn { why: "coupling with one channel" } }
+    tools |= COUPLING
+    x.enhanced = extended && flag(d, mut r)
+    let count: u64 = 0
+    for c in 0..full {
+        x.has[c] = (extended && acmod == 2) || flag(d, mut r)
+        if x.has[c] { count += 1 }
+    }
+    if count == 0 || (!extended && count < 2) { fail Torn { why: "coupling without channels" } }
+    x.bands = 0
+    if x.enhanced {
+        tools |= ENHANCED
+        let low = take(d, mut r, 4)
+        x.code = low
+        let begin = if low < 3 { low * 2 } else if low < 13 { low + 2 } else { low * 2 - 10 }
+        let end = if !ext.on { take(d, mut r, 4) + 7 } else { ext.begin + 3 }
+        if begin >= end || end > 22 { fail Torn { why: "an impossible range of the enhanced coupling" } }
+        if flag(d, mut r) { for i in std.num.max(9, begin + 1)..end { x.joined_fine[i] = flag(d, mut r) } }
+        for i in begin..end {
+            let size = FINE_AT[i + 1] - FINE_AT[i]
+            if i > begin && i > 8 && x.joined_fine[i] {
+                x.size[x.bands - 1] += size
+            } else {
+                x.size[x.bands] = size
+                x.bands += 1
+            }
+        }
+        x.from = FINE_AT[begin]
+        x.to = FINE_AT[end]
+        return
+    }
+    if acmod == 2 { x.phase = flag(d, mut r) }
+    x.code = take(d, mut r, 4)
+    // One behind the last sub-band. With a spectral extension, coupling ends where that begins.
+    let end = if ext.on { ext.begin - 1 } else { take(d, mut r, 4) + 3 }
+    if x.code >= end { fail Torn { why: "an impossible range of the coupling" } }
+    if !extended || flag(d, mut r) { for i in x.code + 1..end { x.joined[i] = flag(d, mut r) } }
+    for i in x.code..end {
+        if i > x.code && x.joined[i] {
+            x.size[x.bands - 1] += 12
+        } else {
+            x.size[x.bands] = 12
+            x.bands += 1
+        }
+    }
+    x.from = 37 + 12 * x.code
+    x.to = 37 + 12 * end
+}
+
+/// The levels of the enhanced coupling for the codes 1 to 4 (table E.2.10); each four further ones are half as loud.
+priv const FINE_LEVEL: [f32; 4] = [0.84375, 0.71875, 0.59375, 0.5]
+
+/// The coordinates: how much of the coupling channel goes into each channel, by band.
+priv fn Coupling.read_factors(mut x: Coupling, d: [u8], mut r: Reader, extended: bool, acmod: u64, mut tools: u32) fails { Torn } {
+    let full = FULL[acmod]
+    if x.enhanced {
+        r.at += 1
+        let before = false
+        for c in 0..full {
+            if !x.has[c] {
+                x.first[c] = true
+                continue
+            }
+            let first = x.first[c]
+            x.first[c] = false
+            let news = first || flag(d, mut r)
+            let more = before && (first || flag(d, mut r))
+            if news {
+                for n in 0..x.bands {
+                    let v = take(d, mut r, 5)
+                    x.factor[22 * c + n] = if v == 0 { 1.0 } else if v == 31 { 0.0 } else { FINE_LEVEL[(v - 1) & 3] / (1u64 << ((v - 1) >> 2)).to_f32() }
+                }
+            }
+            // Fields that this version of the standard no longer explains.
+            if more { r.at += 9 * (x.bands - 1) }
+            if before { r.at += 1 }
+            before = true
+        }
+        return
+    }
+    let any = false
+    for c in 0..full {
+        if !x.has[c] {
+            x.first[c] = true
+            continue
+        }
+        let first = x.first[c]
+        x.first[c] = false
+        if !((extended && first) || flag(d, mut r)) {
+            if first { fail Torn { why: "coupling without coordinates" } }
+            continue
+        }
+        any = true
+        let master = take(d, mut r, 2) * 3
+        for n in 0..x.bands {
+            let e = take(d, mut r, 4)
+            let m = take(d, mut r, 4)
+            // The coupling channel is multiplied by 8 (6.4.3).
+            x.factor[22 * c + n] = (if e == 15 { m * 2 } else { m + 16 }).to_f32() * 0.25 / (1u64 << (e + master)).to_f32()
+        }
+    }
+    if acmod == 2 && x.phase && any {
+        for n in 0..x.bands { x.turned[n] = flag(d, mut r) }
+        tools |= PHASE
+    }
+}
+
+/// Reads one block.
+priv fn Scan.block(mut z: Scan, k: Keys, d: [u8], mut r: Reader, h: Head, b: u64, mut p: Plan, mut model: Model, mut state: u32, mut out: Sheet) fails { Torn } {
+    let ext = h.start.extended
+    let ac = h.acmod
+    let full = FULL[ac]
+    let fresh = b == 0
+    // The channels as they come: 0 to `full`, then the LFE channel, which has a lane of its own.
+    let all = out.channels
+    for c in 0..6u64 { out.short[6 * b + c] = false }
+    if p.switches {
+        for c in 0..full {
+            let short = flag(d, mut r)
+            out.short[6 * b + c] = short
+            if short { out.tools |= SHORT }
+        }
+    }
+    let loud: [f32; 6] = [0.0; 6]
+    for c in 0..full {
+        if !p.dithers || flag(d, mut r) {
+            // Even noise up to 0.707 (6.3.4).
+            loud[c] = 0.70710678
+            out.tools |= DITHER
+        }
+    }
+    for c in 0..(if ac == 0 { 2u64 } else { 1 }) {
+        let word: u8 = if fresh { 0 } else { out.dynamic[2 * b - 2 + c] }
+        if flag(d, mut r) { word = take(d, mut r, 8).to_u8() }
+        out.dynamic[2 * b + c] = word
+        if word != 0 { out.tools |= DYNAMIC }
+    }
+    if ext { z.ext.read(d, mut r, fresh, ac, mut out.tools)? }
+    // The coupling.
+    if !ext {
+        p.news[b] = flag(d, mut r)
+        if fresh && !p.news[b] { fail Torn { why: "the first block does not say whether there is coupling" } }
+        p.coupled[b] = if p.news[b] { flag(d, mut r) } else { p.coupled[b - 1] }
+    }
+    let old = (z.cpl.from, z.cpl.to)
+    if p.news[b] { z.cpl.read(d, mut r, p.coupled[b], ext, ac, z.ext, mut out.tools)? }
+    let coupled = z.cpl.on
+    if coupled { z.cpl.read_factors(d, mut r, ext, ac, mut out.tools)? }
+    // Sum and difference of two channels.
+    if ac == 2 {
+        if (ext && fresh) || flag(d, mut r) {
+            let low = z.cpl.code
+            let bands: u64 = if coupled && z.cpl.enhanced { if low < 3 { low } else if low < 5 { 3 } else { 4 } }
+                else if coupled { if low == 0 { 2 } else if low < 3 { 3 } else { 4 } }
+                else if z.ext.on { if z.ext.begin < 4 { 3 } else { 4 } }
+                else { 4 }
+            for i in 0..4u64 { z.remat[i] = i < bands && flag(d, mut r) }
+        } else if fresh {
+            fail Torn { why: "the first block does not say what is sum and difference" }
+        }
+    }
+    // The exponents.
+    if !ext {
+        if coupled { p.strategy[7 * b + SHARED] = take(d, mut r, 2).to_u8() }
+        for c in 0..full { p.strategy[7 * b + c] = take(d, mut r, 2).to_u8() }
+        if h.lfe { p.strategy[7 * b + BASS] = take(d, mut r, 1).to_u8() }
+    }
+    for c in 0..full {
+        let end = z.lanes[c].end
+        let fixed: u64 = if z.cpl.has[c] { z.cpl.from } else if z.ext.on && z.ext.has[c] { extension_at(z.ext.begin) } else { 0 }
+        if p.strategy[7 * b + c] != 0 {
+            if fixed == 0 {
+                let code = take(d, mut r, 6)
+                if code > 60 { fail Torn { why: "an impossible bandwidth" } }
+                fixed = (code + 12) * 3 + 37
+            }
+            z.lanes[c].end = fixed
+        } else if fresh || (fixed != 0 && fixed != end) {
+            fail Torn { why: "exponents are missing" }
+        }
+    }
+    if coupled {
+        let s = p.strategy[7 * b + SHARED]
+        if s != 0 {
+            let size = 1u64 << (s - 1)
+            let first = take(d, mut r, 4) * 2
+            read_exponents(d, mut r, first, z.cpl.from, size, (z.cpl.to - z.cpl.from) / (3 * size), mut z.lanes[SHARED].exponent)?
+            z.lanes[SHARED].mask.gather(z.lanes[SHARED].exponent, z.cpl.from, z.cpl.to)
+            z.lanes[SHARED].shaped = false
+        } else if fresh || !p.coupled[b - 1] || old != (z.cpl.from, z.cpl.to) {
+            fail Torn { why: "the exponents of the coupling channel are missing" }
+        }
+    }
+    for i in 0..all {
+        let c = if i == full { BASS } else { i }
+        let s = p.strategy[7 * b + c]
+        if s == 0 {
+            if fresh { fail Torn { why: "the exponents of the LFE channel are missing" } }
+            continue
+        }
+        let size = 1u64 << (s - 1)
+        let first = take(d, mut r, 4)
+        let end = z.lanes[c].end
+        z.lanes[c].exponent[0] = first.to_u8()
+        read_exponents(d, mut r, first, 1, size, if c == BASS { 2 } else { (end - 1 + 3 * (size - 1)) / (3 * size) }, mut z.lanes[c].exponent)?
+        if c != BASS { r.at += 2 }
+        z.lanes[c].mask.gather(z.lanes[c].exponent, 0, end)
+        z.lanes[c].shaped = false
+    }
+    z.offsets(d, mut r, h, b, coupled, all, mut p, mut model, mut out.tools)?
+    if p.skips && flag(d, mut r) {
+        let bytes = take(d, mut r, 9)
+        r.at += bytes * 8
+        out.tools |= SKIPPED
+    }
+    if r.at > r.end { fail Torn { why: "the blocks do not fit into the frame" } }
+    // The quantizers, for the coupling channel first.
+    let none = p.coarse == 0
+    for i in 0..all + 1 {
+        let c = if i == all { SHARED } else if i == full { BASS } else { i }
+        if (c != SHARED || coupled) && z.lanes[c].fine != 0 { none = false }
+    }
+    for i in 0..all + 1 {
+        let c = if i == all { SHARED } else if i == full { BASS } else { i }
+        if c == SHARED && !coupled { continue }
+        // With the hybrid transform everything was read in the first block.
+        if p.hybrid[c] && !fresh { continue }
+        let from = if c == SHARED { z.cpl.from } else { 0 }
+        let to = if c == SHARED { z.cpl.to } else { z.lanes[c].end }
+        if none {
+            z.lanes[c].clear()
+            continue
+        }
+        let leak = if c == SHARED { z.cpl.leak } else { [0i32; 2] }
+        if !z.lanes[c].quantize(from, to, model, leak, h.start.rate_code, p.coarse, p.hybrid[c]) { fail Torn { why: "a change of the mask beyond the last band" } }
+    }
+    // The mantissas. Those of the coupling channel stand behind the first channel that is coupled.
+    let g = Groups {}
+    let waiting = coupled
+    let row = BLOCK * b
+    for i in 0..all {
+        let c = if i == full { BASS } else { i }
+        let to = z.lanes[c].end
+        let start = (stir(mut state).to_u64()) % NOISE
+        let noise = k.noise.view_of()[start..start + 256]
+        if p.hybrid[c] {
+            if fresh {
+                out.tools |= if peek(d, r.at) >> 62 == 0 { HYBRID } else { HYBRID | ADAPTIVE }
+                if !read_adaptive(d, mut r, k, z.lanes[c].mask.quant, z.lanes[c].exponent, 0, to, BLOCK, mut out.line.items.slice_mut(256 * i, 5 * BLOCK + 256 * i + 256)) { fail Torn { why: "gains that stand for nothing" } }
+            }
+            if loud[i] > 0.0 { fill_holes(k, z.lanes[c].mask.quant, z.lanes[c].exponent, to, noise, loud[i], mut out.line.items.slice_mut(row + 256 * i, row + 256 * i + 256)) }
+        } else {
+            read_lines(d, mut r, k, mut g, z.lanes[c].mask.quant, z.lanes[c].exponent, 0, to, noise, loud[i], mut out.line.items.slice_mut(row + 256 * i, row + 256 * i + 256))
+        }
+        for x in to..256 { out.line[row + 256 * i + x] = 0.0 }
+        if waiting && c < BASS && z.cpl.has[c] {
+            waiting = false
+            if p.hybrid[SHARED] {
+                if fresh && !read_adaptive(d, mut r, k, z.lanes[SHARED].mask.quant, z.lanes[SHARED].exponent, z.cpl.from, z.cpl.to, 256, mut z.shared) { fail Torn { why: "gains that stand for nothing" } }
+            } else {
+                read_lines(d, mut r, k, mut g, z.lanes[SHARED].mask.quant, z.lanes[SHARED].exponent, z.cpl.from, z.cpl.to, z.silence, 0.0, mut z.shared.items.slice_mut(256 * b, 256 * b + 256))
+            }
+            for x in z.cpl.from..z.cpl.to {
+                z.hole[x] = if z.lanes[SHARED].mask.quant[x] == 0 { k.scale[(z.lanes[SHARED].exponent[x] & 31).to_u64()] } else { 0.0 }
+            }
+        }
+    }
+    if g.wrong { fail Torn { why: "a mantissa word that stands for nothing" } }
+    if coupled {
+        for c in 0..full {
+            if !z.cpl.has[c] { continue }
+            let start = (stir(mut state).to_u64()) % NOISE
+            z.uncouple(b, c, ac == 2, k.noise.view_of()[start..start + 256], loud[c], mut out.line.items.slice_mut(row + 256 * c, row + 256 * c + 256))
+        }
+    }
+    if ac == 2 { z.unmix(row, mut out) }
+    if z.ext.on {
+        for c in 0..full {
+            if !z.ext.has[c] { continue }
+            let start = (stir(mut state).to_u64()) % NOISE
+            z.ext.fill(c, k.noise.view_of()[start..start + 256], mut out.line.items.slice_mut(row + 256 * c, row + 256 * c + 256))
+            if z.ext.dip[c] != 255 { out.tools |= NOTCH }
+        }
+    }
+}
+
+/// The parameters of the bit allocation (4.4.3.30 to 57).
+priv fn Scan.offsets(mut z: Scan, d: [u8], mut r: Reader, h: Head, b: u64, coupled: bool, all: u64, mut p: Plan, mut model: Model, mut tools: u32) fails { Torn } {
+    let ext = h.start.extended
+    let full = FULL[h.acmod]
+    let fresh = b == 0
+    if p.models {
+        if flag(d, mut r) {
+            let sd = take(d, mut r, 2)
+            let fd = take(d, mut r, 2)
+            let sg = take(d, mut r, 2)
+            let db = take(d, mut r, 2)
+            let next = Model.of(sd, fd, sg, db, take(d, mut r, 3))
+            if next != model {
+                model = next
+                for c in 0..7u64 { z.lanes[c].shaped = false }
+            }
+        } else if fresh {
+            fail Torn { why: "the first block has no parameters for the bit allocation" }
+        }
+    }
+    // The channels in the order of the fields: coupling, the full ones, LFE.
+    let who: [u64; 7] = [0; 7]
+    let count: u64 = 0
+    if coupled {
+        who[0] = SHARED
+        count = 1
+    }
+    for i in 0..all {
+        who[count] = if i == full { BASS } else { i }
+        count += 1
+    }
+    if p.offsets != 0 {
+        if (ext && fresh) || flag(d, mut r) {
+            p.coarse = take(d, mut r, 6).to_i32()
+            if p.offsets == 1 {
+                let fine = take(d, mut r, 4).to_i32()
+                for c in 0..7u64 { z.lanes[c].fine = fine }
+            } else {
+                for i in 0..count {
+                    let c = who[i]
+                    z.lanes[c].fine = take(d, mut r, 4).to_i32()
+                    if !ext { z.lanes[c].set_gain(take(d, mut r, 3)) }
+                }
+            }
+        } else if fresh {
+            fail Torn { why: "the first block has no offsets" }
+        }
+    }
+    if ext {
+        // Without the flag the gains of the block before go on (E.1.3.3.24); at the start of a frame they are the usual ones.
+        if p.gains && flag(d, mut r) {
+            for i in 0..count { z.lanes[who[i]].set_gain(take(d, mut r, 3)) }
+            tools |= FAST_GAINS
+        }
+        if h.start.kind == 0 && flag(d, mut r) { r.at += 10 }
+    }
+    if coupled {
+        if (ext && z.cpl.first_leak) || flag(d, mut r) {
+            let fast = take(d, mut r, 3).to_i32()
+            let slow = take(d, mut r, 3).to_i32()
+            z.cpl.leak = [(fast << 8) + 768, (slow << 8) + 768]
+            z.lanes[SHARED].shaped = false
+        } else if z.cpl.first_leak {
+            fail Torn { why: "coupling without starting values" }
+        }
+        z.cpl.first_leak = false
+    }
+    if !p.deltas || !flag(d, mut r) { return }
+    let code: [u64; 7] = [0; 7]
+    for i in 0..count { if who[i] != BASS { code[i] = take(d, mut r, 2) } }
+    for i in 0..count {
+        if who[i] == BASS { continue }
+        if code[i] == 3 { fail Torn { why: "a reserved strategy for the mask" } }
+        if code[i] == 1 { tools |= DELTA }
+        z.lanes[who[i]].change(d, mut r, code[i])
+    }
+}
+
+/// No bits for any line.
+priv fn Lane.clear(mut l: Lane) {
+    for x in 0..256u64 { l.mask.quant[x] = 0 }
+    l.chosen = false
+}
+
+/// Works out the quantizers, as far as something has changed. False if the mask is changed beyond the last band.
+priv fn Lane.quantize(mut l: Lane, from: u64, to: u64, model: Model, leak: [i32; 2], rate_code: u64, coarse: i32, hybrid: bool) -> bool {
+    if !l.shaped {
+        if !l.mask.shape(from, to, model, l.fast_gain, leak, rate_code, l.delta) { return false }
+        l.shaped = true
+        l.chosen = false
+    }
+    let offset = (((coarse - 15) << 4) + l.fine) << 2
+    if !l.chosen || offset != l.offset {
+        if hybrid { l.mask.choose(l.exponent, from, to, model, offset, HEBAP) } else { l.mask.choose(l.exponent, from, to, model, offset, BAP) }
+        l.chosen = true
+        l.offset = offset
+    }
+    true
+}
+
+/// Reads changes of the mask, or takes up again those that were sent last in this frame (code 0), or drops them (code 2).
+priv fn Lane.change(mut l: Lane, d: [u8], mut r: Reader, code: u64) {
+    l.shaped = false
+    l.delta.used = code == 1 || (code == 0 && l.delta.count > 0)
+    if code != 1 { return }
+    l.delta.count = take(d, mut r, 3) + 1
+    for n in 0..l.delta.count {
+        l.delta.offset[n] = take(d, mut r, 5).to_u8()
+        l.delta.length[n] = take(d, mut r, 4).to_u8()
+        l.delta.code[n] = take(d, mut r, 3).to_u8()
+    }
+}
+
+priv fn Lane.set_gain(mut l: Lane, code: u64) {
+    let g = (code.to_i32() + 1) << 7
+    if g != l.fast_gain {
+        l.fast_gain = g
+        l.shaped = false
+    }
+}
+
+/// Noise for the bins of a channel with the hybrid transform that got no bits. The standard does not mention them; they are treated like
+/// those of other blocks here.
+@overflow(wrap)
+priv fn fill_holes(k: Keys, quant: [u8; 256], exponent: [u8; 256], to: u64, noise: [f32], loud: f32, mut out: [f32]) {
+    for i in 0..to { if quant[i] == 0 { out[i] = noise[i] * loud * k.scale[(exponent[i] & 31).to_u64()] } }
+}
+
+/// Puts the coupling channel into channel `c` (6.4.3, E.2.5.5). Bins without bits get noise that is another one in each channel.
+@inline(never)
+@overflow(wrap)
+priv fn Scan.uncouple(z: Scan, b: u64, c: u64, stereo: bool, noise: [f32], loud: f32, mut out: [f32]) {
+    let shared = z.shared.view_of()[256 * b..256 * b + 256]
+    let hole = z.hole.view_of()[0..256]
+    let i = z.cpl.from
+    for n in 0..z.cpl.bands {
+        let g = z.cpl.factor[22 * c + n]
+        if stereo && c == 1 && z.cpl.phase && !z.cpl.enhanced && z.cpl.turned[n] { g = -g }
+        let end = std.num.min(i + z.cpl.size[n], 256)
+        while i < end {
+            out[i] = (shared[i] + hole[i] * noise[i] * loud) * g
+            i += 1
+        }
+    }
+}
+
+/// Left and right from sum and difference, up to the lower of the two bandwidths (6.5).
+@overflow(wrap)
+priv fn Scan.unmix(z: Scan, row: u64, mut out: Sheet) {
+    let edge: [u64; 5] = [13, 25, 37, 61, 253]
+    let top = std.num.min(z.lanes[0].end, z.lanes[1].end)
+    for n in 0..4u64 {
+        if !z.remat[n] { continue }
+        out.tools |= REMATRIX
+        for i in edge[n]..std.num.max(edge[n], std.num.min(edge[n + 1], top)) {
+            let l = out.line[row + i]
+            let r = out.line[row + 256 + i]
+            out.line[row + i] = l + r
+            out.line[row + 256 + i] = l - r
+        }
+    }
+}
+
+/// Makes the lines above the start of the extension from those below it and from noise (E.2.6.4).
+@inline(never)
+@overflow(wrap)
+priv fn Extension.fill(x: Extension, c: u64, noise: [f32], mut line: [f32]) {
+    let from = extension_at(x.from)
+    let edge = extension_at(x.begin)
+    let source = from
+    let to = edge
+    let wrapped: [bool; 17] = [false; 17]
+    let energy: [f32; 17] = [0.0; 17]
+    for n in 0..x.bands {
+        if source + x.size[n] > edge {
+            source = from
+            wrapped[n] = true
+        }
+        let sum: f32 = 0.0
+        for _ in 0..x.size[n] {
+            if source == edge { source = from }
+            let v = line[source]
+            line[to] = v
+            sum += v * v
+            source += 1
+            to += 1
+        }
+        energy[n] = std.f32.sqrt(sum / x.size[n].to_f32())
+    }
+    // A dip of five lines at the first border and wherever the copy began again: 2^(-(code + 1) k / 15), k = 1, 2, 3, 2, 1 (table E.2.12).
+    let at = edge
+    if x.dip[c] < 32 {
+        let one = std.f64.pow(2.0, - (x.dip[c] + 1).to_f64() / 15.0).to_f32()
+        let dip: [f32; 5] = [one, one * one, one * one * one, one * one, one]
+        for n in 0..x.bands {
+            if n == 0 || wrapped[n] { for i in 0..5u64 { line[at - 2 + i] = line[at - 2 + i] * dip[i] } }
+            at += x.size[n]
+        }
+    }
+    at = edge
+    for n in 0..x.bands {
+        let g = x.signal[17 * c + n]
+        let h = x.noise[17 * c + n] * energy[n]
+        for i in at..at + x.size[n] { line[i] = line[i] * g + noise[i] * h }
+        at += x.size[n]
+    }
+}

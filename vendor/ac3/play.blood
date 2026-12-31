@@ -1,0 +1,249 @@
+/// From units of frames to sound: mixing, transforms, and writing on all cores.
+///
+/// Frames do not depend on each other, except that a block overlaps with the one before it. So each thread takes a stretch of units,
+/// decodes the unit in front of it for its overlap only, and writes to the place where the samples belong. Noise starts from the number
+/// of the unit. The output is the same for any number of threads.
+namespace ac3
+
+/// Which gain words of the stream are followed.
+@derive(Copy, Eq)
+pub enum Range { Off, Line, Heavy }
+
+@derive(Copy, Eq)
+pub enum Form { S16, S24, F32 }
+
+pub fn Form.bytes(f: Form) -> u64 { if f == .S16 { 2 } else if f == .S24 { 3 } else { 4 } }
+
+/// What is wanted. `channels` 0 stands for all there are; 1, 2 and 6 are mixes.
+@derive(Copy)
+pub struct Wish {
+    pub channels: u64 = 0
+    pub fold: Fold = .Plain
+    pub range: Range = .Line
+    /// The level that dialogue is brought to, in dB below full scale, or 0 to leave it.
+    pub dialogue: u64 = 0
+    pub noise: bool = true
+}
+
+/// The output channels for a stream whose first good unit has these speakers.
+pub fn layout_for(w: Wish, first: Vec<u64>) -> Layout {
+    if w.channels == 1 { return Layout { speakers: [CENTER], mask: 4 } }
+    if w.channels == 2 { return Layout { speakers: [LEFT, RIGHT], mask: 3 } }
+    if w.channels == 6 { return Layout.of([LEFT, RIGHT, CENTER, LFE, LEFT_SIDE, RIGHT_SIDE]) }
+    Layout.of(first)
+}
+
+/// One source of an output channel: a channel of a frame, and how loud.
+@derive(Copy)
+priv struct Part { sheet: u64, channel: u64, weight: f32 }
+
+/// Decodes units one after another. This is also what other packages use, by way of `Decoder`.
+pub struct Voice {
+    scan: Scan
+    sheets: Vec<Sheet>
+    room: Room = Room {}
+    /// For each output channel the second half of the last block, before its window, and its gain.
+    back: Vec<f32>
+    back_gain: Vec<f32>
+    /// The two halves of a block, twice for a mix of long and short transforms.
+    front: Vec<f32>
+    next: Vec<f32>
+    front2: Vec<f32>
+    next2: Vec<f32>
+    /// Mixed lines.
+    long: Vec<f32>
+    small: Vec<f32>
+    /// The sound of a unit, channel after channel: MOST_SAMPLES each.
+    pub sound: Vec<f32>
+    /// How the last unit is mixed: the parts of output channel `o` are parts[starts[o]..starts[o + 1]].
+    parts: Vec<Part> = []
+    starts: Vec<u64> = []
+    /// The headers that `parts` was made for.
+    heads: Vec<Head> = []
+    pub tools: u32 = 0
+}
+
+/// Samples of a unit and channel at most.
+pub const MOST_SAMPLES: u64 = 1536
+
+pub fn Voice.new(outs: u64) -> Voice {
+    let v = Voice {
+        scan: Scan.new(), sheets: [], back: Vec.filled(outs * 128, 0.0), back_gain: Vec.filled(outs, 0.0), front: Vec.filled(128, 0.0),
+        next: Vec.filled(128, 0.0), front2: Vec.filled(128, 0.0), next2: Vec.filled(128, 0.0), long: Vec.filled(256, 0.0),
+        small: Vec.filled(256, 0.0), sound: Vec.filled(outs * MOST_SAMPLES, 0.0),
+    }
+    v.sheets.push(Sheet.new())
+    v
+}
+
+/// The frames of the first programme in the unit at `at`: how many there are, decoded into the sheets.
+fn Voice.read(mut v: Voice, k: Keys, d: [u8], at: u64, len: u64, seed: u64, wish: Wish) -> u64 fails { Torn } {
+    let n: u64 = 0
+    let i = at
+    while i + SHORT_HEAD <= at + len {
+        // Fewer channels than 5.1 come from the main frame alone (E.2.8.2).
+        if n == MOST_PARTS || (n == 1 && wish.channels != 0) { break }
+        let .Some(s) = Start.read(d[i..]) else { fail Torn { why: "no frame starts here" } }
+        if s.bytes > at + len - i { fail Torn { why: "the frame is cut off" } }
+        if v.sheets.len() == n { v.sheets.push(Sheet.new()) }
+        v.scan.frame(k, d, i, seed * MOST_PARTS + n, mut v.sheets[n])?
+        v.tools |= v.sheets[n].tools
+        n += 1
+        i += s.bytes
+    }
+    if n == 0 { fail Torn { why: "no frame starts here" } }
+    n
+}
+
+/// Works out the mix, if the headers are not those of the unit before.
+priv fn Voice.arrange(mut v: Voice, count: u64, to: Layout, wish: Wish) {
+    let same = v.heads.len() == count
+    for n in 0..count { if same && !v.heads[n].alike(v.sheets[n].head) { same = false } }
+    if same { return }
+    v.heads.clear()
+    v.parts.clear()
+    v.starts.clear()
+    // Where each speaker comes from; what a dependent frame has replaces the main frame (E.2.8.2).
+    let from: [u64; 22] = [99; 22]
+    let there: Vec<u64> = []
+    for n in 0..count {
+        v.heads.push(v.sheets[n].head)
+        let list = speakers_of(v.sheets[n].head)
+        for c in 0..list.len() {
+            if from[list[c]] == 99 { there.push(list[c]) }
+            from[list[c]] = n * 8 + c
+        }
+    }
+    let w = fold(v.sheets[0].head, there, to, wish.fold)
+    for o in 0..to.speakers.len() {
+        v.starts.push(v.parts.len())
+        for s in 0..SPEAKERS {
+            let g = w[o * SPEAKERS + s]
+            if g != 0.0 && from[s] != 99 { v.parts.push(Part { sheet: from[s] / 8, channel: from[s] % 8, weight: g }) }
+        }
+    }
+    v.starts.push(v.parts.len())
+}
+
+/// Whether everything is the same that decides how to mix.
+priv fn Head.alike(a: Head, b: Head) -> bool {
+    a.acmod == b.acmod && a.lfe == b.lfe && a.places == b.places && a.start.kind == b.start.kind && a.center == b.center && a.surround == b.surround && a.wish == b.wish
+        && a.ltrt[0] == b.ltrt[0] && a.ltrt[1] == b.ltrt[1] && a.loro[0] == b.loro[0] && a.loro[1] == b.loro[1] && a.bass == b.bass
+}
+
+/// The gain of channel `c` of sheet `n` in block `b`.
+priv fn Voice.gain(v: Voice, k: Keys, count: u64, n: u64, c: u64, b: u64, wish: Wish) -> f32 {
+    // With more than 5.1 channels the last frame has the gain words for all (E.2.8.5).
+    let head = v.sheets[count - 1].head
+    let second: u64 = if v.sheets[n].head.acmod == 0 && c == 1 { 1 } else { 0 }
+    let mine = if head.acmod == 0 { second } else { 0 }
+    let g: f32 = 1.0
+    if wish.range == .Heavy && head.heavy[mine] != 255 {
+        g = k.heavy[head.heavy[mine]]
+    } else if wish.range != .Off {
+        g = k.gain[v.sheets[count - 1].dynamic[2 * b + mine].to_u64()]
+    }
+    if wish.dialogue != 0 {
+        let level = if second == 1 { v.sheets[n].head.dialogue2 } else { v.sheets[0].head.dialogue }
+        g *= std.f64.pow(10.0, (level.to_f64() - wish.dialogue.to_f64()) / 20.0).to_f32()
+    }
+    g
+}
+
+/// Decodes the unit in `d[at..at + len]`, behind which SLACK bytes must follow, into `v.sound`: `blocks` times 256 samples for each
+/// channel of `to`. A unit that cannot be decoded becomes silence, into which the sound before it fades; then the answer is why. With
+/// `lead` only the state for the next unit is made.
+pub fn Voice.unit(mut v: Voice, k: Keys, d: [u8], at: u64, len: u64, blocks: u64, seed: u64, to: Layout, wish: Wish, lead: bool) -> Option<Torn> {
+    let why: Option<Torn> = .None
+    let count = v.read(k, d, at, len, seed, wish) catch {
+        Torn { why: x } => {
+            why = .Some(Torn { why: x })
+            0
+        }
+    }
+    if count > 0 {
+        for n in 0..count { if v.sheets[n].head.start.blocks != blocks { why = .Some(Torn { why: "frames of different lengths in one unit" }) } }
+        if why is .Some(_) { count = 0 }
+    }
+    if count > 0 { v.arrange(count, to, wish) }
+    for b in (if lead { blocks - 1 } else { 0 })..blocks {
+        for o in 0..to.speakers.len() { v.channel(k, count, o, b, wish) }
+    }
+    why
+}
+
+/// One block of one output channel.
+priv fn Voice.channel(mut v: Voice, k: Keys, count: u64, o: u64, b: u64, wish: Wish) {
+    let at = o * MOST_SAMPLES + 256 * b
+    if count == 0 && v.back_gain[o] == 0.0 {
+        // Silence behind silence. A file can have hours of it.
+        for i in at..at + 256 { v.sound[i] = 0.0 }
+        return
+    }
+    let gain: f32 = 0.0
+    let first = if count > 0 { v.starts[o] } else { 0 }
+    let end = if count > 0 { v.starts[o + 1] } else { 0 }
+    if end == first + 1 {
+        // The usual case: one channel as it is.
+        let p = v.parts[first]
+        gain = p.weight * v.gain(k, count, p.sheet, p.channel, b, wish)
+        let place = BLOCK * b + 256 * p.channel
+        let line = v.sheets[p.sheet].line.view_of()[place..place + 256]
+        if v.sheets[p.sheet].short[6 * b + p.channel] {
+            short_turn(k.turns, line, mut v.room, mut v.front, mut v.next)
+        } else {
+            long_turn(k.turns, line, mut v.room, mut v.front, mut v.next)
+        }
+    } else if end > first {
+        // Lines are mixed and not samples, those of long and of short transforms apart.
+        gain = 1.0
+        let long = false
+        let short = false
+        for i in first..end {
+            let p = v.parts[i]
+            let g = p.weight * v.gain(k, count, p.sheet, p.channel, b, wish)
+            let place = BLOCK * b + 256 * p.channel
+            let line = v.sheets[p.sheet].line.view_of()[place..place + 256]
+            if v.sheets[p.sheet].short[6 * b + p.channel] {
+                pour(line, g, !short, mut v.small)
+                short = true
+            } else {
+                pour(line, g, !long, mut v.long)
+                long = true
+            }
+        }
+        if long { long_turn(k.turns, v.long, mut v.room, mut v.front, mut v.next) }
+        if short {
+            if long {
+                short_turn(k.turns, v.small, mut v.room, mut v.front2, mut v.next2)
+                for i in 0..128u64 {
+                    v.front[i] += v.front2[i]
+                    v.next[i] += v.next2[i]
+                }
+            } else {
+                short_turn(k.turns, v.small, mut v.room, mut v.front, mut v.next)
+            }
+        }
+    } else {
+        for i in 0..128u64 {
+            v.front[i] = 0.0
+            v.next[i] = 0.0
+        }
+    }
+    join(k.turns, v.front, gain, v.back.view_of()[128 * o..128 * o + 128], v.back_gain[o], mut v.sound.items.slice_mut(at, at + 256))
+    for i in 0..128u64 { v.back[128 * o + i] = v.next[i] }
+    v.back_gain[o] = gain
+}
+
+/// Adds lines, or starts with them.
+@inline(never)
+@overflow(wrap)
+priv fn pour(line: [f32], g: f32, start: bool, mut into: [f32]) {
+    assert line.len() >= 256 && into.len() >= 256
+    if start { for i in 0..256u64 { into[i] = line[i] * g } } else { for i in 0..256u64 { into[i] = into[i] + line[i] * g } }
+}
+
+/// Forgets the sound before.
+pub fn Voice.reset(mut v: Voice) {
+    for i in 0..v.back_gain.len() { v.back_gain[i] = 0.0 }
+}

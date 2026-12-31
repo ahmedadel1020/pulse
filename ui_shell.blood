@@ -1,0 +1,408 @@
+/// Modern pure-black & crimson red cinema UI shell for Kineto over Blood's native `ui` package.
+namespace kineto
+
+pub fn render_shell(s: PlayerState, mut v: ui.View<Msg>) {
+    let theme = ui.tokens.Theme.Dark
+    let root_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0))
+    })
+    let bar_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x050505u32, 0.96))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x1f0a0bu32, 1.0))
+        pad: ui.Insets.xy(16.0, 8.0)
+    })
+    let dock_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x080808u32, 0.96))
+        radius: 12.0
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x280d0fu32, 1.0))
+        pad: ui.Insets.xy(16.0, 10.0)
+    })
+    let stage_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0))
+        radius: if s.fullscreen { 0.0 } else { 14.0 }
+        border_w: if s.fullscreen { 0.0 } else { 1.0 }
+        border: .Some(ui.Color.from_rgb(0x1c1c1cu32, 1.0))
+        pad: ui.Insets.all(if s.fullscreen { 10.0 } else { 22.0 })
+    })
+    let drawer_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x060606u32, 1.0))
+        radius: 14.0
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x240c0du32, 1.0))
+        pad: ui.Insets.all(14.0)
+    })
+    let dot_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xe50914u32, 1.0))
+        radius: 999.0
+    })
+    let brand_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        font: ui.Font { size_pt: 16.0 }
+    })
+    let title_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xfafafau32, 1.0))
+        font: ui.Font { size_pt: 18.0 }
+    })
+    let muted_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8c8c8cu32, 1.0))
+        font: ui.Font { size_pt: 12.0 }
+    })
+    let accent_text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xff2e3bu32, 1.0))
+        font: ui.Font { size_pt: 11.0 }
+    })
+    let sub_slot_style = v.style(ui.Style {
+        pad: ui.Insets.xy(16.0, 4.0)
+    })
+    let sub_text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        font: ui.Font { size_pt: 15.0 }
+    })
+    let red_pill = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xe50914u32, 1.0))
+        radius: 999.0
+        pad: ui.Insets.xy(9.0, 2.0)
+    })
+    let pill_text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
+        font: ui.Font { size_pt: 10.0 }
+    })
+    let btn_primary = ui.kit.ButtonStyle { kind: .Danger, size: .Md, radius: 999.0 }
+    let btn_secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 999.0 }
+    let btn_ghost = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, radius: 999.0 }
+    let tab_active = ui.kit.ButtonStyle { kind: .Danger, size: .Sm, radius: 999.0 }
+
+    let current_title = current_track_title(s)
+    let current_kind = current_track_kind(s)
+
+    v.col("root", ui.Box { style: root_bg, w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        // Slim modern header (re-appears on mouse move in fullscreen).
+        if !s.fullscreen || s.controls_visible {
+            v.row("topbar", ui.Box {
+                style: bar_bg
+                w: .Fill
+                gap: 12.0
+                align: .Center
+                justify: .SpaceBetween
+            }) { mut v =>
+                v.row("brand", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                    v.col("brand_dot", ui.Box { style: dot_style, w: .Fixed(8.0), h: .Fixed(8.0) }) { _v => }
+                    v.text("app_name", "PULSE", brand_style)
+                    v.col("kind_pill", ui.Box { style: red_pill, w: .Hug, align: .Center }) { mut v =>
+                        v.text("kind_txt", kind_badge_label(current_kind), pill_text)
+                    }
+                    v.text("now_title", current_title, muted_style)
+                }
+                v.row("top_actions", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "btn_open", "Open", btn_primary, theme, Msg.OpenFile)
+                    ui.kit.button(mut v, "btn_open_dir", "Folder", btn_secondary, theme, Msg.OpenFolder)
+                    ui.kit.button(mut v, "btn_load_sub", "Subs", btn_secondary, theme, Msg.OpenSubtitle)
+                    ui.kit.button(mut v, "btn_subs", if s.subtitles_enabled { "CC On" } else { "CC Off" }, btn_ghost, theme, Msg.ToggleSubtitles)
+                    ui.kit.button(mut v, "btn_drawer", if s.playlist_open { "Panel" } else { "Queue" }, btn_secondary, theme, Msg.TogglePlaylist)
+                    ui.kit.button(mut v, "btn_fs", if s.fullscreen { "Exit Full" } else { "Fullscreen" }, btn_secondary, theme, Msg.ToggleFullscreen)
+                }
+            }
+        }
+
+        // Cinema stage + collapsible side panel.
+        v.row("center", ui.Box {
+            w: .Fill
+            h: .Fill
+            gap: if s.fullscreen { 0.0 } else { 12.0 }
+            pad: ui.Insets.all(if s.fullscreen { 0.0 } else { 12.0 })
+            align: .Start
+        }) { mut v =>
+            v.col("stage", ui.Box {
+                style: stage_bg
+                w: .Fill
+                h: .Fill
+                gap: 14.0
+                align: .Center
+                justify: .SpaceBetween
+            }) { mut v =>
+                v.row("stage_meta", ui.Box { w: .Fill, gap: 14.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("stage_status", status_label(s.status), accent_text)
+                    v.text("stage_hint", s.status_message, muted_style)
+                }
+
+                match current_kind {
+                    .Audio => render_audio_visualizer(s, mut v, title_style, muted_style, current_title)
+                    .Video => render_video_stage(s, mut v, title_style, muted_style, current_title)
+                }
+
+                // Pure floating subtitle text (no background box).
+                v.col("subtitle_slot", ui.Box { w: .Fill, align: .Center, min_h: 34.0 }) { mut v =>
+                    if s.subtitles_enabled {
+                        if active_cue_text(s.subtitle_cues.view_of(), s.position_ms) is .Some(cue) {
+                            v.col("sub_pill", ui.Box { style: sub_slot_style, w: .Hug, align: .Center }) { mut v =>
+                                v.text("sub_text", cue, sub_text)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if s.playlist_open && !s.fullscreen {
+                v.col("drawer", ui.Box {
+                    style: drawer_bg
+                    w: .Fixed(316.0)
+                    h: .Fill
+                    gap: 10.0
+                }) { mut v =>
+                    v.row("drawer_tabs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        let q_kind = if s.drawer_tab == .Queue { tab_active } else { btn_ghost }
+                        let a_kind = if s.drawer_tab == .Adjust { tab_active } else { btn_ghost }
+                        let r_kind = if s.drawer_tab == .Recent { tab_active } else { btn_ghost }
+                        ui.kit.button(mut v, "tab_queue", "Queue", q_kind, theme, Msg.SelectTab(.Queue))
+                        ui.kit.button(mut v, "tab_adjust", "EQ & Color", a_kind, theme, Msg.SelectTab(.Adjust))
+                        ui.kit.button(mut v, "tab_recent", "Recent", r_kind, theme, Msg.SelectTab(.Recent))
+                    }
+                    ui.kit.divider_h(mut v, "drawer_div", theme)
+                    match s.drawer_tab {
+                        .Queue => render_queue_tab(s, mut v, theme, muted_style, btn_secondary, btn_ghost)
+                        .Adjust => render_adjust_tab(s, mut v, theme, muted_style, btn_secondary)
+                        .Recent => render_recent_tab(s, mut v, theme, muted_style, btn_ghost)
+                    }
+                }
+            }
+        }
+
+        // Sleek rounded bottom transport deck (auto-reveals over fullscreen on mouse move).
+        if !s.fullscreen || s.controls_visible {
+            v.col("transport_wrap", ui.Box {
+                w: .Fill
+                pad: ui.Insets.xy(if s.fullscreen { 24.0 } else { 12.0 }, 8.0)
+            }) { mut v =>
+                v.col("transport", ui.Box {
+                    style: dock_bg
+                    w: .Fill
+                    gap: 8.0
+                }) { mut v =>
+                    let max_dur = if s.duration_ms > 0 { s.duration_ms.to_f32() } else { 1.0 }
+                    let pos_f = s.position_ms.to_f32()
+                    v.row("seek_row", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                        v.text("pos_tc", format_timecode(s.position_ms), muted_style)
+                        ui.kit.slider(
+                            mut v,
+                            "seek_slider",
+                            "Seek",
+                            pos_f,
+                            ui.kit.SliderSpec { min: 0.0, max: max_dur, step: 1000.0, width: 800.0 },
+                            theme,
+                            { val => Msg.SeekMs(val.to_u64()) },
+                        )
+                        v.text("dur_tc", format_timecode(s.duration_ms), muted_style)
+                    }
+                    v.row("ctrl_row", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.row("transport_btns", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            ui.kit.button(mut v, "btn_prev", "Prev", btn_ghost, theme, Msg.PrevTrack)
+                            ui.kit.button(mut v, "btn_step_back", "-1f", btn_ghost, theme, Msg.StepFrame(-1))
+                            let play_label = if s.status == .Playing { "Pause" } else { "Play" }
+                            ui.kit.button(mut v, "btn_play", play_label, btn_primary, theme, Msg.TogglePlay)
+                            ui.kit.button(mut v, "btn_step_fwd", "+1f", btn_ghost, theme, Msg.StepFrame(1))
+                            ui.kit.button(mut v, "btn_next", "Next", btn_ghost, theme, Msg.NextTrack)
+                            ui.kit.button(mut v, "btn_stop", "Stop", btn_ghost, theme, Msg.Stop)
+                        }
+                        v.row("right_ctrls", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            ui.kit.button(mut v, "btn_speed", format_speed_label(s.speed), btn_secondary, theme, Msg.CycleSpeed)
+                            ui.kit.button(mut v, "btn_shuffle", if s.shuffle { "Shuf On" } else { "Shuffle" }, btn_ghost, theme, Msg.ToggleShuffle)
+                            ui.kit.button(mut v, "btn_repeat", repeat_label(s.repeat), btn_ghost, theme, Msg.CycleRepeat)
+                            ui.kit.button(mut v, "btn_mute", if s.muted { "Muted" } else { "Vol" }, btn_ghost, theme, Msg.ToggleMute)
+                            ui.kit.slider(
+                                mut v,
+                                "vol_slider",
+                                "Volume",
+                                if s.muted { 0.0 } else { s.volume },
+                                ui.kit.SliderSpec { min: 0.0, max: 1.0, step: 0.02, width: 108.0 },
+                                theme,
+                                { val => Msg.SetVolume(val) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn render_video_stage(s: PlayerState, mut v: ui.View<Msg>, title_style: ui.StyleId, muted_style: ui.StyleId, title: str) {
+    let frame_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x040404u32, 1.0))
+        radius: 12.0
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x22090au32, 1.0))
+        pad: ui.Insets.all(28.0)
+    })
+    v.col("video_frame", ui.Box {
+        style: frame_style
+        w: .Fixed(700.0)
+        h: .Fixed(360.0)
+        gap: 12.0
+        align: .Center
+        justify: .Center
+    }) { mut v =>
+        v.text("vid_title", title, title_style)
+        v.text("vid_sub", "Space Play/Pause   •   F / Esc Fullscreen   •   Left/Right Seek", muted_style)
+        v.text(
+            "vid_adj",
+            "Brightness ${format_pct(s.video_adjust.brightness)}   |   Contrast ${format_pct(s.video_adjust.contrast)}   |   Saturation ${format_pct(s.video_adjust.saturation)}",
+            muted_style,
+        )
+    }
+}
+
+priv fn render_audio_visualizer(s: PlayerState, mut v: ui.View<Msg>, title_style: ui.StyleId, muted_style: ui.StyleId, title: str) {
+    let bar_on = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xe50914u32, 0.96))
+        radius: 999.0
+    })
+    let bar_dim = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x330d10u32, 0.85))
+        radius: 999.0
+    })
+    v.col("audio_stage", ui.Box { w: .Fill, h: .Fixed(320.0), gap: 18.0, align: .Center, justify: .Center }) { mut v =>
+        v.text("aud_title", title, title_style)
+        v.text("aud_sub", "Pure-Blood FLAC / AC-3   •   WASAPI Audio", muted_style)
+        v.row("viz_bars", ui.Box { w: .Hug, h: .Fixed(150.0), gap: 8.0, align: .End }) { mut v =>
+            for i in 0..16u64 {
+                let raw = ((i * 37 + s.viz_phase * 19 + s.position_ms / 120) % 100) + 18
+                let h_px = if s.status == .Playing { raw.to_f32() } else { 22.0 + ((i % 4) * 8).to_f32() }
+                let st = if s.status == .Playing { bar_on } else { bar_dim }
+                v.col("bar_$i", ui.Box { style: st, w: .Fixed(14.0), h: .Fixed(h_px) }) { _v => }
+            }
+        }
+    }
+}
+
+priv fn render_queue_tab(
+    s: PlayerState,
+    mut v: ui.View<Msg>,
+    theme: ui.tokens.Theme,
+    muted_style: ui.StyleId,
+    btn_secondary: ui.kit.ButtonStyle,
+    btn_ghost: ui.kit.ButtonStyle,
+) {
+    let active_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x160506u32, 1.0))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0xe50914u32, 0.9))
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    let row_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0b0b0bu32, 1.0))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x1c1c1cu32, 1.0))
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    v.row("queue_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("q_count", "${s.queue.len()} items", muted_style)
+        ui.kit.button(mut v, "q_clear", "Clear", btn_ghost, theme, Msg.ClearQueue)
+    }
+    for i in 0..s.queue.len() {
+        let item = s.queue[i]
+        let is_active = s.current_index == .Some(i)
+        let st = if is_active { active_bg } else { row_bg }
+        v.col("q_item_$i", ui.Box { style: st, w: .Fill, gap: 4.0 }) { mut v =>
+            v.row("q_top_$i", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("q_title_$i", item.title, muted_style)
+                ui.kit.button(mut v, "q_play_$i", if is_active { "Now" } else { "Play" }, btn_secondary, theme, Msg.SelectTrack(i))
+            }
+            v.row("q_ops_$i", ui.Box { w: .Fill, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("q_dur_$i", "${item.kind}  •  ${format_timecode(item.duration_ms)}", muted_style)
+                v.row("q_mv_$i", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    ui.kit.button(mut v, "q_up_$i", "Up", btn_ghost, theme, Msg.MoveTrackUp(i))
+                    ui.kit.button(mut v, "q_rm_$i", "X", btn_ghost, theme, Msg.RemoveTrack(i))
+                }
+            }
+        }
+    }
+}
+
+priv fn render_adjust_tab(
+    s: PlayerState,
+    mut v: ui.View<Msg>,
+    theme: ui.tokens.Theme,
+    muted_style: ui.StyleId,
+    btn_secondary: ui.kit.ButtonStyle,
+) {
+    ui.kit.section_heading(mut v, "eq_hdr", "Audio Equalizer (dB)", theme)
+    ui.kit.slider(mut v, "eq_60", "60 Hz", s.eq.b60, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: 276.0 }, theme, { x => Msg.SetEq(0, x) })
+    ui.kit.slider(mut v, "eq_230", "230 Hz", s.eq.b230, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: 276.0 }, theme, { x => Msg.SetEq(1, x) })
+    ui.kit.slider(mut v, "eq_910", "910 Hz", s.eq.b910, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: 276.0 }, theme, { x => Msg.SetEq(2, x) })
+    ui.kit.slider(mut v, "eq_4k", "4 kHz", s.eq.b4k, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: 276.0 }, theme, { x => Msg.SetEq(3, x) })
+    ui.kit.slider(mut v, "eq_14k", "14 kHz", s.eq.b14k, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: 276.0 }, theme, { x => Msg.SetEq(4, x) })
+    ui.kit.divider_h(mut v, "adj_div", theme)
+    ui.kit.section_heading(mut v, "vid_hdr", "Video Color", theme)
+    ui.kit.slider(mut v, "vid_bri", "Brightness", s.video_adjust.brightness, ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width: 276.0 }, theme, { x => Msg.SetVideoParam(0, x) })
+    ui.kit.slider(mut v, "vid_con", "Contrast", s.video_adjust.contrast, ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width: 276.0 }, theme, { x => Msg.SetVideoParam(1, x) })
+    ui.kit.slider(mut v, "vid_sat", "Saturation", s.video_adjust.saturation, ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width: 276.0 }, theme, { x => Msg.SetVideoParam(2, x) })
+    ui.kit.button(mut v, "btn_reset_adj", "Reset EQ & Color", btn_secondary, theme, Msg.ResetAdjustments)
+    v.text("adj_note", "Settings, queue & resume auto-save to JSON", muted_style)
+}
+
+priv fn render_recent_tab(
+    s: PlayerState,
+    mut v: ui.View<Msg>,
+    theme: ui.tokens.Theme,
+    muted_style: ui.StyleId,
+    btn_ghost: ui.kit.ButtonStyle,
+) {
+    ui.kit.section_heading(mut v, "rec_hdr", "Recent Files", theme)
+    if s.recent.len() == 0 {
+        v.text("rec_empty", "No recent files yet.", muted_style)
+        return
+    }
+    for i in 0..s.recent.len() {
+        let p = s.recent[i]
+        let resume_ms = find_resume_ms(s.resume.view_of(), p)
+        v.row("rec_$i", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("rec_name_$i", file_title(p), muted_style)
+            ui.kit.button(mut v, "rec_btn_$i", format_timecode(resume_ms), btn_ghost, theme, Msg.Noop)
+        }
+    }
+}
+
+priv fn current_track_title(s: PlayerState) -> str {
+    let .Some(idx) = s.current_index else { return "No media loaded" }
+    if idx < s.queue.len() {
+        return s.queue[idx].title.clone()
+    }
+    "No media loaded"
+}
+
+priv fn current_track_kind(s: PlayerState) -> MediaKind {
+    let .Some(idx) = s.current_index else { return .Video }
+    if idx < s.queue.len() {
+        return parse_media_kind(s.queue[idx].kind)
+    }
+    .Video
+}
+
+priv fn kind_badge_label(kind: MediaKind) -> str {
+    match kind {
+        .Video => "VIDEO"
+        .Audio => "AUDIO"
+    }
+}
+
+priv fn status_label(st: PlaybackStatus) -> str {
+    match st {
+        .Stopped => "STOPPED"
+        .Playing => "PLAYING"
+        .Paused => "PAUSED"
+        .Buffering => "BUFFERING"
+    }
+}
+
+priv fn format_speed_label(speed: f32) -> str {
+    let pct = (speed * 100.0).to_u64()
+    "${pct / 100}.${format_two_digits(pct % 100)}x"
+}
+
+priv fn format_pct(v: f32) -> str {
+    "${(v * 100.0).to_u64()}%"
+}

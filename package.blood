@@ -1,0 +1,39 @@
+Package {
+    name: "kineto"
+    version: "0.1.0"
+    entry: "kineto.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "flac", source: .Blood }
+        Dep { name: "mp4", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "subs", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "mkv", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "loud", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "ac3", caps: [.Fs, .Stdio, .Env, .Scheduler] }
+        Dep { name: "hevc", caps: [.Fs, .Stdio, .Env, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["kineto_*"]
+        windows: Link {
+            c_sources: ["win/kineto_win.c"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+            libs: [
+                "mfplat"
+                "mf"
+                "mfuuid"
+                "mfreadwrite"
+                "evr"
+                "strmiids"
+                "ole32"
+                "propsys"
+                "comdlg32"
+                "shell32"
+                "user32"
+                "gdi32"
+                "uuid"
+            ]
+        }
+    }
+}

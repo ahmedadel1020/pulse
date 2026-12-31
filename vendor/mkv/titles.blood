@@ -1,0 +1,118 @@
+/// Titles of Matroska and WebM as files with subtitles have them (RFC 9559 and "Matroska Media Container Codec
+/// Specifications", "Subtitle Codecs").
+namespace mkv
+
+/// Ticks on the clock of the file as nanoseconds.
+pub fn nanos(t: i64, tick: u64) -> i64 fails { mp4.Bad } {
+    let x = mp4.scale_signed(t, tick, 1)?
+    if x >= subs.MOST_TIME || x <= - subs.MOST_TIME { fail mp4.Bad { why: "a time in the file is more than 100,000 hours" } }
+    x
+}
+
+/// The titles of track `index` as they would be in a file. `start` is when the film begins on the clock of the file, in
+/// nanoseconds; the titles count from there. They are used up.
+pub fn File.script(mut f: File, index: u64, start: i64) -> subs.Script fails { mp4.Bad } {
+    let id = f.tracks[index].codec_id.clone()
+    let words = std.mem.take(mut f.tracks[index].titles)
+    let head = f.head.view_range(f.tracks[index].settings.at, f.tracks[index].settings.at + f.tracks[index].settings.len)
+    let ass = id == "S_TEXT/ASS" || id == "S_ASS" || id == "S_TEXT/SSA" || id == "S_SSA"
+    let web = id == "S_TEXT/WEBVTT"
+    let old_web = id.starts_with("D_WEBVTT/")
+    let s = if ass { subs.read_ass(as_text(head))? } else if web || old_web {
+        let x = subs.trim_lines(as_text(head))
+        subs.Script { format: .Vtt, head: if x.starts_with("WEBVTT") { x } else { "WEBVTT" } }
+    } else { subs.Script { format: .Srt } }
+    if ass {
+        s.format = if id.ends_with("SSA") { .Ssa } else { .Ass }
+        s.cues.retain { c => c.silent }
+    }
+    // Lines that are comments stay in the header there, with the times of the file that the track was made from.
+    let comments = std.mem.take(mut s.cues)
+    // The place of a line in the file that the track was made from.
+    let order: Vec<u64> = []
+    let guessed: u64 = 0
+    let foreign: u64 = 0
+    let n = words.len()
+    for i in 0..n {
+        let from = nanos(words[i].time, f.tick)?
+        let c = subs.Cue { from }
+        if words[i].length is .Some(x) { c.to = from + nanos(x.to_i64(), f.tick)? } else {
+            // Without a length a title is shown until the next one.
+            guessed += 1
+            c.to = from + 5000 * subs.MS
+            for k in i + 1..std.num.min(n, i + 100) {
+                if words[k].time > words[i].time {
+                    c.to = nanos(words[k].time, f.tick)?
+                    break
+                }
+            }
+        }
+        let text = if std.bytes.is_valid_utf8(words[i].text) { as_text(words[i].text) } else {
+            foreign += 1
+            as_text(words[i].text)
+        }
+        if ass {
+            let b: [u8] = text
+            let comma = std.bytes.find_byte(b, 0, b.len(), ',')
+            let k: u64 = 0
+            order.push(if subs.digits(b[0..comma], mut k) is .Some(v) { v.0 } else { i })
+            // Layer, Style, Name, MarginL, MarginR, MarginV, Effect: seven fields, then the text.
+            let at = std.num.min(comma + 1, b.len())
+            let begin = at
+            for j in 0..7u64 {
+                let e = std.bytes.find_byte(b, at, b.len(), ',')
+                if j == 6 { c.settings = subs.text_of(b[begin..e]) }
+                at = std.num.min(e + 1, b.len())
+            }
+            c.text = subs.text_of(b[at..])
+        } else if old_web {
+            let b: [u8] = text
+            let first = subs.line_end(b, 0)
+            let second = subs.line_end(b, std.num.min(first + 1, b.len()))
+            c.id = subs.one_line(b[0..first])
+            c.settings = subs.one_line(b[std.num.min(first + 1, second)..second])
+            c.text = subs.trim_ends(b[std.num.min(second + 1, b.len())..])
+        } else if web {
+            let more = as_text(words[i].more)
+            let b: [u8] = more
+            let first = subs.line_end(b, 0)
+            let second = subs.line_end(b, std.num.min(first + 1, b.len()))
+            c.settings = subs.one_line(b[0..first])
+            c.id = subs.one_line(b[std.num.min(first + 1, second)..second])
+            c.notes = subs.trim_lines(b[std.num.min(second + 1, b.len())..])
+            // Times inside the text count from the beginning of the title.
+            let y = subs.trim_ends(text)
+            c.text = if subs.has_stamps(y) { subs.move_stamps(y, 1, 1, from)? } else { y }
+        } else { c.text = subs.trim_lines(text) }
+        s.cues.push(move c)
+    }
+    if ass { sort_by_order(mut s, order) } else { s.sort() }
+    s.shift(1, 1, - start)?
+    if !comments.is_empty() {
+        comments.append_move(std.mem.take(mut s.cues))
+        s.cues = move comments
+    }
+    if guessed > 0 { s.notes.push("${subs.titles(guessed)} without a length; shown until the next one, at most 5 seconds at the end") }
+    if foreign > 0 { s.notes.push("${subs.titles(foreign)} not in UTF-8; read as Windows-1252") }
+    s
+}
+
+/// Puts lines of ASS in the order that they had in their file.
+fn sort_by_order(mut s: subs.Script, order: Vec<u64>) {
+    let sorted = true
+    for i in 1..std.num.max(order.len(), 1) { if order[i] < order[i - 1] { sorted = false } }
+    if sorted { return }
+    let places = [i for i in 0..order.len()]
+    places.sort_by { a, b => if order[a] == order[b] { a.cmp(b) } else { order[a].cmp(order[b]) } }
+    let out: Vec<subs.Cue> = Vec.with_capacity(s.cues.len())
+    for i in places { out.push(std.mem.take(mut s.cues[i])) }
+    s.cues = move out
+}
+
+/// Text of a block with LF as every line end. It should be UTF-8; what is not is read as Windows-1252.
+fn as_text(b: [u8]) -> str {
+    let end = b.len()
+    // Some programs end the text with a zero.
+    while end > 0 && b[end - 1] == 0 { end -= 1 }
+    subs.from_utf8(b[0..end]) catch { mp4.Bad { .. } => subs.from_bytes(b[0..end], .Windows1252) }
+}

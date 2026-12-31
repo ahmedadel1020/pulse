@@ -1,0 +1,75 @@
+/// What the bbmkv command does. `main` is in the package `mkv.cli`, which may start threads and call the
+/// Linux kernel; packages that use `mkv` need not allow that.
+namespace mkv.tool
+
+pub const USAGE: str = """
+    bbmkv probe FILE [--packets]
+    bbmkv mp4 FILE -o OUT.mp4
+    bbmkv mp4 FILE --sound aac [--sound-bitrate 128k] -o OUT.mp4     # sound in Vorbis becomes AAC
+    """
+
+/// Runs one command line and returns the exit status: 0 done, 1 refused, 2 wrong use.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, mp4.Blocks } {
+    try {
+        command(args)?
+        0
+    } catch {
+        Usage {} => {
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        }
+        mp4.Bad { why } => {
+            std.sys.Stdio.eprintln("bbmkv: $why")
+            1
+        }
+        std.sys.IoError { kind: .BrokenPipe, .. } => 1,
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("bbmkv: $path: $kind")
+            1
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Usage {}
+
+priv fn command(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, mp4.Blocks } fails { Usage, mp4.Bad, std.sys.IoError } {
+    if args.len() < 2 || (args[0] != "probe" && args[0] != "mp4") { fail Usage {} }
+    let probe = args[0] == "probe"
+    let packets = false
+    let file: Option<u64> = .None
+    let out: Option<u64> = .None
+    let i: u64 = 1
+    while i < args.len() {
+        if probe && args[i] == "--packets" {
+            packets = true
+        } else if !probe && args[i] == "-o" && i + 1 < args.len() {
+            i += 1
+            out = .Some(i)
+        } else if args[i].starts_with("-") || file is .Some(_) {
+            fail Usage {}
+        } else {
+            file = .Some(i)
+        }
+        i += 1
+    }
+    let .Some(k) = file else { fail Usage {} }
+    let fd = std.sys.Fs.open(args[k], .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if probe {
+        let f = mkv.File.read(fd, .All)?
+        for x in mkv.what_is_wrong(f) { std.sys.Stdio.eprintln(x) }
+        mkv.print_probe(mut f, packets)?
+        return
+    }
+    let .Some(o) = out else { fail Usage {} }
+    let input = mp4.Input.of(args[k], fd)?
+    // Writing over the file that is read would destroy it, also through the name used while writing.
+    if input.is_at(args[o]) || input.is_at("${args[o]}.part") {
+        fail mp4.Bad { why: "writing ${args[o]} would destroy the input file" }
+    }
+    let f = mkv.File.read(fd, .Convertible)?
+    let new = mkv.convert(mut f)?
+    mp4.write_file_wide([move input, mp4.Input.held(std.mem.take(mut new.held))], new.movie, std.mem.take(mut new.takes), mp4.Look { timescale: new.timescale, titles: true }, args[o])?
+    for x in new.notes { std.sys.Stdio.eprintln(x) }
+}

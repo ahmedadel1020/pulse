@@ -1,0 +1,52 @@
+/// Tables that are worked out once and are the same for all threads.
+namespace ac3
+
+/// How many random numbers there are; every channel and block starts somewhere else in them.
+const NOISE: u64 = 16384
+
+pub struct Keys {
+    pub turns: Turns
+    pub check: Check
+    /// 2^-e for the exponents 0 to 24, and 0 up to 31.
+    scale: [f32; 32]
+    /// The values of mantissas that share a word.
+    shared: Vec<f32>
+    /// The second transform of E.2.4.5: value `j` of block `m` at 6 m + j.
+    cosine: [f32; 36]
+    /// Even noise from -1 to 1.
+    noise: Vec<f32>
+    /// dynrng and compr as factors (6.7.2.2, 6.7.3.2).
+    gain: Vec<f32>, heavy: Vec<f32>
+}
+
+/// A step of a small random generator (Marsaglia, "Xorshift RNGs", 2003).
+@inline(always)
+@overflow(wrap)
+fn stir(mut x: u32) -> u32 {
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    x
+}
+
+pub fn Keys.new() -> Keys {
+    let k = Keys { turns: Turns.new(), check: Check.new(), scale: [0.0; 32], shared: shared_values(), cosine: [0.0; 36], noise: [], gain: [], heavy: [] }
+    let x: f32 = 1.0
+    for e in 0..25u64 {
+        k.scale[e] = x
+        x = x * 0.5
+    }
+    for m in 0..6u64 {
+        for j in 0..6u64 { k.cosine[6 * m + j] = if j == 0 { 1.0 } else { (std.f64.cos((j * (2 * m + 1)).to_f64() * std.f64.PI / 12.0) * std.f64.sqrt(2.0)).to_f32() } }
+    }
+    let r: u32 = 0x2545F491
+    for _ in 0..NOISE + 256 { k.noise.push(stir(mut r).to_i32().to_f32() * 0.0000000004656612873077392578125) }
+    for w in 0..256u64 {
+        // The first three bits are a signed number, the other five stand behind a leading one.
+        let up = (w >> 5).to_f64() - (if w >= 128 { 8.0 } else { 0.0 }) + 1.0
+        k.gain.push((std.f64.pow(2.0, up) * (32 + (w & 31)).to_f64() / 64.0).to_f32())
+        let far = (w >> 4).to_f64() - (if w >= 128 { 16.0 } else { 0.0 }) + 1.0
+        k.heavy.push((std.f64.pow(2.0, far) * (16 + (w & 15)).to_f64() / 32.0).to_f32())
+    }
+    k
+}

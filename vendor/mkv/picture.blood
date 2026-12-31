@@ -1,0 +1,236 @@
+namespace mkv
+
+/// The sample entry of a picture track, or the reason why there is none. `seconds` is how long it is shown.
+fn picture_entry(t: Track, d: [u8], seconds: f64) -> Vec<u8> fails { mp4.Bad } {
+    if t.width == 0 || t.height == 0 { fail mp4.Bad { why: "the file does not say how large it is" } }
+    let s = d[t.settings.at..t.settings.at + t.settings.len]
+    let out = std.bytes.Bytes.new()
+    match t.codec {
+        .H264 => {
+            // ISO/IEC 14496-15: Matroska has the same settings, and the same form of packets.
+            if s.len() < 7 || s[0] != 1 { fail mp4.Bad { why: "it has no decoder settings" } }
+            begin_entry(mut out, t, "avc1")
+            put_box(mut out, "avcC", s)
+        }
+        .Hevc => {
+            if s.len() < 23 { fail mp4.Bad { why: "it has no decoder settings" } }
+            begin_entry(mut out, t, if t.inside { "hev1" } else { "hvc1" })
+            put_box(mut out, "hvcC", if t.inside { s.to_vec() } else { complete(s) })
+        }
+        .Av1 => {
+            // "AV1 Codec ISO Media File Format Binding", section 2.3.
+            if s.len() < 4 || s[0] != 0x81 { fail mp4.Bad { why: "it has no decoder settings" } }
+            begin_entry(mut out, t, "av01")
+            put_box(mut out, "av1C", s)
+        }
+        .Vp9 => {
+            begin_entry(mut out, t, "vp09")
+            put_box(mut out, "vpcC", vp9_settings(t, s, seconds)?)
+        }
+        _ => fail mp4.Bad { why: "there is no rule for it" },
+    }
+    put_look(mut out, t)
+    if t.dolby != 0 && t.codec != .Vp9 {
+        put_box(mut out, mp4.tag_text(t.dolby), d[t.dolby_settings.at..t.dolby_settings.at + t.dolby_settings.len])
+    }
+    out.put_u32_be(0, out.len().to_u32())
+    out.into_vec()
+}
+
+fn put_box(mut out: std.bytes.Bytes, kind: str, body: [u8]) {
+    out.push_u32_be((8 + body.len()).to_u32())
+    out.push_u32_be(mp4.tag(kind))
+    out.push_bytes(body)
+}
+
+/// The fields that all picture entries share (ISO/IEC 14496-12). The size is filled in at the end.
+fn begin_entry(mut out: std.bytes.Bytes, t: Track, kind: str) {
+    out.push_u32_be(0)
+    out.push_u32_be(mp4.tag(kind))
+    out.push_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x01")
+    out.push_bytes([0u8; 16])
+    out.push_u16_be(t.width.to_u16())
+    out.push_u16_be(t.height.to_u16())
+    // 72 dots per inch, and one picture in a packet.
+    out.push_u32_be(0x48_0000)
+    out.push_u32_be(0x48_0000)
+    out.push_u32_be(0)
+    out.push_u16_be(1)
+    out.push_bytes([0u8; 32])
+    out.push_u16_be(24)
+    out.push_u16_be(65535)
+}
+
+/// HEVC settings that say that no packet brings its own, which "hvc1" asks for (ISO/IEC 14496-15). The
+/// packets were searched for them.
+fn complete(s: [u8]) -> Vec<u8> {
+    let out = s.to_vec()
+    let at: u64 = 23
+    for _ in 0..s[22].to_u64() {
+        if out.len() - at < 3 { break }
+        let kind = out[at] & 63
+        if kind >= 32 && kind <= 34 { std.bytes.set_byte(mut out, at, kind | 128) }
+        let count = std.bytes.load_u16_be(out, at + 1).to_u64()
+        at += 3
+        for _ in 0..count {
+            if out.len() - at < 2 { return out }
+            let len = std.bytes.load_u16_be(out, at).to_u64()
+            if len > out.len() - at - 2 { return out }
+            at += 2 + len
+        }
+    }
+    out
+}
+
+/// The highest VP9 level's limits: samples in a second, samples in a picture, thousands of bits in a
+/// second (webmproject.org, "VP9 Levels and Decoder Testing").
+const LEVELS: [(u64, u64, u64, u64); 14] = [
+    (10, 829440, 36864, 200), (11, 2764800, 73728, 800), (20, 4608000, 122880, 1800), (21, 9216000, 245760, 3600),
+    (30, 20736000, 552960, 7200), (31, 36864000, 983040, 12000), (40, 83558400, 2228224, 18000),
+    (41, 160432128, 2228224, 30000), (50, 311951360, 8912896, 60000), (51, 588251136, 8912896, 120000),
+    (52, 1176502272, 8912896, 180000), (60, 1176502272, 35651584, 180000), (61, 2353004544, 35651584, 240000),
+    (62, 4706009088, 35651584, 480000),
+]
+
+/// The vpcC box ("VP Codec ISO Media File Format Binding"). WebM files rarely have settings, so most of it
+/// comes from the header of the first keyframe (VP9 bitstream, section 6.2).
+fn vp9_settings(t: Track, s: [u8], seconds: f64) -> Vec<u8> fails { mp4.Bad } {
+    let d = t.start.view_of()
+    if d.is_empty() { fail mp4.Bad { why: "it has no keyframe, which would describe it" } }
+    let at: u64 = 0
+    let marker = bits(d, mut at, 2)
+    let low = bits(d, mut at, 1)
+    let profile = low + 2 * bits(d, mut at, 1)
+    if profile == 3 { at += 1 }
+    // No repeated picture, a keyframe; then two flags and the start code.
+    let plain = bits(d, mut at, 2)
+    at += 2
+    if marker != 2 || plain != 0 || bits(d, mut at, 24) != 0x498342 { fail mp4.Bad { why: "its first keyframe is damaged" } }
+    let depth: u64 = 8
+    if profile >= 2 { depth = if bits(d, mut at, 1) == 1 { 12 } else { 10 } }
+    let space = bits(d, mut at, 3)
+    let full: u64 = 1
+    // 1 is 4:2:0 with the colour at the place of the first brightness sample, 2 is 4:2:2, 3 is 4:4:4.
+    let layout: u64 = 3
+    if space != 7 {
+        full = bits(d, mut at, 1)
+        layout = 1
+        if profile & 1 == 1 {
+            let across = bits(d, mut at, 1)
+            let down = bits(d, mut at, 1)
+            if across == 0 && down == 1 { fail mp4.Bad { why: "it is 4:4:0, for which there is no published form in MP4" } }
+            layout = if across == 1 { 2 } else { 3 }
+        }
+    }
+    let level: u64 = 0
+    // WebM settings are a list of number, length and value.
+    let x: u64 = 0
+    while s.len() - x >= 3 && s[x + 1] == 1 {
+        if s[x] == 2 { level = s[x + 2].to_u64() }
+        if s[x] == 4 && layout == 1 && s[x + 2] == 0 { layout = 0 }
+        x += 3
+    }
+    if level == 0 { level = vp9_level(t, seconds) }
+    let c = t.colour
+    let matrix = c.matrix
+    if matrix == 2 { matrix = [2u64, 5, 1, 6, 7, 9, 2, 0][space] }
+    if matrix == 0 && layout != 3 { matrix = 2 }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0x100_0000)
+    out.push_byte(profile.to_u8())
+    out.push_byte(level.to_u8())
+    out.push_byte(((depth << 4) | (layout << 1) | full).to_u8())
+    out.push_byte(c.primaries.to_u8())
+    out.push_byte(c.transfer.to_u8())
+    out.push_byte(matrix.to_u8())
+    out.push_u16_be(0)
+    out.into_vec()
+}
+
+/// The lowest level whose limits the track keeps, or zero.
+fn vp9_level(t: Track, seconds: f64) -> u64 {
+    if !(seconds > 0.0) { return 0 }
+    let total: u64 = 0
+    for p in t.packets { total += p.size.to_u64() }
+    let area = t.width * t.height
+    let samples = (area * t.packets.len()).to_f64() / seconds
+    let speed = total.to_f64() * 8.0 / 1000.0 / seconds
+    for x in LEVELS {
+        if samples <= x.1.to_f64() && area <= x.2 && speed <= x.3.to_f64() { return x.0 }
+    }
+    0
+}
+
+/// The size of one shown pixel, across and down.
+fn pixel(t: Track) -> (u64, u64) {
+    let w = t.width - t.crop[0] - t.crop[1]
+    let h = t.height - t.crop[2] - t.crop[3]
+    // The unit is pixels, or only the relation of the sides; centimetres and inches give the relation too.
+    if t.unit > 3 || t.shown_width == 0 || t.shown_height == 0 || t.shown_width > 0xFFFF_FFFF || t.shown_height > 0xFFFF_FFFF { return (1, 1) }
+    let a = t.shown_width * h
+    let b = t.shown_height * w
+    let g = gcd(a, b)
+    if a / g > std.u32.MAX_U64 || b / g > std.u32.MAX_U64 { return (1, 1) }
+    (a / g, b / g)
+}
+
+/// Boxes for the shape of the pixels, the part that is shown, colours and light.
+fn put_look(mut out: std.bytes.Bytes, t: Track) {
+    let (across, down) = pixel(t)
+    if t.crop[0] + t.crop[1] + t.crop[2] + t.crop[3] > 0 {
+        // The middle of the shown part counts from the middle of the picture, in halves.
+        let x = t.crop[0].to_i64() - t.crop[1].to_i64()
+        let y = t.crop[2].to_i64() - t.crop[3].to_i64()
+        let body = std.bytes.Bytes.new()
+        for v in [(t.width - t.crop[0] - t.crop[1]).to_i64(), 1, (t.height - t.crop[2] - t.crop[3]).to_i64(), 1, x, 2, y, 2] {
+            body.push_u32_be((v & 0xFFFF_FFFF).to_u32())
+        }
+        put_box(mut out, "clap", body)
+    }
+    if across != down {
+        out.push_u32_be(16)
+        out.push_u32_be(mp4.tag("pasp"))
+        out.push_u32_be(across.to_u32())
+        out.push_u32_be(down.to_u32())
+    }
+    let c = t.colour
+    if c.matrix != 2 || c.transfer != 2 || c.primaries != 2 || c.range == 2 {
+        out.push_u32_be(19)
+        out.push_u32_be(mp4.tag("colr"))
+        out.push_u32_be(mp4.tag("nclx"))
+        out.push_u16_be(c.primaries.to_u16())
+        out.push_u16_be(c.transfer.to_u16())
+        out.push_u16_be(c.matrix.to_u16())
+        out.push_byte(if c.range == 2 { 128 } else { 0 })
+    }
+    let vp9 = t.codec == .Vp9
+    if c.mastering[8] > 0.0 && c.mastering[0] > 0.0 {
+        let m = c.mastering
+        let body = std.bytes.Bytes.new()
+        if vp9 {
+            // Red, green, blue, white, as parts of 65536; light as parts of 256 and 16384.
+            body.push_u32_be(0)
+            for i in 0..8u64 { body.push_u16_be(part(m[i], 65536.0, 65535.0).to_u16()) }
+            body.push_u32_be(part(m[8], 256.0, 4294967295.0))
+            body.push_u32_be(part(m[9], 16384.0, 4294967295.0))
+        } else {
+            // Green, blue, red, white, as parts of 50000; light as parts of 10000 (ISO/IEC 14496-12).
+            for i in [2u64, 3, 4, 5, 0, 1, 6, 7] { body.push_u16_be(part(m[i], 50000.0, 65535.0).to_u16()) }
+            body.push_u32_be(part(m[8], 10000.0, 4294967295.0))
+            body.push_u32_be(part(m[9], 10000.0, 4294967295.0))
+        }
+        put_box(mut out, if vp9 { "SmDm" } else { "mdcv" }, body)
+    }
+    if c.max_cll > 0 || c.max_fall > 0 {
+        let body = std.bytes.Bytes.new()
+        if vp9 { body.push_u32_be(0) }
+        body.push_u16_be(c.max_cll.to_u16())
+        body.push_u16_be(c.max_fall.to_u16())
+        put_box(mut out, if vp9 { "CoLL" } else { "clli" }, body)
+    }
+}
+
+fn part(x: f64, by: f64, most: f64) -> u32 {
+    let y = std.f64.round(x * by)
+    if y < 0.0 { 0 } else if y > most { most.to_u32() } else { y.to_u32() }
+}

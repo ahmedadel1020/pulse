@@ -1,0 +1,63 @@
+/// Reading bits, and the check word of a frame.
+namespace ac3
+
+/// Bytes that must follow the last frame in a buffer, so that a word can always be loaded whole.
+pub const SLACK: u64 = 16
+
+/// A place in a buffer, in bits. Reading behind `end` gives what stands there, or the last bytes again; whoever reads compares the
+/// two when a part is done.
+pub struct Reader { at: u64, end: u64 }
+
+/// The next 57 bits or more, at the top of the word.
+@inline(always)
+pub fn peek(d: [u8], at: u64) -> u64 {
+    let i = at >> 3
+    let last = d.len() - 8
+    std.bytes.load_u64_be(d, if i < last { i } else { last }) << (at & 7).to_u32()
+}
+
+/// The next `n` bits, 1 to 57.
+@inline(always)
+pub fn take(d: [u8], mut r: Reader, n: u64) -> u64 {
+    let v = peek(d, r.at) >> (64 - n).to_u32()
+    r.at += n
+    v
+}
+
+@inline(always)
+pub fn flag(d: [u8], mut r: Reader) -> bool { take(d, mut r, 1) == 1 }
+
+/// Remainders by x^16 + x^15 + x^2 + 1 (6.10.1): of a byte with 0 to 7 zero bytes behind it.
+pub struct Check { part: Vec<u16> }
+
+pub fn Check.new() -> Check {
+    let c = Check { part: [] }
+    for b in 0..256u64 {
+        let v = b << 8
+        for _ in 0..8u64 { v = if v & 0x8000 != 0 { (v << 1) ^ 0x18005 } else { v << 1 } }
+        c.part.push(v.to_u16())
+    }
+    for i in 256..2048u64 {
+        let v = c.part[i - 256].to_u64()
+        c.part.push((c.part[v >> 8] ^ ((v & 255) << 8).to_u16()))
+    }
+    c
+}
+
+/// The remainder of `b`: zero for a frame without its sync word, if nothing in it is wrong.
+pub fn Check.of(c: Check, b: [u8]) -> u64 {
+    let t = c.part.view_of()
+    let v: u64 = 0
+    let i: u64 = 0
+    while i + 8 <= b.len() {
+        let x = std.bytes.load_u64_be(b, i) ^ (v << 48)
+        v = (t[1792 + (x >> 56)] ^ t[1536 + (x >> 48 & 255)] ^ t[1280 + (x >> 40 & 255)] ^ t[1024 + (x >> 32 & 255)]
+            ^ t[768 + (x >> 24 & 255)] ^ t[512 + (x >> 16 & 255)] ^ t[256 + (x >> 8 & 255)] ^ t[x & 255]).to_u64()
+        i += 8
+    }
+    while i < b.len() {
+        v = ((v << 8) & 0xFFFF) ^ t[(v >> 8) ^ b[i].to_u64()].to_u64()
+        i += 1
+    }
+    v
+}

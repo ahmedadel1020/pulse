@@ -1,0 +1,427 @@
+/// WebVTT, after the document of the W3C (https://www.w3.org/TR/webvtt1/), sections 4 and 6.
+namespace subs
+
+/// Whether a file is WebVTT: the word stands at the very beginning, alone or before a blank.
+pub fn is_vtt(text: str) -> bool {
+    let b: [u8] = text
+    text.starts_with("WEBVTT") && (b.len() == 6 || b[6] == ' ' || b[6] == '\t' || b[6] == 10)
+}
+
+/// Reads a file ("WebVTT parser algorithm", 6.1). Other blocks than titles are kept as they are.
+pub fn read_vtt(text: str) -> Script fails { mp4.Bad } {
+    if !is_vtt(text) { fail mp4.Bad { why: "the text does not begin with WEBVTT" } }
+    let b: [u8] = text
+    let s = Script { format: .Vtt }
+    let at: u64 = std.num.min(line_end(b, 0) + 1, b.len())
+    // The lines of the header go up to the first empty one. If times stand there, the title begins with them.
+    while at < b.len() && b[at] != 10 {
+        let end = line_end(b, at)
+        if has_arrow(b[at..end]) { break }
+        at = std.num.min(end + 1, b.len())
+    }
+    // Where the blocks begin that no title has taken yet.
+    let kept: u64 = 0
+    while at < b.len() {
+        if b[at] == 10 {
+            at += 1
+            continue
+        }
+        // A block: times in its first line, or in its second behind an identifier.
+        let first = at
+        let end = line_end(b, at)
+        let id = ""
+        if !has_arrow(b[at..end]) && end + 1 < b.len() {
+            let second = line_end(b, end + 1)
+            if has_arrow(b[end + 1..second]) {
+                id = text_of(b[at..end])
+                at = end + 1
+                end = second
+            }
+        }
+        let times = vtt_times(b[at..end])
+        let arrow = has_arrow(b[at..end])
+        // The text goes to an empty line, or to one with an arrow, which begins another block.
+        let x = std.num.min(end + 1, b.len())
+        let body = x
+        let last = body
+        while x < b.len() && b[x] != 10 {
+            let stop = line_end(b, x)
+            if has_arrow(b[x..stop]) { break }
+            last = stop
+            x = std.num.min(stop + 1, b.len())
+        }
+        if !arrow {
+            // No title: it stays with what is kept. The first line was passed, so the walk goes on.
+            at = x
+            continue
+        }
+        if times is .Some(t) {
+            let before = trim_lines(b[kept..first])
+            let c = Cue { from: t.from, to: t.to, text: text_of(b[body..std.num.max(last, body)]), id: move id, settings: text_of(trim_blank(b[at + t.rest..end])) }
+            check_room(s.cues.len())?
+            if s.cues.is_empty() { s.head = move before } else { c.notes = move before }
+            s.cues.push(move c)
+        } else { s.notes.push("a title has times that cannot be read and is left out: ${text_of(b[at..std.num.min(end, at + 80)])}") }
+        if s.notes.len() > 100 { fail mp4.Bad { why: "more than 100 titles have times that cannot be read" } }
+        kept = x
+        at = x
+    }
+    let left = trim_lines(b[std.num.min(kept, b.len())..])
+    if s.cues.is_empty() { s.head = if kept == 0 { left } else { "WEBVTT" } } else { s.tail = move left }
+    if !s.head.starts_with("WEBVTT") { s.head = "WEBVTT" }
+    s
+}
+
+fn has_arrow(b: [u8]) -> bool { std.bytes.find(b, 0, b.len(), "-->") < b.len() }
+
+fn trim_blank(b: [u8]) -> [u8] {
+    let from: u64 = 0
+    let to = b.len()
+    while from < to && is_blank(b[from]) { from += 1 }
+    while to > from && is_blank(b[to - 1]) { to -= 1 }
+    b[from..to]
+}
+
+@derive(Copy)
+struct VttTimes { from: i64, to: i64, rest: u64 }
+
+fn vtt_times(b: [u8]) -> Option<VttTimes> {
+    let at: u64 = 0
+    skip_blank(b, mut at)
+    let from = vtt_stamp(b, mut at)?
+    skip_blank(b, mut at)
+    if b.len() - at < 3 || b[at] != '-' || b[at + 1] != '-' || b[at + 2] != '>' { return .None }
+    at += 3
+    skip_blank(b, mut at)
+    let to = vtt_stamp(b, mut at)?
+    .Some(VttTimes { from, to, rest: at })
+}
+
+/// A time ("collect a WebVTT timestamp", 6.3): hours are left out if there are none; minutes and seconds have two
+/// digits, thousandths three.
+fn vtt_stamp(b: [u8], mut at: u64) -> Option<i64> {
+    let a = digits(b, mut at)?
+    if at >= b.len() || b[at] != ':' { return .None }
+    at += 1
+    let m = digits(b, mut at)?
+    if m.1 != 2 { return .None }
+    let (h, min, sec) = (0u64, a.0, m.0)
+    if a.1 != 2 || a.0 > 59 || (at < b.len() && b[at] == ':') {
+        if at >= b.len() || b[at] != ':' { return .None }
+        at += 1
+        let x = digits(b, mut at)?
+        if x.1 != 2 { return .None }
+        h = a.0
+        min = m.0
+        sec = x.0
+    }
+    if at >= b.len() || b[at] != '.' { return .None }
+    at += 1
+    let ms = digits(b, mut at)?
+    if ms.1 != 3 || min > 59 || sec > 59 || h > 100_000 { return .None }
+    .Some((((h * 60 + min) * 60 + sec) * 1000 + ms.0).to_i64() * MS)
+}
+
+/// Writes a file in WebVTT.
+pub fn write_vtt(s: Script) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(if s.head.is_empty() { "WEBVTT" } else { s.head })
+    out.push_byte(10)
+    for c in s.cues {
+        out.push_byte(10)
+        if !c.notes.is_empty() {
+            out.push_str(c.notes)
+            out.push_str("\n\n")
+        }
+        if !c.id.is_empty() {
+            out.push_str(c.id)
+            out.push_byte(10)
+        }
+        put_stamp(mut out, c.from, '.')
+        out.push_str(" --> ")
+        put_stamp(mut out, c.to, '.')
+        if !c.settings.is_empty() {
+            out.push_byte(' ')
+            out.push_str(c.settings)
+        }
+        out.push_byte(10)
+        if !c.text.is_empty() {
+            out.push_str(c.text)
+            out.push_byte(10)
+        }
+    }
+    if !s.tail.is_empty() {
+        out.push_byte(10)
+        out.push_str(s.tail)
+        out.push_byte(10)
+    }
+    out
+}
+
+/// The times inside a title, such as <00:00:05.000>, changed as in [[Script.shift]].
+fn move_stamps(text: str, top: u64, by: u64, add: i64) -> str fails { mp4.Bad } {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let closing = Finder { sign: '>' }
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '<' && i + 1 < b.len() && is_digit(b[i + 1]) {
+            if next_sign(mut closing, b, i) is .Some(e) {
+                let k: u64 = 0
+                let inside = trim_blank(b[i + 1..e])
+                if vtt_stamp(inside, mut k) is .Some(t) {
+                    if k == inside.len() {
+                        out.push_byte('<')
+                        put_stamp(mut out, moved(t, top, by, add)?, '.')
+                        out.push_byte('>')
+                        i = e + 1
+                        continue
+                    }
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The characters that WebVTT writes with names, as far as subtitles use them.
+const ENTITIES: [(str, u32); 14] = [
+    ("amp", 38), ("lt", 60), ("gt", 62), ("nbsp", 0xA0), ("lrm", 0x200E), ("rlm", 0x200F), ("quot", 34), ("apos", 39), ("hellip", 0x2026),
+    ("ndash", 0x2013), ("mdash", 0x2014), ("copy", 0xA9), ("reg", 0xAE), ("shy", 0xAD),
+]
+
+/// The character between & and ; if there is one.
+fn entity(b: [u8]) -> Option<u32> {
+    for x in ENTITIES {
+        let n: [u8] = x.0
+        if b.len() == n.len() && b[..] == n[..] { return .Some(x.1) }
+    }
+    if b.len() < 2 || b[0] != '#' { return .None }
+    let c: u32 = 0
+    if low(b[1]) == 'x' { c = hex_number(b[2..])? } else {
+        let k: u64 = 1
+        let v = digits(b, mut k)?.0
+        if k != b.len() { return .None }
+        c = v.to_u32()
+    }
+    if c == 0 || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) || (c < 32 && c != 10 && c != 9) { return .None }
+    .Some(c)
+}
+
+/// The colours that WebVTT has as classes (section 5, "Default CSS extensions").
+const CLASSES: [(str, u32); 8] = [
+    ("white", 0xFFFFFF), ("lime", 0x00FF00), ("cyan", 0x00FFFF), ("red", 0xFF0000), ("yellow", 0xFFFF00), ("magenta", 0xFF00FF),
+    ("blue", 0x0000FF), ("black", 0x000000),
+]
+
+/// An open tag, and how the text around it looks.
+struct Node { name: str, look: Look }
+
+/// Reads the text of a title in WebVTT ("cue text parsing rules", 6.4).
+pub fn rich_from_vtt(c: Cue) -> Rich {
+    let b: [u8] = c.text
+    let r = Rich.new()
+    if !c.id.is_empty() { r.lost |= NAME }
+    if !c.notes.is_empty() { r.lost |= COMMENT }
+    read_settings(mut r, c.settings)
+    let nodes: Vec<Node> = []
+    let look = Look {}
+    let (closing, semicolon) = (Finder { sign: '>' }, Finder { sign: ';' })
+    let i: u64 = 0
+    while i < b.len() {
+        let x = b[i]
+        if x == '&' {
+            if next_sign(mut semicolon, b, i) is .Some(e) {
+                if e - i <= 10 {
+                    if entity(b[i + 1..e]) is .Some(v) {
+                        put_char(mut r.text, v)
+                        i = e + 1
+                        continue
+                    }
+                }
+            }
+        }
+        if x != '<' {
+            r.text.push_byte(x)
+            i += 1
+            continue
+        }
+        // Without an end a tag goes to the end of the text.
+        let e = next_sign(mut closing, b, i) ?? b.len()
+        let tag = b[i + 1..e]
+        i = std.num.min(e + 1, b.len())
+        if tag.len() == 0 { continue }
+        if is_digit(tag[0]) {
+            r.lost |= PARTS
+            continue
+        }
+        let shut = tag[0] == '/'
+        if shut { tag = tag[1..] }
+        let to: u64 = 0
+        while to < tag.len() && !is_blank(tag[to]) && tag[to] != 10 && tag[to] != '.' { to += 1 }
+        let name = tag[0..to]
+        if shut {
+            let n = nodes.len()
+            if n == 0 { continue }
+            // Only the innermost tag can be closed, and </ruby> closes an open <rt> too.
+            let same = nodes[n - 1].name.len() == name.len() && named(name, 0, name.len(), nodes[n - 1].name)
+            let two = nodes[n - 1].name == "rt" && named(name, 0, name.len(), "ruby")
+            if !same && !two { continue }
+            r.close(look)
+            if nodes[n - 1].name == "rt" { r.text.push_byte(')') }
+            r.close(look)
+            for _ in 0..(if two { 2u64 } else { 1 }) {
+                if nodes.len() == 0 { break }
+                look = nodes[nodes.len() - 1].look
+                let _ = nodes.pop() ?? Node { name: "", look }
+            }
+            continue
+        }
+        let style: u8 = if named(name, 0, to, "b") { BOLD } else if named(name, 0, to, "i") { ITALIC } else if named(name, 0, to, "u") { UNDER } else { 0 }
+        let known = ""
+        for k in ["b", "i", "u", "c", "v", "lang", "ruby", "rt"] { if named(name, 0, to, k) { known = k.clone() } }
+        if known.is_empty() || (known == "rt" && (nodes.len() == 0 || nodes[nodes.len() - 1].name != "ruby")) || nodes.len() >= DEEP { continue }
+        r.close(look)
+        if known == "v" { r.lost |= VOICE }
+        if known == "rt" {
+            r.lost |= RUBY
+            r.text.push_byte('(')
+        }
+        nodes.push(Node { name: known.clone(), look })
+        look.style |= style
+        // Classes follow, each after a point.
+        while to < tag.len() && tag[to] == '.' {
+            let from = to + 1
+            to = from
+            while to < tag.len() && !is_blank(tag[to]) && tag[to] != 10 && tag[to] != '.' { to += 1 }
+            let found = false
+            for k in CLASSES {
+                if known == "c" && named(tag, from, to, k.0) {
+                    look.colour = k.1
+                    found = true
+                }
+            }
+            if !found && to > from { r.lost |= CLASS }
+        }
+    }
+    r.close(look)
+    r.trim()
+    r
+}
+
+/// The settings of a title: which of nine places comes next to them.
+fn read_settings(mut r: Rich, settings: str) {
+    let b: [u8] = settings
+    let up: u8 = 0
+    let side: u8 = 2
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && (is_blank(b[i]) || b[i] == 10) { i += 1 }
+        let from = i
+        while i < b.len() && !is_blank(b[i]) && b[i] != 10 { i += 1 }
+        let word = b[from..i]
+        let colon = std.bytes.find_byte(word, 0, word.len(), ':')
+        if colon == 0 || colon + 1 >= word.len() { continue }
+        let value = word[colon + 1..]
+        if named(word, 0, colon, "line") {
+            let k: u64 = 0
+            let below = value[0] == '-'
+            if below { k = 1 }
+            let .Some(n) = digits(value, mut k) else { continue }
+            while k < value.len() && (is_digit(value[k]) || value[k] == '.') { k += 1 }
+            let exact = false
+            if k < value.len() && value[k] == '%' {
+                up = if n.0 < 34 { 6 } else if n.0 < 67 { 3 } else { 0 }
+                exact = n.0 == 0 || n.0 == 50 || n.0 == 100
+            } else if !below {
+                // Lines count from the top; a picture has about 15 of them.
+                up = if n.0 < 5 { 6 } else if n.0 < 10 { 3 } else { 0 }
+                exact = n.0 == 0
+            } else { exact = n.0 == 1 }
+            if !exact { r.lost |= PLACE }
+        } else if named(word, 0, colon, "align") {
+            if named(value, 0, value.len(), "start") || named(value, 0, value.len(), "left") { side = 1 } else if named(value, 0, value.len(), "end") || named(value, 0, value.len(), "right") { side = 3 }
+        } else { r.lost |= PLACE }
+    }
+    r.place = up + side
+    if r.place == 2 { r.place = 0 }
+}
+
+/// The text of a title in WebVTT and its settings.
+pub fn vtt_from_rich(r: Rich, mut lost: u64) -> (str, str) {
+    let out = std.bytes.Bytes.with_capacity(r.text.len() + 16)
+    let b = r.text.view_of()
+    let now = Look {}
+    let at: u64 = 0
+    let all: [(u8, str); 3] = [(BOLD, "b"), (ITALIC, "i"), (UNDER, "u")]
+    let runs = r.runs.clone()
+    runs.push(Run { end: b.len(), look: Look {} })
+    for k in 0..runs.len() {
+        let look = runs[k].look
+        if look.colour != PLAIN {
+            let known = false
+            for x in CLASSES { if x.1 == look.colour { known = true } }
+            if !known {
+                lost |= COLOUR
+                look.colour = PLAIN
+            }
+        }
+        if look.face != 0 { lost |= FACE }
+        if look.size != 0 { lost |= SIZE }
+        if look.style & STRUCK != 0 { lost |= STRIKE }
+        look = Look { style: look.style & 7, colour: look.colour }
+        // The order is c, b, i, u.
+        let first: u64 = 3
+        for j in 0..3u64 { if first == 3 && now.style & all[j].0 != 0 && look.style & all[j].0 == 0 { first = j } }
+        if look.colour != now.colour { first = 0 }
+        for j in 0..3u64 {
+            let i = 2 - j
+            if i >= first && now.style & all[i].0 != 0 {
+                out.push_str("</")
+                out.push_str(all[i].1)
+                out.push_byte('>')
+            }
+        }
+        if look.colour != now.colour {
+            if now.colour != PLAIN { out.push_str("</c>") }
+            for x in CLASSES {
+                if x.1 == look.colour {
+                    out.push_str("<c.")
+                    out.push_str(x.0)
+                    out.push_byte('>')
+                }
+            }
+        }
+        for i in 0..3u64 {
+            if look.style & all[i].0 != 0 && !(now.style & all[i].0 != 0 && i < first) {
+                out.push_byte('<')
+                out.push_str(all[i].1)
+                out.push_byte('>')
+            }
+        }
+        now = look
+        for i in at..runs[k].end {
+            let c = b[i]
+            if c == '&' { out.push_str("&amp;") } else if c == '<' { out.push_str("&lt;") } else if c == '>' { out.push_str("&gt;") } else {
+                // An empty line would end the title.
+                if c == 10 && (i == 0 || b[i - 1] == 10) { out.push_byte(' ') }
+                out.push_byte(c)
+            }
+        }
+        at = runs[k].end
+    }
+    let settings = match r.place {
+        1 => "align:left",
+        3 => "align:right",
+        4 => "line:50% align:left",
+        5 => "line:50%",
+        6 => "line:50% align:right",
+        7 => "line:0 align:left",
+        8 => "line:0",
+        9 => "line:0 align:right",
+        _ => "",
+    }
+    (out.to_str() ?? "", move settings)
+}

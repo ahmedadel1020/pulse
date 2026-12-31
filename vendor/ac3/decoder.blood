@@ -1,0 +1,86 @@
+/// For other packages: packets in, samples out.
+///
+///     let d = ac3.Decoder.new(ac3.Wish { channels: 2 })
+///     let got = d.packet(bytes, mut sound)?          // got.samples for each of got.channels, in turn, appended to `sound`
+///
+/// Whoever has a whole file uses `read_source`, `look`, `Job.new` and `Job.run`, which work on all cores.
+namespace ac3
+
+pub struct Decoder {
+    keys: Keys
+    wish: Wish
+    voice: Voice
+    raw: std.bytes.Bytes
+    /// The output channels, once the first frame was seen.
+    to: Layout
+    ready: bool = false
+    rate: u64 = 0
+    count: u64 = 0
+}
+
+/// What came out of a packet.
+@derive(Copy)
+pub struct Got {
+    pub samples: u64
+    pub channels: u64
+    pub rate: u64
+    /// Frames of the packet that are silent because they cannot be decoded.
+    pub bad: u64
+}
+
+pub fn Decoder.new(wish: Wish) -> Decoder { Decoder { keys: Keys.new(), wish, voice: Voice.new(0), raw: std.bytes.Bytes.new(), to: Layout { speakers: [], mask: 0 } } }
+
+/// The speakers of the output channels; empty before the first packet.
+pub fn Decoder.layout(d: Decoder) -> view Layout { d.to }
+
+/// Decodes a packet: one or several frames of one stream, one packet after another. The samples of all channels in turn are appended to
+/// `out`, full scale is 1. The channels are those of the first packet that can be decoded; later ones are mixed to them.
+pub fn Decoder.packet(mut d: Decoder, b: [u8], mut out: Vec<f32>) -> Got fails { Bad } {
+    if b.len() > 1048576 { fail Bad { why: "a packet of ${b.len()} bytes" } }
+    d.raw.clear()
+    d.raw.push_bytes(b)
+    d.raw.resize(b.len() + SLACK, 0)
+    let got = Got { samples: 0, channels: 0, rate: d.rate, bad: 0 }
+    let at: u64 = 0
+    while at + SHORT_HEAD <= b.len() {
+        let .Some(s) = Start.read(b[at..]) else { fail Bad { why: "a packet without AC-3 or E-AC-3" } }
+        let len = s.bytes
+        // The frames that belong to this one.
+        while at + len + SHORT_HEAD <= b.len() && s.id == 0 && s.kind != 1 {
+            let .Some(n) = Start.read(b[at + len..]) else { break }
+            if n.kind != 1 { break }
+            len += n.bytes
+        }
+        if at + len > b.len() { fail Bad { why: "a packet is cut off" } }
+        if s.kind != 1 && s.id == 0 {
+            d.unit(s, at, len, mut got, mut out)?
+        }
+        at += len
+    }
+    got.channels = d.to.speakers.len()
+    got.rate = d.rate
+    got
+}
+
+priv fn Decoder.unit(mut d: Decoder, s: Start, at: u64, len: u64, mut got: Got, mut out: Vec<f32>) fails { Bad } {
+    let rate = RATES[s.rate_code]
+    if !d.ready {
+        let first = Voice.new(0)
+        let count = first.read(d.keys, d.raw, at, len, 0, Wish {}) catch { Torn { why } => fail Bad { why } }
+        let there: Vec<u64> = []
+        for n in 0..count { for x in speakers_of(first.sheets[n].head) { if !there.contains(x) { there.push(x) } } }
+        d.to = layout_for(d.wish, there)
+        d.voice = Voice.new(d.to.speakers.len())
+        d.rate = rate
+        d.ready = true
+    }
+    if rate != d.rate { fail Bad { why: "the sampling rate changes from ${d.rate} to $rate Hz" } }
+    if d.voice.unit(d.keys, d.raw, at, len, s.blocks, d.count, d.to, d.wish, false) is .Some(_) { got.bad += 1 }
+    d.count += 1
+    let outs = d.to.speakers.len()
+    for i in 0..s.blocks * 256 { for o in 0..outs { out.push(d.voice.sound[o * MOST_SAMPLES + i]) } }
+    got.samples += s.blocks * 256
+}
+
+/// Forgets the sound before, for a jump in the stream.
+pub fn Decoder.reset(mut d: Decoder) { d.voice.reset() }

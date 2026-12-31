@@ -1,0 +1,11 @@
+/// AC-3 and E-AC-3 (DDP 5.1) pure-Blood audio decoder (vendored from alecharmon/smear).
+Package {
+    name: "ac3"
+    version: "0.1.0"
+    caps: [.Fs, .Stdio, .Env, .Scheduler]
+    deps: [
+        Dep { name: "loud", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "mkv", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "mp4", caps: [.Fs, .Stdio, .Env] }
+    ]
+}

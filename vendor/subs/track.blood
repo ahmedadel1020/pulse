@@ -1,0 +1,48 @@
+/// Titles as a new track of an MP4 film.
+namespace subs
+
+/// What the user says about a new track.
+pub struct Wanted {
+    /// Three letters of ISO 639-2/T, packed as in a media header, and the longer form if that says more.
+    pub language: u64 = 0x55C4
+    pub tag: str = ""
+    pub name: str = ""
+    pub main: bool = false
+    pub forced: bool = false
+    /// As wvtt, which keeps everything of WebVTT, but which fewer players read than tx3g.
+    pub web: bool = false
+}
+
+/// Makes the new track for titles, which are used up. `width` and `height` are those of the picture. The notes say
+/// what the track cannot hold.
+pub fn make_extra(move s: Script, w: Wanted, width: u64, height: u64, mut notes: Vec<str>) -> mp4.Extra fails { mp4.Bad } {
+    let lost = Losses.new()
+    let x = mp4.Extra { handler: mp4.tag("sbtl"), entry: [], name: w.name.clone(), language: w.language, tag: w.tag.clone(), on: w.main, forced: w.forced }
+    let row = if w.web {
+        // Times before the film and mistakes are repaired; the rest stays as it is.
+        let v = convert(move s, .Vtt)
+        v.sort()
+        v.repair()
+        for c in v.cues { if !c.notes.is_empty() { lost.add(COMMENT) } }
+        x.handler = mp4.tag("text")
+        x.entry = wvtt_entry(v.head)
+        for n in v.notes { notes.push(n.clone()) }
+        wvtt_row(v, x.rate)?
+    } else {
+        let all = titles_of(mut s, mut lost)
+        let box = Box.of(width, height)
+        x.entry = tx3g_entry(box, w.forced)
+        x.width = box.width
+        x.height = box.height
+        x.down = box.down
+        for n in s.notes { notes.push(n.clone()) }
+        tx3g_row(all, x.rate, box, mut lost)?
+    }
+    for n in lost.lines() { notes.push(n.clone()) }
+    if row.together > 0 && !w.web { notes.push("${titles(row.together)} overlap in time; tx3g shows them below each other in one text") }
+    if row.short > 0 { notes.push("${titles(row.short)} shorter than a millisecond left out") }
+    if row.samples.is_empty() { fail mp4.Bad { why: "there are no titles for the new track" } }
+    for p in row.samples { x.samples.push((p.size, p.length)) }
+    x.data = std.mem.take(mut row.data).into_vec()
+    x
+}

@@ -1,0 +1,187 @@
+/// Which character set a subtitle file has. Files do not say it, except by a byte order mark.
+namespace subs
+
+@derive(Copy, Eq, Show)
+pub enum Charset { Utf8, Utf16Le, Utf16Be, Windows1252, Latin1 }
+
+pub fn Charset.name(c: Charset) -> str {
+    match c {
+        .Utf8 => "UTF-8",
+        .Utf16Le => "UTF-16 (little endian)",
+        .Utf16Be => "UTF-16 (big endian)",
+        .Windows1252 => "Windows-1252",
+        .Latin1 => "Latin-1",
+    }
+}
+
+/// The character set with a name that a user writes.
+pub fn Charset.from_name(s: str) -> Charset fails { mp4.Bad } {
+    let b: [u8] = s
+    let x = std.bytes.Bytes.new()
+    for c in b { if c != '-' && c != '_' && c != ' ' { x.push_byte(low(c)) } }
+    let n = x.to_str() ?? ""
+    if n == "utf8" { return .Utf8 }
+    if n == "utf16le" || n == "utf16" { return .Utf16Le }
+    if n == "utf16be" { return .Utf16Be }
+    if n == "windows1252" || n == "cp1252" { return .Windows1252 }
+    if n == "latin1" || n == "iso88591" { return .Latin1 }
+    fail mp4.Bad { why: "the character set '$s' is not known here; there are utf-8, utf-16le, utf-16be, windows-1252 and latin-1. Convert others first, for example with: iconv -f WINDOWS-1251 -t UTF-8" }
+}
+
+/// The text of a file with LF as every line end and without a byte order mark.
+pub struct Decoded {
+    pub text: str
+    pub charset: Charset
+    /// How the character set was found, in words for the user.
+    pub how: str
+}
+
+/// What Windows-1252 has for the bytes 0x80 to 0x9F; zero where it has nothing.
+const HIGH: [u32; 32] = [
+    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
+    0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+]
+
+/// Reads the bytes of a file. `wanted` is the character set if the user named one; a byte order mark goes before it.
+pub fn decode(d: [u8], wanted: Option<Charset>) -> Decoded fails { mp4.Bad } {
+    if d.len() > MOST_TEXT { fail mp4.Bad { why: "the subtitles are larger than ${MOST_TEXT / 1048576} MiB" } }
+    if d.len() >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF {
+        return Decoded { text: from_utf8(d[3..])?, charset: .Utf8, how: "by its byte order mark" }
+    }
+    if d.len() >= 2 && d[0] == 0xFF && d[1] == 0xFE { return Decoded { text: from_utf16(d[2..], false)?, charset: .Utf16Le, how: "by its byte order mark" } }
+    if d.len() >= 2 && d[0] == 0xFE && d[1] == 0xFF { return Decoded { text: from_utf16(d[2..], true)?, charset: .Utf16Be, how: "by its byte order mark" } }
+    if wanted is .Some(c) {
+        let text = match c {
+            .Utf8 => from_utf8(d)?,
+            .Utf16Le => from_utf16(d, false)?,
+            .Utf16Be => from_utf16(d, true)?,
+            .Windows1252 | .Latin1 => from_bytes(d, c),
+        }
+        return Decoded { text: move text, charset: c, how: "as asked for" }
+    }
+    if zeros(d) is .Some(big) {
+        return Decoded { text: from_utf16(d, big)?, charset: if big { .Utf16Be } else { .Utf16Le }, how: "by the zeros in it, without a byte order mark" }
+    }
+    if std.bytes.is_valid_utf8(d) { return Decoded { text: from_utf8(d)?, charset: .Utf8, how: "every byte fits" } }
+    // Not UTF-8. The two sets that are left differ only from 0x80 to 0x9F, where Latin-1 has no letters or signs.
+    let special: u64 = 0
+    let nothing: u64 = 0
+    let marked: u64 = 0
+    let letters: u64 = 0
+    let run: u64 = 0
+    let longest: u64 = 0
+    for x in d {
+        if x >= 0x80 && x < 0xA0 {
+            special += 1
+            if HIGH[(x - 0x80).to_u64()] == 0 { nothing += 1 }
+        }
+        // Letters with marks stand alone or in pairs in the languages that these sets are made for.
+        if x >= 0xC0 { run += 1 } else { run = 0 }
+        longest = std.num.max(longest, run)
+        if x >= 0x80 { marked += 1 }
+        if low(x) >= 'a' && low(x) <= 'z' { letters += 1 }
+    }
+    if nothing > 0 || longest > 5 || marked > letters / 2 + 8 {
+        fail mp4.Bad { why: "the text is neither UTF-8 nor UTF-16, and as Windows-1252 it would make no sense. Convert it first, for example with: iconv -f WINDOWS-1251 -t UTF-8. To read it all the same, give --charset windows-1252" }
+    }
+    let c: Charset = if special > 0 { .Windows1252 } else { .Latin1 }
+    let how = if c == .Windows1252 { "it is not UTF-8 and has signs that Latin-1 lacks; a guess, because files for Eastern Europe look the same; if letters are wrong, convert them first or give --charset" } else { "it is not UTF-8; Windows-1252 would give the same text; a guess, because files for Eastern Europe look the same; if letters are wrong, convert them first or give --charset" }
+    Decoded { text: from_bytes(d, c), charset: c, how }
+}
+
+/// Whether the text is UTF-16 without a byte order mark, and if the high byte comes first. Letters, digits and line
+/// ends of ASCII make every second byte zero there, and nothing else has zeros.
+fn zeros(d: [u8]) -> Option<bool> {
+    let n = std.num.min(d.len(), 65536) / 2
+    if n < 4 { return .None }
+    let even: u64 = 0
+    let odd: u64 = 0
+    for i in 0..n {
+        if d[2 * i] == 0 { even += 1 }
+        if d[2 * i + 1] == 0 { odd += 1 }
+    }
+    if odd > n / 10 && even <= n / 100 { return .Some(false) }
+    if even > n / 10 && odd <= n / 100 { return .Some(true) }
+    .None
+}
+
+/// Appends one byte of text with one form of line end. `after` says that a CR came just before.
+fn put_plain(mut out: std.bytes.Bytes, c: u8, mut after: bool) {
+    if c == 13 { out.push_byte(10) } else if c == 10 {
+        if !after { out.push_byte(10) }
+    } else if c == 0 {
+        // A zero is no character of a text (WebVTT, "file parsing").
+        out.push_bytes([0xEFu8, 0xBF, 0xBD])
+    } else { out.push_byte(c) }
+    after = c == 13
+}
+
+fn from_utf8(d: [u8]) -> str fails { mp4.Bad } {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let after = false
+    for c in d { put_plain(mut out, c, mut after) }
+    out.to_str() catch { std.Malformed { at } => {
+        let line: u64 = 1
+        for k in 0..std.num.min(at, out.len()) { if out.byte(k) == 10 { line += 1 } }
+        fail mp4.Bad { why: "the text is not UTF-8 in line $line" }
+    } }
+}
+
+fn from_bytes(d: [u8], c: Charset) -> str {
+    let out = std.bytes.Bytes.with_capacity(d.len() + d.len() / 8)
+    let after = false
+    for x in d {
+        if x < 0x80 {
+            put_plain(mut out, x, mut after)
+            continue
+        }
+        after = false
+        let v = x.to_u32()
+        if c == .Windows1252 && x < 0xA0 && HIGH[(x - 0x80).to_u64()] != 0 { v = HIGH[(x - 0x80).to_u64()] }
+        put_char(mut out, v)
+    }
+    out.to_str() ?? ""
+}
+
+/// Text from UTF-16 without its byte order mark, also for films, where such text can stand in tx3g tracks.
+fn from_utf16(d: [u8], big: bool) -> str fails { mp4.Bad } {
+    let out = std.bytes.Bytes.with_capacity(d.len())
+    let after = false
+    let high: u32 = 0
+    if d.len() % 2 != 0 { fail mp4.Bad { why: "the text ends inside a character of UTF-16" } }
+    for i in 0..d.len() / 2 {
+        let c: u32 = if big { std.bytes.load_u16_be(d, 2 * i).to_u32() } else { std.bytes.load_u16_le(d, 2 * i).to_u32() }
+        if high != 0 {
+            if c < 0xDC00 || c > 0xDFFF { fail half() }
+            put_char(mut out, 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00))
+            high = 0
+            after = false
+        } else if c >= 0xD800 && c < 0xDC00 { high = c } else if c >= 0xDC00 && c < 0xE000 { fail half() } else if c < 0x80 {
+            put_plain(mut out, c.to_u8(), mut after)
+        } else {
+            put_char(mut out, c)
+            after = false
+        }
+    }
+    if high != 0 { fail half() }
+    out.to_str() ?? ""
+}
+
+fn half() -> mp4.Bad { mp4.Bad { why: "the text is damaged: half a character in UTF-16" } }
+
+/// Appends one character in UTF-8. It must not be half of a pair of UTF-16.
+fn put_char(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 { out.push_byte(c.to_u8()) } else if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 63)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    }
+}

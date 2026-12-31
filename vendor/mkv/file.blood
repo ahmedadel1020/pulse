@@ -1,0 +1,642 @@
+namespace mkv
+
+/// What a track holds, as far as this package knows it.
+@derive(Copy, Eq)
+pub enum Codec { Other, H264, Hevc, Av1, Vp9, Aac, Opus, Flac, Mp3, Ac3, Eac3 }
+
+const PICTURE: u64 = 1
+const SOUND: u64 = 2
+/// Subtitles, and what WebM has for the text of descriptions and data.
+const TITLES: u64 = 17
+
+/// One packet as the file stores it. The small types keep it at 24 bytes.
+@derive(Copy)
+pub struct Raw {
+    pos: u64
+    /// Ticks since the first cluster, or [[LACED]].
+    time: i64
+    pub size: u32
+    /// How many samples of sound it holds, if its own header says so.
+    pub samples: u16
+    pub key: bool
+}
+
+/// Where the packet lies in the file, and its time in ticks since the first cluster; for one that shares its block with the packet before that is not told.
+pub fn Raw.place(r: Raw) -> u64 { r.pos }
+pub fn Raw.begin(r: Raw) -> i64 { if r.time == LACED { 0 } else { r.time } }
+
+/// The time of a packet that shares its block with the one before: the file gives none.
+const LACED: i64 = std.i64.MIN
+
+/// Colours and light, with the numbers of ITU-T H.273. 2 is unknown.
+pub struct Colour {
+    matrix: u64 = 2
+    transfer: u64 = 2
+    primaries: u64 = 2
+    /// 1 is the range of television, 2 the full range.
+    range: u64 = 0
+    /// Horizontal and vertical ChromaSiting. 0 is unspecified, 1 collocated, 2 half a pixel away.
+    pub siting: [u64; 2] = [0; 2]
+    max_cll: u64 = 0
+    max_fall: u64 = 0
+    /// Red, green, blue and white as x and y, then the highest and the lowest light.
+    mastering: [f64; 10] = [0.0; 10]
+}
+
+/// Primaries, transfer and matrix, and the range as Matroska numbers it.
+pub fn Colour.numbers(c: Colour) -> (u64, u64, u64, u64) { (c.primaries, c.transfer, c.matrix, c.range) }
+
+/// Whether something is told about how bright the pictures are.
+pub fn Colour.has_light(c: Colour) -> bool {
+    if c.max_cll > 0 || c.max_fall > 0 { return true }
+    for x in c.mastering { if x != 0.0 { return true } }
+    false
+}
+
+/// One packet of a track with text: a title.
+pub struct Words {
+    /// Ticks on the clock of the file.
+    pub time: i64
+    /// Ticks that it is shown, if the file says so.
+    pub length: Option<u64>
+    pub text: Vec<u8>
+    /// What stands beside the block: settings, identifier and comments of WebVTT.
+    pub more: Vec<u8>
+}
+
+/// One track and what was found of it.
+pub struct Track {
+    pub number: u64 = 0
+    pub kind: u64 = 0
+    pub codec: Codec = .Other
+    pub codec_id: str = ""
+    pub name: str = ""
+    pub language: str = "eng"
+    pub main: bool = true
+    pub forced: bool = false
+    /// Nanoseconds of one packet, or zero.
+    pub step: u64 = 0
+    /// Nanoseconds that the decoder gives before the sound begins.
+    pub delay: u64 = 0
+    pub stretch: f64 = 1.0
+    /// The settings for the decoder, in [[File.head]].
+    pub settings: mp4.Span = mp4.Span {}
+    /// Bytes that were taken off the front of every packet, in [[File.head]] and in the file.
+    pub front: mp4.Span = mp4.Span {}
+    pub front_at: u64 = 0
+    /// Why the packets cannot be used as they are. Empty when they can.
+    pub closed: str = ""
+    /// The packets of a track with subtitles are compressed with zlib.
+    pub zipped: bool = false
+
+    pub width: u64 = 0
+    pub height: u64 = 0
+    /// Pixels to hide: left, right, top, bottom.
+    pub crop: [u64; 4] = [0; 4]
+    pub shown_width: u64 = 0
+    pub shown_height: u64 = 0
+    pub unit: u64 = 0
+    pub colour: Colour = Colour {}
+    /// Degrees counterclockwise, after the picture is mirrored from left to right or from top to bottom.
+    pub roll: f64 = 0.0
+    pub mirrored: [bool; 2] = [false; 2]
+    /// The picture is meant for a sphere, or holds one view for each eye.
+    pub round: bool = false
+    pub stereo: bool = false
+    pub alpha: bool = false
+    /// Dolby Vision settings: the box type and the content.
+    pub dolby: u32 = 0
+    pub dolby_settings: mp4.Span = mp4.Span {}
+
+    pub rate: f64 = 8000.0
+    pub output_rate: f64 = 0.0
+    pub channels: u64 = 1
+    pub depth: u64 = 0
+
+    pub packets: Vec<Raw> = []
+    /// The titles of a track with text, for [[Wish.Convertible]] and [[Wish.Titles]].
+    pub titles: Vec<Words> = []
+    /// With [[Wish.Titles]]: the time on the clock of the file at which the first packet of a picture or of sound is
+    /// shown, in ticks.
+    pub first: Option<i64> = .None
+    /// The start of the first packet (of a picture: the first keyframe).
+    pub start: Vec<u8> = []
+    /// Ticks that the last packet lasts, if its block says so, and when that packet is shown.
+    pub last_length: u64 = 0
+    pub last_time: i64 = std.i64.MIN
+    /// Nanoseconds to drop from the front of the first packet and from the end of the last one.
+    pub drop_front: u64 = 0
+    pub drop_end: u64 = 0
+    /// HEVC settings inside the packets.
+    pub inside: bool = false
+    /// E-AC-3 packets that do not hold six blocks of sound.
+    pub odd: u64 = 0
+}
+
+/// A whole file: its headers and the places of its packets.
+pub struct File {
+    pub size: u64
+    pub kind: str = ""
+    /// Nanoseconds in a tick.
+    pub tick: u64 = 1_000_000
+    pub title: str = ""
+    pub tracks: Vec<Track> = []
+    /// The file ends too early.
+    pub incomplete: bool = false
+    /// Bytes that could not be read and were passed over, and in how many places.
+    pub damaged: u64 = 0
+    pub places: u64 = 0
+    pub attachments: Vec<str> = []
+    pub chapters: bool = false
+    /// Something stands beside a packet that is not read here, such as additions and new settings.
+    pub beside: bool = false
+    /// Another recording follows in the same file.
+    pub another: bool = false
+    /// The time of the first cluster.
+    pub begin: Option<u64> = .None
+    pub head: std.bytes.Bytes
+    /// Which tracks to list: see [[Wish]].
+    wish: Wish = .All
+    /// Allow a final AAC DiscardPadding in addition to the strict WebM blocks.
+    aac_padding: bool = false
+    room: u64 = mp4.MOST
+    laces: Vec<u64> = []
+    /// Whether the general information was read.
+    informed: bool = false
+    /// With [[Wish.Titles]]: the only track to read.
+    only: Option<u64> = .None
+    /// How many bytes of text may still come.
+    words: u64 = WORDS
+}
+
+/// The most bytes and titles of all tracks with text together.
+const WORDS: u64 = 67_108_864
+const MOST_TITLES: u64 = 500_000
+
+/// Whose packets are wanted: of all tracks, of those that MP4 can store, or of those with DTS sound. `Convertible` are the storable ones and the titles of tracks with text; `Titles` are
+/// subtitles alone, and their packets have times on the clock of the file.
+/// `Webm` asks for blocks that can be copied without dropping any block metadata.
+@derive(Copy, Eq)
+pub enum Wish { All, Storable, Dts, Convertible, Titles, Webm }
+
+const EBML: u64 = 0x1A45DFA3
+const SEGMENT: u64 = 0x18538067
+const INFO: u64 = 0x1549A966
+const TRACKS: u64 = 0x1654AE6B
+const CLUSTER: u64 = 0x1F43B675
+const CUES: u64 = 0x1C53BB6B
+const SEEK_HEAD: u64 = 0x114D9B74
+const TAGS: u64 = 0x1254C367
+const CHAPTERS: u64 = 0x1043A770
+const ATTACHMENTS: u64 = 0x1941A469
+const VOID: u64 = 0xEC
+const CRC: u64 = 0xBF
+
+/// The most tracks, as in the package mp4.
+const TRACK_LIMIT: u64 = 256
+/// The most attachments that are named.
+const NAME_LIMIT: u64 = 100
+
+fn is_top(id: u64) -> bool {
+    match id {
+        INFO | TRACKS | CLUSTER | CUES | SEEK_HEAD | TAGS | CHAPTERS | ATTACHMENTS => true,
+        _ => false,
+    }
+}
+
+/// Reads the headers of the open file `fd` and lists its packets.
+pub fn File.read(fd: std.os.Fd, wish: Wish, aac_padding: bool = false) -> File needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let f = File { size: std.sys.Fs.size(fd)?, wish, aac_padding, head: std.bytes.Bytes.new() }
+    let w = Window.new(f.size)
+    if wish == .Webm { w.portion = 131072 }
+    let (from, end) = open_segment(mut f, mut w, fd)?
+    let _ = read_segment(mut f, mut w, fd, from, end, [end], true)?
+    if f.tracks.is_empty() { fail mp4.Bad { why: "the file has no list of tracks" } }
+    f
+}
+
+/// Reads the headers alone, up to the first cluster.
+pub fn File.read_headers(fd: std.os.Fd) -> File needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let f = File { size: std.sys.Fs.size(fd)?, wish: .Titles, head: std.bytes.Bytes.new() }
+    let w = Window.new(f.size)
+    let (from, end) = open_segment(mut f, mut w, fd)?
+    let _ = read_segment(mut f, mut w, fd, from, end, [end], false)?
+    if f.tracks.is_empty() { fail mp4.Bad { why: "the file has no list of tracks" } }
+    f
+}
+
+/// Reads up to the segment and gives where its content begins and ends.
+fn open_segment(mut f: File, mut w: Window, fd: std.os.Fd) -> (u64, u64) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let size = f.size
+    let first = w.element(fd, 0)?
+    let .Some(e) = first else { fail not_matroska() }
+    if e.id != EBML || !e.fits(size) { fail not_matroska() }
+    read_type(mut f, mut w, fd, e)?
+    let at = e.end()
+    let segment: Option<Element> = .None
+    while segment is .None && at < size {
+        let .Some(x) = w.element(fd, at)? else { break }
+        if x.id == SEGMENT { segment = .Some(x) } else if !x.fits(size) { break }
+        at = x.end()
+    }
+    let .Some(s) = segment else { fail mp4.Bad { why: "the file has no segment, which holds everything in a Matroska file" } }
+    let end = size
+    if !s.unknown && !s.fits(size) { f.incomplete = true }
+    if s.fits(size) {
+        end = s.end()
+        // A strict copy must account for the entire input, not just
+        // the first segment (including when a second EBML header is absent).
+        f.another = (f.wish == .Webm && end != size) || (w.element(fd, end)? is .Some(x) && x.id == EBML)
+    }
+    (s.at, end)
+}
+
+fn not_matroska() -> mp4.Bad { mp4.Bad { why: "this is not a Matroska or WebM file" } }
+
+/// Reads `e` into memory, behind what is there. All headers together have a limit.
+fn keep(mut f: File, fd: std.os.Fd, e: Element) -> mp4.Span needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if e.size > mp4.HEAD_LIMIT - std.num.min(f.head.len(), mp4.HEAD_LIMIT) {
+        fail mp4.Bad { why: "the headers are larger than ${mp4.HEAD_LIMIT / 1048576} MiB" }
+    }
+    let at = f.head.len()
+    if std.sys.Fs.read_at(fd, e.at, e.size, mut f.head)? != e.size { fail mp4.Bad { why: "the file became shorter while it was read" } }
+    mp4.Span { at, len: e.size }
+}
+
+/// The EBML header: which kind of file it is and what a reader must know.
+fn read_type(mut f: File, mut w: Window, fd: std.os.Fd, e: Element) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let s = keep(mut f, fd, e)?
+    let d = f.head.view_of()
+    let at = s.at
+    let kind = "matroska"
+    while next(d, mut at, s.at + s.len)? is .Some(x) {
+        match x.id {
+            0x4282 => kind = text(d, x),
+            0x4285 => {
+                let version = uint(d, x)?
+                if version > 4 { fail mp4.Bad { why: "the file needs a reader for version $version of Matroska; this one knows version 4" } }
+            }
+            0x42F2 => if uint(d, x)? > 4 { fail mp4.Bad { why: "the file has element numbers of more than four bytes" } }
+            0x42F3 => if uint(d, x)? > 8 { fail mp4.Bad { why: "the file has element sizes of more than eight bytes" } }
+            _ => {}
+        }
+    }
+    if kind != "matroska" && kind != "webm" { fail mp4.Bad { why: "this is an EBML file, but not a Matroska or WebM file" } }
+    f.kind = move kind
+    let _ = w
+}
+
+/// Everything in the segment from `from` on, which ends at `end`. It stops at the first of `stops` that it reaches or
+/// passes, or behind the first cluster if not `all`, and gives the place.
+fn read_segment(mut f: File, mut w: Window, fd: std.os.Fd, from: u64, end: u64, stops: [u64], all: bool) -> u64 needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let at = from
+    let stop = end
+    for x in stops { if x > from { stop = std.num.min(stop, x) } }
+    let have_info = f.informed
+    while at < stop {
+        let found = w.element(fd, at)?
+        let .Some(e) = found else {
+            at = pass_damage(mut f, mut w, fd, at, end)?
+            continue
+        }
+        if e.id == CLUSTER {
+            if f.tracks.is_empty() {
+                if f.wish == .Webm { fail mp4.Bad { why: "WebM copy needs the tracks before the clusters" } }
+                // The list of tracks can stand behind the clusters.
+                if find_later(mut w, fd, e, end)? is .Some(x) { read_tracks(mut f, fd, x)? }
+                if f.tracks.is_empty() { fail mp4.Bad { why: "the file has no list of tracks" } }
+            }
+            at = read_cluster(mut f, mut w, fd, e, end)?
+            if !all { return at }
+            continue
+        }
+        if e.id == EBML || e.id == SEGMENT {
+            f.another = true
+            return end
+        }
+        if !e.fits(end) {
+            at = pass_damage(mut f, mut w, fd, at, end)?
+            continue
+        }
+        if !is_top(e.id) && e.id != VOID && e.id != CRC && !follows(mut w, fd, e.end(), end)? {
+            // An unknown element is fine if something known comes behind it. Otherwise it is no element.
+            at = pass_damage(mut f, mut w, fd, at, end)?
+            continue
+        }
+        if f.wish == .Webm && ((e.id == INFO && have_info) || (e.id == TRACKS && !f.tracks.is_empty())) {
+            fail mp4.Bad { why: "WebM copy needs a single set of headers" }
+        }
+        if e.id == INFO && !have_info {
+            read_info(mut f, fd, e)?
+            have_info = true
+            f.informed = true
+        } else if e.id == TRACKS && f.tracks.is_empty() {
+            read_tracks(mut f, fd, e)?
+        } else if e.id == CHAPTERS {
+            f.chapters = true
+        } else if e.id == ATTACHMENTS {
+            name_attachments(mut f, mut w, fd, e)?
+        }
+        at = e.end()
+    }
+    at
+}
+
+/// Whether `at` is the end or the start of a known element of the top level.
+fn follows(mut w: Window, fd: std.os.Fd, at: u64, end: u64) -> bool needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if at == end { return true }
+    let e = w.element(fd, at)?
+    e is .Some(x) && (is_top(x.id) || x.id == VOID || x.id == CRC || x.id == EBML)
+}
+
+/// The list of tracks behind the cluster `e`, if the clusters say how long they are.
+fn find_later(mut w: Window, fd: std.os.Fd, e: Element, end: u64) -> Option<Element> needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let x = e
+    loop {
+        if !x.fits(end) || x.end() == end { return .None }
+        let .Some(y) = w.element(fd, x.end())? else { return .None }
+        if y.id == TRACKS { return if y.fits(end) { .Some(y) } else { .None } }
+        x = y
+    }
+}
+
+/// Finds the next cluster behind bytes that cannot be read, or the headers if they are not read yet, and
+/// gives its place or `end`.
+fn pass_damage(mut f: File, mut w: Window, fd: std.os.Fd, at: u64, end: u64) -> u64 needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    // A strict copy cannot recover across a gap. Do not scan the rest
+    // of a possibly very large damaged recording for a new sync point.
+    if f.wish == .Webm { fail mp4.Bad { why: "damaged WebM element" } }
+    let from = at + 1
+    while from < end && end - from > HEADER {
+        w.load(fd, from, HEADER + 1)?
+        let d = w.bytes.view_of()
+        let x = from - w.from
+        loop {
+            let y = std.bytes.find(d, x, d.len(), b"\x1F\x43\xB6\x75")
+            if f.tracks.is_empty() {
+                y = std.num.min(y, std.bytes.find(d, x, d.len(), b"\x15\x49\xA9\x66"))
+                y = std.num.min(y, std.bytes.find(d, x, d.len(), b"\x16\x54\xAE\x6B"))
+            }
+            x = y
+            if x + HEADER >= d.len() { break }
+            // Such bytes can also occur in a packet. A real cluster starts with its time.
+            if header(d, x) is .Some(e) {
+                let first = d[e.at]
+                let real = if e.id == CLUSTER { first == 0xE7 || first == 0xBF || first == 0xEC } else { !e.unknown && w.from + x + e.size < end }
+                if real && w.from + x < end {
+                    f.damaged += w.from + x - at
+                    f.places += 1
+                    return w.from + x
+                }
+            }
+            x += 1
+        }
+        // The last bytes come again, because an element can start in them.
+        from = std.num.max(from + 1, w.from + d.len() - HEADER)
+    }
+    f.incomplete = true
+    end
+}
+
+fn read_info(mut f: File, fd: std.os.Fd, e: Element) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let s = keep(mut f, fd, e)?
+    let d = f.head.view_of()
+    let at = s.at
+    let tick = f.tick
+    let title = ""
+    while next(d, mut at, s.at + s.len)? is .Some(x) {
+        if x.id == 0x2AD7B1 { tick = uint(d, x)? } else if x.id == 0x7BA9 { title = text(d, x) }
+    }
+    if tick == 0 || tick > 1_000_000_000_000 { fail mp4.Bad { why: "a tick of the file has the impossible length of $tick ns" } }
+    f.tick = tick
+    f.title = move title
+}
+
+fn read_tracks(mut f: File, fd: std.os.Fd, e: Element) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let s = keep(mut f, fd, e)?
+    let d = f.head.view_of()
+    let at = s.at
+    let tracks: Vec<Track> = []
+    while next(d, mut at, s.at + s.len)? is .Some(x) {
+        if x.id != 0xAE { continue }
+        if tracks.len() == TRACK_LIMIT { fail mp4.Bad { why: "the file has more than $TRACK_LIMIT tracks" } }
+        let t = read_track(d, x)?
+        // The same bytes in the file.
+        t.front_at = e.at + (t.front.at - std.num.min(s.at, t.front.at))
+        tracks.push(move t)
+    }
+    f.tracks = move tracks
+}
+
+fn span(e: Element) -> mp4.Span { mp4.Span { at: e.at, len: e.size } }
+
+fn read_track(d: [u8], e: Element) -> Track fails { mp4.Bad } {
+    let t = Track {}
+    let at = e.at
+    let tag = ""
+    while next(d, mut at, e.end())? is .Some(x) {
+        match x.id {
+            0xD7 => t.number = uint(d, x)?,
+            0x83 => t.kind = uint(d, x)?,
+            0x86 => t.codec_id = text(d, x),
+            0x536E => t.name = text(d, x),
+            0x22B59C => t.language = text(d, x),
+            0x22B59D => tag = text(d, x),
+            0x88 => t.main = uint(d, x)? != 0,
+            0x55AA => t.forced = uint(d, x)? != 0,
+            0x23E383 => t.step = uint(d, x)?,
+            0x56AA => t.delay = uint(d, x)?,
+            0x23314F => t.stretch = float(d, x)?,
+            0x63A2 => t.settings = span(x),
+            0x6D80 => read_encodings(d, x, mut t)?,
+            0x41E4 => read_addition(d, x, mut t)?,
+            0xE0 => read_picture(d, x, mut t)?,
+            0xE1 => read_sound(d, x, mut t)?,
+            _ => {}
+        }
+    }
+    if tag != "" { t.language = move tag }
+    if !(t.stretch > 0.0001 && t.stretch < 10_000.0) { fail mp4.Bad { why: "track ${t.number} has an impossible time scale" } }
+    // No packet lasts a day.
+    if t.step > 86_400_000_000_000 { t.step = 0 }
+    if t.delay > 86_400_000_000_000 { fail mp4.Bad { why: "track ${t.number} has an impossible codec delay" } }
+    t.codec = known(t.codec_id)
+    if t.zipped && t.kind == TITLES { t.closed = "" } else { t.zipped = false }
+    t
+}
+
+/// Compression and encryption of the packets.
+fn read_encodings(d: [u8], e: Element, mut t: Track) fails { mp4.Bad } {
+    let at = e.at
+    let seen = false
+    while next(d, mut at, e.end())? is .Some(x) {
+        if x.id != 0x6240 { continue }
+        let scope: u64 = 1
+        let encrypted = false
+        let method: u64 = 0
+        let packed = false
+        let front = mp4.Span {}
+        let y = x.at
+        while next(d, mut y, x.end())? is .Some(z) {
+            match z.id {
+                0x5032 => scope = uint(d, z)?,
+                0x5033 => encrypted = uint(d, z)? != 0,
+                0x5034 => {
+                    packed = true
+                    let v = z.at
+                    while next(d, mut v, z.end())? is .Some(c) {
+                        if c.id == 0x4254 { method = uint(d, c)? } else if c.id == 0x4255 { front = span(c) }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if seen { t.zipped = false }
+        if encrypted {
+            t.closed = "it is encrypted"
+        } else if !packed {
+            // mkvmerge writes an empty entry when it finds nothing to take off.
+            continue
+        } else if method != 3 {
+            // Subtitles are small enough to be unpacked while they are read.
+            if method == 0 && scope == 1 && !seen { t.zipped = true }
+            let name = if method == 0 { "zlib" } else if method == 1 { "bzip2" } else if method == 2 { "LZO" } else { "an unknown method" }
+            t.closed = "its packets are compressed with $name"
+        } else if scope != 1 || seen {
+            t.closed = "its packets are compressed in more than one step"
+        } else {
+            t.front = front
+        }
+        seen = true
+    }
+}
+
+/// Settings that belong to the whole track. Dolby Vision has its own there.
+fn read_addition(d: [u8], e: Element, mut t: Track) fails { mp4.Bad } {
+    let kind: u64 = 0
+    let extra = mp4.Span {}
+    let at = e.at
+    while next(d, mut at, e.end())? is .Some(x) {
+        if x.id == 0x41E7 { kind = uint(d, x)? } else if x.id == 0x41ED { extra = span(x) }
+    }
+    for name in ["dvcC", "dvvC", "dvwC"] {
+        if kind == mp4.tag(name).to_u64() && extra.len > 0 && extra.len <= 64 {
+            t.dolby = mp4.tag(name)
+            t.dolby_settings = extra
+        }
+    }
+}
+
+fn read_picture(d: [u8], e: Element, mut t: Track) fails { mp4.Bad } {
+    let at = e.at
+    while next(d, mut at, e.end())? is .Some(x) {
+        match x.id {
+            0xB0 => t.width = uint(d, x)?,
+            0xBA => t.height = uint(d, x)?,
+            0x54CC => t.crop[0] = uint(d, x)?,
+            0x54DD => t.crop[1] = uint(d, x)?,
+            0x54BB => t.crop[2] = uint(d, x)?,
+            0x54AA => t.crop[3] = uint(d, x)?,
+            0x54B0 => t.shown_width = uint(d, x)?,
+            0x54BA => t.shown_height = uint(d, x)?,
+            0x54B2 => t.unit = uint(d, x)?,
+            0x53C0 => t.alpha = uint(d, x)? != 0,
+            0x55B0 => t.colour = read_colour(d, x)?,
+            0x53B8 => t.stereo = uint(d, x)? != 0,
+            0x7670 => read_projection(d, x, mut t)?,
+            _ => {}
+        }
+    }
+    // Either side is that of the picture if the file does not say otherwise.
+    if t.unit == 0 && t.shown_width == 0 { t.shown_width = t.width.saturating_sub(t.crop[0]).saturating_sub(t.crop[1]) }
+    if t.unit == 0 && t.shown_height == 0 { t.shown_height = t.height.saturating_sub(t.crop[2]).saturating_sub(t.crop[3]) }
+    if t.width > 65535 || t.height > 65535 { fail mp4.Bad { why: "track ${t.number} has the impossible size ${t.width}x${t.height}" } }
+    if t.crop[0] > 65535 || t.crop[1] > 65535 || t.crop[2] > 65535 || t.crop[3] > 65535
+        || t.crop[0] + t.crop[1] >= t.width || t.crop[2] + t.crop[3] >= t.height { t.crop = [0; 4] }
+}
+
+/// How a picture is turned. A flat one that is turned by half around an upright or a level axis is
+/// mirrored (RFC 9559, "ProjectionPoseYaw" and "ProjectionPosePitch"); that and a roll have a form in MP4.
+fn read_projection(d: [u8], e: Element, mut t: Track) fails { mp4.Bad } {
+    let turn = [0.0f64; 2]
+    let at = e.at
+    while next(d, mut at, e.end())? is .Some(x) {
+        match x.id {
+            0x7671 => t.round = uint(d, x)? != 0,
+            0x7673 => turn[0] = float(d, x)?,
+            0x7674 => turn[1] = float(d, x)?,
+            0x7675 => t.roll = float(d, x)?,
+            _ => {}
+        }
+    }
+    for i in 0..2u64 {
+        if turn[i] == 180.0 || turn[i] == -180.0 { t.mirrored[i] = true } else if turn[i] != 0.0 { t.round = true }
+    }
+    if t.round {
+        t.roll = 0.0
+        t.mirrored = [false; 2]
+    }
+}
+
+fn read_colour(d: [u8], e: Element) -> Colour fails { mp4.Bad } {
+    let c = Colour {}
+    let at = e.at
+    while next(d, mut at, e.end())? is .Some(x) {
+        match x.id {
+            0x55B1 => c.matrix = uint(d, x)?,
+            0x55B7 => c.siting[0] = uint(d, x)?,
+            0x55B8 => c.siting[1] = uint(d, x)?,
+            0x55B9 => c.range = uint(d, x)?,
+            0x55BA => c.transfer = uint(d, x)?,
+            0x55BB => c.primaries = uint(d, x)?,
+            0x55BC => c.max_cll = std.num.min(uint(d, x)?, 65535),
+            0x55BD => c.max_fall = std.num.min(uint(d, x)?, 65535),
+            0x55D0 => {
+                let y = x.at
+                while next(d, mut y, x.end())? is .Some(z) {
+                    if z.id >= 0x55D1 && z.id <= 0x55DA { c.mastering[z.id - 0x55D1] = float(d, z)? }
+                }
+            }
+            _ => {}
+        }
+    }
+    if c.matrix > 255 || c.transfer > 255 || c.primaries > 255 { return Colour {} }
+    c
+}
+
+fn read_sound(d: [u8], e: Element, mut t: Track) fails { mp4.Bad } {
+    let at = e.at
+    while next(d, mut at, e.end())? is .Some(x) {
+        match x.id {
+            0xB5 => t.rate = float(d, x)?,
+            0x78B5 => t.output_rate = float(d, x)?,
+            0x9F => t.channels = uint(d, x)?,
+            0x6264 => t.depth = uint(d, x)?,
+            _ => {}
+        }
+    }
+}
+
+/// The names of attached files, without reading them.
+fn name_attachments(mut f: File, mut w: Window, fd: std.os.Fd, e: Element) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let at = e.at
+    while at < e.end() && f.attachments.len() < NAME_LIMIT {
+        let .Some(x) = w.element(fd, at)? else { return }
+        if !x.fits(e.end()) { return }
+        if x.id == 0x61A7 {
+            let name = ""
+            let y = x.at
+            while y < x.end() {
+                let .Some(z) = w.element(fd, y)? else { break }
+                if !z.fits(x.end()) { break }
+                if z.id == 0x466E && z.size <= 1024 {
+                    w.load(fd, z.at, z.size)?
+                    name = text(w.bytes, Element { id: z.id, at: z.at - w.from, size: z.size, unknown: false })
+                }
+                y = z.end()
+            }
+            f.attachments.push(move name)
+        }
+        at = x.end()
+    }
+}

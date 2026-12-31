@@ -1,0 +1,9 @@
+/// Reads MKV and WebM, extracts embedded subtitles, and remuxes to MP4 (vendored from alecharmon/smear).
+Package {
+    name: "mkv"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "mp4", caps: [.Fs, .Stdio, .Env] }
+        Dep { name: "subs", caps: [.Fs, .Stdio, .Env] }
+    ]
+}

@@ -1,0 +1,163 @@
+namespace mkv
+
+/// One EBML element (RFC 8794): its number and where its content is.
+@derive(Copy)
+pub struct Element {
+    pub id: u64
+    pub at: u64
+    pub size: u64
+    /// The writer did not know the size, as in a live recording. `size` is zero then.
+    pub unknown: bool
+}
+
+/// The place behind an element of known size.
+pub fn Element.end(e: Element) -> u64 { e.at + e.size }
+
+/// Whether the element says how long it is and ends by `end`.
+pub fn Element.fits(e: Element, end: u64) -> bool { !e.unknown && e.at <= end && e.size <= end - e.at }
+
+/// The longest element header: four bytes of number and eight of size.
+const HEADER: u64 = 12
+
+/// Reads a number of variable length at `at` and moves `at` behind it. `most` is the largest number
+/// of bytes allowed. With `marked` the bit that gives the length stays in, as in element numbers.
+/// Gives the number and its length; nothing when the bytes are no such number.
+fn vint(d: [u8], mut at: u64, most: u64, marked: bool) -> Option<(u64, u64)> {
+    if at >= d.len() || d[at] == 0 { return .None }
+    let first = d[at].to_u64()
+    let n: u64 = 1
+    let mark: u64 = 0x80
+    while first & mark == 0 {
+        mark >>= 1
+        n += 1
+    }
+    if n > most || n > d.len() - at { return .None }
+    let x = if marked { first } else { first & (mark - 1) }
+    for i in 1..n { x = (x << 8) | d[at + i].to_u64() }
+    at += n
+    .Some((x, n))
+}
+
+/// The header of the element at `at`; nothing when the bytes there are no header.
+fn header(d: [u8], at: u64) -> Option<Element> {
+    let x = at
+    let .Some(id) = vint(d, mut x, 4, true) else { return .None }
+    let .Some(size) = vint(d, mut x, 8, false) else { return .None }
+    // All bits set means that the size is unknown.
+    let unknown = size.0 == (1u64 << (7 * size.1)) - 1
+    .Some(Element { id: id.0, at: x, size: if unknown { 0 } else { size.0 }, unknown })
+}
+
+/// The same for other packages, such as the one that damages files.
+pub fn element_at(d: [u8], at: u64) -> Option<Element> { header(d, at) }
+
+/// The element at `at` in headers that are in memory; moves `at` behind it. `end` closes the list.
+fn next(d: [u8], mut at: u64, end: u64) -> Option<Element> fails { mp4.Bad } {
+    if at >= end { return .None }
+    let .Some(e) = header(d, at) else { fail mp4.Bad { why: "the headers hold bytes that are no element" } }
+    if !e.fits(end) {
+        fail mp4.Bad { why: "element ${hex(e.id)} in the headers is longer than the one around it" }
+    }
+    at = e.end()
+    .Some(e)
+}
+
+/// A whole number without a sign. An empty element is zero.
+fn uint(d: [u8], e: Element) -> u64 fails { mp4.Bad } {
+    if e.size > 8 { fail mp4.Bad { why: "element ${hex(e.id)} is a number of ${e.size} bytes" } }
+    let x: u64 = 0
+    for i in 0..e.size { x = (x << 8) | d[e.at + i].to_u64() }
+    x
+}
+
+/// A whole number with a sign.
+fn sint(d: [u8], e: Element) -> i64 fails { mp4.Bad } {
+    if e.size == 0 { return 0 }
+    if e.size == 8 { return std.bytes.load_i64_be(d, e.at) }
+    let x = uint(d, e)?
+    let half = 1u64 << (8 * e.size - 1)
+    if x < half { x.to_i64() } else { x.to_i64() - (half << 1).to_i64() }
+}
+
+/// A number with a fraction. What is no number counts as zero.
+fn float(d: [u8], e: Element) -> f64 fails { mp4.Bad } {
+    if e.size == 0 { return 0.0 }
+    if e.size != 4 && e.size != 8 { fail mp4.Bad { why: "element ${hex(e.id)} is a fraction of ${e.size} bytes" } }
+    let x = if e.size == 4 {
+        std.f32.from_bits(std.bytes.load_u32_be(d, e.at)).to_f64()
+    } else {
+        std.f64.from_bits(std.bytes.load_u64_be(d, e.at))
+    }
+    if std.f64.is_finite(x) { x } else { 0.0 }
+}
+
+/// Text, up to the first zero byte. Bytes that are not UTF-8 make it empty.
+fn text(d: [u8], e: Element) -> str {
+    let n = std.bytes.find_byte(d, e.at, e.end(), 0)
+    std.bytes.to_str(d[e.at..n]) ?? ""
+}
+
+fn hex(x: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let digits = b"0123456789ABCDEF"
+    let shift: u64 = 32
+    while shift > 0 {
+        shift -= 4
+        if out.is_empty() && shift > 0 && x >> shift == 0 { continue }
+        out.push_byte(digits[(x >> shift) & 15])
+    }
+    out.to_str() ?? ""
+}
+
+/// The part of the file that is in memory while the file is walked through.
+struct Window {
+    /// The size of the file.
+    size: u64
+    from: u64 = 0
+    bytes: std.bytes.Bytes
+    /// If not zero: the system was asked to bring everything up to here into memory. A disk gives a long stretch as
+    /// fast as the many small places in it that are looked at.
+    ahead: u64 = 0
+    portion: u64 = WINDOW
+}
+
+/// How much the system is asked for at once.
+const AHEAD: u64 = 4_194_304
+
+/// How much is read at once. Pictures are mostly longer, so more would be read for nothing.
+const WINDOW: u64 = 4096
+
+fn Window.new(size: u64) -> Window { Window { size, bytes: std.bytes.Bytes.with_capacity(WINDOW) } }
+
+/// Makes sure that the `n` bytes at `at` are in memory. They must lie in the file.
+fn Window.load(mut w: Window, fd: std.os.Fd, at: u64, n: u64) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if at >= w.from && at + n <= w.from + w.bytes.len() { return }
+    if w.ahead > 0 && at + AHEAD > w.ahead {
+        let first = std.num.max(at, w.ahead)
+        w.ahead = first + AHEAD
+        // Only a hint: without it everything is read all the same.
+        if first < w.size { std.sys.advise_file(fd.borrow(), first, std.num.min(AHEAD, w.size - first), .WillNeed) ?? () }
+    }
+    w.bytes.clear()
+    w.from = at
+    let _ = std.sys.Fs.read_at(fd, at, std.num.min(std.num.max(n, w.portion), w.size - at), mut w.bytes)?
+    if w.bytes.len() < n { fail mp4.Bad { why: "the file became shorter while it was read" } }
+}
+
+/// The byte at `at`, which must have been loaded.
+fn Window.byte(w: Window, at: u64) -> u64 { w.bytes.byte(at - w.from).to_u64() }
+
+/// The header of the element at `at` in the file; nothing when there is none.
+fn Window.element(mut w: Window, fd: std.os.Fd, at: u64) -> Option<Element> needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if at >= w.size { return .None }
+    w.load(fd, at, std.num.min(HEADER, w.size - at))?
+    let .Some(e) = header(w.bytes, at - w.from) else { return .None }
+    e.at += w.from
+    .Some(e)
+}
+
+/// The content of a small element that holds a number.
+fn Window.number(mut w: Window, fd: std.os.Fd, e: Element) -> u64 needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    w.load(fd, e.at, std.num.min(e.size, 8))?
+    uint(w.bytes, Element { id: e.id, at: e.at - w.from, size: e.size, unknown: false })?
+}

@@ -1,0 +1,386 @@
+namespace mkv
+
+/// Reads the cluster `e` and gives the place behind it. A live recording does not know how long a
+/// cluster is; it ends where the next element of the top level starts.
+fn read_cluster(mut f: File, mut w: Window, fd: std.os.Fd, e: Element, end: u64) -> u64 needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let whole = e.fits(end)
+    let stop = if whole { e.end() } else { end }
+    let at = e.at
+    let time: Option<u64> = .None
+    while at < stop {
+        let .Some(x) = w.element(fd, at)? else { return pass_damage(mut f, mut w, fd, at, end)? }
+        if is_top(x.id) || x.id == EBML || x.id == SEGMENT {
+            if f.wish == .Webm && whole { f.incomplete = true }
+            return at
+        }
+        if !x.fits(stop) { return pass_damage(mut f, mut w, fd, at, end)? }
+        if x.id == 0xE7 {
+            if x.size > 8 || (f.wish == .Webm && time is .Some(_)) { return pass_damage(mut f, mut w, fd, at, end)? }
+            time = .Some(w.number(fd, x)?)
+        } else if x.id == 0xA3 || x.id == 0xA0 {
+            let .Some(now) = time else { return pass_damage(mut f, mut w, fd, at, end)? }
+            if x.id == 0xA3 {
+                let b = Block { at: x.at, size: x.size, cluster: now, simple: true }
+                if !add_block(mut f, mut w, fd, b)? { count_damage(mut f, x.end() - at) }
+            } else if !read_group(mut f, mut w, fd, x, now)? {
+                count_damage(mut f, x.end() - at)
+            }
+        } else if f.wish == .Webm && x.id != VOID && x.id != CRC && x.id != 0xA7 && x.id != 0xAB {
+            // Apart from Position and PrevSize, don't skip something
+            // that could be a damaged or unsupported block.
+            count_damage(mut f, x.end() - at)
+        }
+        at = x.end()
+    }
+    if !whole && !e.unknown { f.incomplete = true }
+    stop
+}
+
+fn count_damage(mut f: File, n: u64) {
+    f.damaged += n
+    f.places += 1
+}
+
+/// A block and what the elements around it say.
+@derive(Copy)
+struct Block {
+    at: u64
+    size: u64
+    /// The time of the cluster.
+    cluster: u64
+    simple: bool
+    /// Another packet is needed to decode it.
+    refers: bool = false
+    length: u64 = 0
+    /// Whether the file gives the length.
+    timed: bool = false
+    padding: i64 = 0
+    /// What belongs to the block and stands beside it.
+    more: mp4.Span = mp4.Span {}
+}
+
+/// Reads a block group. False when it is damaged.
+fn read_group(mut f: File, mut w: Window, fd: std.os.Fd, e: Element, time: u64) -> bool needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let b = Block { at: 0, size: 0, cluster: time, simple: false }
+    let at = e.at
+    while at < e.end() {
+        let .Some(x) = w.element(fd, at)? else { return false }
+        if !x.fits(e.end()) { return false }
+        // The block, how long it lasts, what it leans on, what to drop at its end, and room.
+        if x.id != 0xA1 && x.id != 0x9B && x.id != 0xFB && x.id != 0x75A2 && x.id != 0xEC { f.beside = true }
+        if f.wish == .Webm {
+            // Reproduce the final sound block's padding and duration. Other groups
+            // can carry references, new codec settings or additions such as alpha.
+            if x.id == 0xA1 {
+                if b.at != 0 { return false }
+            } else if (x.id != 0x9B && x.id != 0x75A2) || x.size > 8 || x.size == 0 ||
+                      (x.id == 0x9B && b.timed) || (x.id == 0x75A2 && b.padding != 0) { return false }
+        }
+        if x.id == 0xA1 {
+            b.at = x.at
+            b.size = x.size
+            // What belongs to other tracks need not be read.
+            if f.wish == .Titles && !is_wanted(mut f, mut w, fd, b)? { return true }
+        } else if x.id == 0xFB {
+            b.refers = true
+        } else if (x.id == 0x9B || x.id == 0x75A2) && x.size <= 8 {
+            w.load(fd, x.at, x.size)?
+            let y = Element { id: x.id, at: x.at - w.from, size: x.size, unknown: false }
+            if x.id == 0x9B {
+                b.length = uint(w.bytes, y)?
+                b.timed = true
+            } else {
+                b.padding = sint(w.bytes, y)?
+                if f.wish == .Webm && b.padding <= 0 { return false }
+            }
+        } else if x.id == 0x75A1 && (f.wish == .Convertible || f.wish == .Titles) {
+            b.more = find_addition(mut w, fd, x)?
+        }
+        at = x.end()
+    }
+    if b.at == 0 { return false }
+    add_block(mut f, mut w, fd, b)?
+}
+
+/// The first addition with the number 1 (RFC 9559, "BlockAdditions"), which is where WebVTT has its settings.
+fn find_addition(mut w: Window, fd: std.os.Fd, e: Element) -> mp4.Span needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let at = e.at
+    while at < e.end() {
+        let .Some(x) = w.element(fd, at)? else { break }
+        if !x.fits(e.end()) { break }
+        at = x.end()
+        if x.id != 0xA6 { continue }
+        let number: u64 = 1
+        let found = mp4.Span {}
+        let y = x.at
+        while y < x.end() {
+            let .Some(z) = w.element(fd, y)? else { break }
+            if !z.fits(x.end()) { break }
+            if z.id == 0xEE && z.size <= 8 { number = w.number(fd, z)? } else if z.id == 0xA5 { found = span(z) }
+            y = z.end()
+        }
+        if number == 1 && found.len > 0 { return found }
+    }
+    mp4.Span {}
+}
+
+/// Whether the titles of track `i` are read as text.
+fn takes_words(f: File, i: u64) -> bool {
+    if f.wish != .Convertible && f.wish != .Titles { return false }
+    f.tracks[i].closed == "" && is_text(f.tracks[i]) && (f.only is .None || f.only == .Some(i))
+}
+
+/// Whether a block belongs to a track with subtitles. Of the others only the first time counts.
+fn is_wanted(mut f: File, mut w: Window, fd: std.os.Fd, b: Block) -> bool needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if b.size < 4 { return true }
+    w.load(fd, b.at, std.num.min(b.size, HEADER))?
+    let x = b.at - w.from
+    let .Some(number) = vint(w.bytes, mut x, 8, false) else { return true }
+    let i: u64 = 0
+    while i < f.tracks.len() && f.tracks[i].number != number.0 { i += 1 }
+    if i == f.tracks.len() { return false }
+    let kind = f.tracks[i].kind
+    if kind == PICTURE || kind == SOUND {
+        // A damaged one says nothing here, and no other track misses it.
+        if f.tracks[i].first is .None && x + w.from - b.at + 3 <= b.size && b.cluster < mp4.TIME_LIMIT.to_u64() / f.tick / 2 {
+            f.tracks[i].first = .Some(b.cluster.to_i64() + std.bytes.load_i16_be(w.bytes, x).to_i64())
+        }
+        return false
+    }
+    kind == TITLES && (f.only is .None || f.only == .Some(i))
+}
+
+/// Reads the titles of a block. `at` is where its packets begin.
+fn add_words(mut f: File, mut w: Window, fd: std.os.Fd, b: Block, i: u64, at: u64, offset: i64) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if b.cluster >= mp4.TIME_LIMIT.to_u64() / f.tick / 2 { fail mp4.Bad { why: "a time in the file is too large" } }
+    let time = b.cluster.to_i64() + (if f.tracks[i].stretch == 1.0 { offset } else { std.f64.round(offset.to_f64() * f.tracks[i].stretch).to_i64() })
+    let length: Option<u64> = if b.timed { .Some(std.num.min(b.length, 1_000_000_000_000)) } else if f.tracks[i].step > 0 { .Some(f.tracks[i].step / f.tick) } else { .None }
+    let from = at
+    for k in 0..f.laces.len() {
+        let size = f.laces[k]
+        if f.tracks[i].titles.len() >= MOST_TITLES { fail mp4.Bad { why: "a track has more than $MOST_TITLES titles" } }
+        if size + b.more.len > f.words { fail mp4.Bad { why: "the titles of the file are together larger than ${WORDS / 1048576} MiB" } }
+        let raw = std.bytes.Bytes.with_capacity(size + f.tracks[i].front.len)
+        raw.push_bytes(f.head.view_range(f.tracks[i].front.at, f.tracks[i].front.at + f.tracks[i].front.len))
+        if size <= WINDOW {
+            w.load(fd, from, size)?
+            raw.push_bytes(w.bytes.view_range(from - w.from, from - w.from + size))
+        } else if std.sys.Fs.read_at(fd, from, size, mut raw)? != size { fail mp4.Bad { why: "the file became shorter while it was read" } }
+        from += size
+        let text = if f.tracks[i].zipped { unzip(raw, f.words)? } else { raw.into_vec() }
+        let more = std.bytes.Bytes.new()
+        if b.more.len > 0 && k == 0 {
+            if std.sys.Fs.read_at(fd, b.more.at, b.more.len, mut more)? != b.more.len { fail mp4.Bad { why: "the file became shorter while it was read" } }
+        }
+        // Titles without text take memory, too.
+        f.words = f.words.saturating_sub(text.len() + more.len() + 16)
+        f.tracks[i].titles.push(Words { time, length, text: move text, more: more.into_vec() })
+    }
+}
+
+/// Unpacks what was compressed with zlib. `most` limits the result.
+pub fn unzip(d: [u8], most: u64) -> Vec<u8> fails { mp4.Bad } {
+    let options = std.compress.deflate.Options { max_out: std.num.min(most, 16_777_216), max_blocks: 100_000 }
+    std.compress.deflate.inflate_zlib(d, options) catch { _ => fail mp4.Bad { why: "a packet that is compressed with zlib is damaged" } }
+}
+
+/// Lists the packets of one block. False when it is damaged.
+fn add_block(mut f: File, mut w: Window, fd: std.os.Fd, b: Block) -> bool needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if b.size < 4 { return false }
+    w.load(fd, b.at, std.num.min(b.size, HEADER))?
+    let x = b.at - w.from
+    let .Some(number) = vint(w.bytes, mut x, 8, false) else { return false }
+    let at = x + w.from
+    if at - b.at + 3 > b.size { return false }
+    let offset = std.bytes.load_i16_be(w.bytes, x).to_i64()
+    let flags = w.byte(at + 2)
+    at += 3
+    let i: u64 = 0
+    while i < f.tracks.len() && f.tracks[i].number != number.0 { i += 1 }
+    // A packet of a track that the list does not name belongs to nothing.
+    if i == f.tracks.len() { return f.wish != .Webm }
+    if f.wish == .Webm {
+        let t = f.tracks[i]
+        // A single visible packet with no lacing. Only the last block can
+        // have a duration or padding that differs from the track default.
+        if flags & 0x7F != 0 || at == b.at + b.size || t.drop_end != 0 { return false }
+        let aac = f.aac_padding && t.codec == .Aac
+        // AAC may end with just a BlockDuration. This is presentation
+        // metadata, not a sample count to discard. In either case it must be last.
+        if aac && t.last_length != 0 { return false }
+        let duration_only = aac && b.timed && b.length > 0 && b.padding == 0
+        if !b.simple && !duration_only && ((t.codec != .Opus && !aac) || b.padding <= 0 || b.padding > 120_000_000) { return false }
+        if !b.simple && b.length > 120 { return false }
+    }
+    let words = takes_words(f, i)
+    if f.wish == .Titles && !words {
+        if f.tracks[i].kind != TITLES {
+            let _ = is_wanted(mut f, mut w, fd, b)?
+            return true
+        }
+        if f.only is .Some(k) && k != i { return true }
+        f.begin = .Some(0)
+    }
+    if !words && (f.wish == .Storable || f.wish == .Convertible) && (f.tracks[i].codec == .Other || f.tracks[i].closed != "") { return true }
+    if f.wish == .Dts && !f.tracks[i].codec_id.starts_with("A_DTS") { return true }
+
+    let end = b.at + b.size
+    let lacing = (flags >> 1) & 3
+    if words {
+        f.laces.clear()
+        if lacing == 0 { f.laces.push(end - at) } else if !read_laces(mut f, mut w, fd, mut at, end, lacing)? { return false }
+        add_words(mut f, mut w, fd, b, i, at, offset)?
+        return true
+    }
+    let begin = f.begin ?? b.cluster
+    f.begin = .Some(begin)
+    let span = if b.cluster < begin { begin - b.cluster } else { b.cluster - begin }
+    if span >= mp4.TIME_LIMIT.to_u64() / f.tick / 2 { fail mp4.Bad { why: "a time in the file is too large" } }
+    let time = if b.cluster < begin { - span.to_i64() } else { span.to_i64() }
+    let stretch = f.tracks[i].stretch
+    time += if stretch == 1.0 { offset } else { std.f64.round(offset.to_f64() * stretch).to_i64() }
+
+    let key = if b.simple { flags & 0x80 != 0 } else { !b.refers }
+    f.laces.clear()
+    if lacing == 0 { f.laces.push(end - at) } else if !read_laces(mut f, mut w, fd, mut at, end, lacing)? { return false }
+    if f.laces.len() > f.room { fail too_many() }
+    let first = true
+    for k in 0..f.laces.len() {
+        let size = f.laces[k]
+        if size > 0x7000_0000 { return false }
+        if size + f.tracks[i].front.len > 0 {
+            f.room -= 1
+            let raw = Raw { pos: at, time: if first { time } else { LACED }, size: size.to_u32(), samples: 0, key }
+            look(mut f.tracks[i], f.head, mut w, fd, mut raw)?
+            f.tracks[i].packets.push(raw)
+            first = false
+        }
+        at += size
+    }
+    end_block(mut f.tracks[i], time, b, f.laces.len())
+    true
+}
+
+/// Remembers what a block says about its end, for the case that it is the last one.
+fn end_block(mut t: Track, time: i64, b: Block, count: u64) {
+    if time >= t.last_time {
+        t.last_time = time
+        t.last_length = if b.length < 1_000_000_000_000 { b.length / count } else { 0 }
+    }
+    let padding = std.num.clamp(b.padding, -86_400_000_000_000, 86_400_000_000_000)
+    t.drop_end = if padding > 0 { padding.to_u64() } else { 0 }
+    if padding < 0 && t.packets.len() == count { t.drop_front = (- padding).to_u64() }
+}
+
+fn too_many() -> mp4.Bad { mp4.Bad { why: "the file has more than ${mp4.MOST} packets, which is not supported" } }
+
+/// The sizes of the packets that share a block (RFC 9559, "Block Lacing"). `at` moves behind them.
+fn read_laces(mut f: File, mut w: Window, fd: std.os.Fd, mut at: u64, end: u64, lacing: u64) -> bool needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if at == end { return false }
+    w.load(fd, at, 1)?
+    let count = w.byte(at) + 1
+    at += 1
+    if lacing == 2 {
+        if (end - at) % count != 0 { return false }
+        for _ in 0..count { f.laces.push((end - at) / count) }
+        return true
+    }
+    let total: u64 = 0
+    let last: i64 = 0
+    for k in 0..count - 1 {
+        let size: u64 = 0
+        if lacing == 1 {
+            loop {
+                if at >= end { return false }
+                w.load(fd, at, 1)?
+                let x = w.byte(at)
+                at += 1
+                size += x
+                if x != 255 { break }
+            }
+        } else {
+            if at >= end { return false }
+            w.load(fd, at, std.num.min(8, end - at))?
+            let x = at - w.from
+            let .Some(v) = vint(w.bytes, mut x, 8, false) else { return false }
+            at = x + w.from
+            // The first size is itself; the others are differences, moved so that none is negative.
+            last = if k == 0 { v.0.to_i64() } else { last + v.0.to_i64() - ((1u64 << (7 * v.1 - 1)) - 1).to_i64() }
+            if last < 0 { return false }
+            size = last.to_u64()
+        }
+        total += size
+        if size > w.size || total > w.size { return false }
+        f.laces.push(size)
+    }
+    if at > end || total > end - at { return false }
+    f.laces.push(end - at - total)
+    true
+}
+
+/// The most bytes of a first packet that are kept to describe the track.
+const START: u64 = 32768
+
+/// Looks into a packet for what the file does not say: how many samples a sound packet has, and
+/// whether an HEVC packet brings its own settings.
+fn look(mut t: Track, head: std.bytes.Bytes, mut w: Window, fd: std.os.Fd, mut raw: Raw) needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let size: u64 = raw.size.to_u64()
+    let whole = size + t.front.len
+    let wants_start = t.codec == .Mp3 || t.codec == .Ac3 || t.codec == .Eac3 || (t.codec == .Vp9 && raw.key)
+    if t.start.is_empty() && wants_start {
+        t.start.push_bytes(head.view_range(t.front.at, t.front.at + std.num.min(t.front.len, START)))
+        let n = std.num.min(size, START)
+        w.load(fd, raw.pos, n)?
+        t.start.push_bytes(w.bytes.view_range(raw.pos - w.from, raw.pos - w.from + n))
+    }
+    if t.codec == .Hevc {
+        if t.inside || t.settings.len < 23 { return }
+        let width = (head.byte(t.settings.at + 21).to_u64() & 3) + 1
+        let at: u64 = 0
+        // The settings come before the first part with picture data.
+        for _ in 0..64 {
+            if at >= whole || whole - at <= width { return }
+            let len: u64 = 0
+            for k in 0..width { len = (len << 8) | peek(t, head, mut w, fd, raw, at + k)? }
+            let kind = (peek(t, head, mut w, fd, raw, at + width)? >> 1) & 63
+            if kind < 32 { return }
+            if kind <= 34 {
+                t.inside = true
+                return
+            }
+            at += width + len
+        }
+        return
+    }
+    if t.codec == .Opus {
+        let a = peek(t, head, mut w, fd, raw, 0)?
+        let b = if whole > 1 { peek(t, head, mut w, fd, raw, 1)? } else { 0 }
+        raw.samples = opus_samples(a, b).to_u16()
+    } else if t.codec == .Flac || t.codec == .Mp3 {
+        let bytes = [0u8; 16]
+        let n = std.num.min(whole, 16)
+        for k in 0..n { bytes[k] = peek(t, head, mut w, fd, raw, k)?.to_u8() }
+        raw.samples = (if t.codec == .Flac { flac_samples(bytes) } else { mp3_samples(bytes) }).to_u16()
+    } else if t.codec == .Eac3 {
+        let at: u64 = 0
+        let blocks: u64 = 0
+        while at < whole && whole - at >= 6 {
+            let bytes = [0u8; 6]
+            for k in 0..6u64 { bytes[k] = peek(t, head, mut w, fd, raw, at + k)?.to_u8() }
+            let .Some(s) = eac3_frame(bytes) else { break }
+            if s.id == 0 && s.kind != 1 { blocks += s.blocks }
+            at += s.size
+        }
+        if blocks != 6 { t.odd += 1 }
+        raw.samples = 1536
+    }
+}
+
+/// Byte `i` of a packet, with the bytes that were taken off its front.
+fn peek(t: Track, head: std.bytes.Bytes, mut w: Window, fd: std.os.Fd, raw: Raw, i: u64) -> u64 needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    if i < t.front.len { return head.byte(t.front.at + i).to_u64() }
+    let at = i - t.front.len
+    if at >= raw.size.to_u64() { return 0 }
+    w.load(fd, raw.pos + at, 1)?
+    w.byte(raw.pos + at)
+}

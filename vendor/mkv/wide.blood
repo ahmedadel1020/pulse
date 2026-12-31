@@ -1,0 +1,211 @@
+/// Reads the subtitles of a large file on several threads. Everything between them has to be passed, one block header
+/// after the other; that is most of the work, and it can start at many clusters at once.
+namespace mkv
+
+/// Where the clusters begin that the index of the file names (RFC 9559, "Cues"). Nothing depends on whether that is
+/// right: see [[File.read_titles]].
+const CUES_LIMIT: u64 = 16_777_216
+/// One stretch for a thread is not smaller than this.
+const LEAST_STRETCH: u64 = 4_194_304
+/// The most stretches.
+const STRETCHES: u64 = 64
+
+struct Stretch {
+    from: u64
+    /// Where the reading stopped.
+    upto: u64 = 0
+    file: Option<File> = .None
+    bad: Option<str> = .None
+    io: Option<std.sys.IoError> = .None
+}
+
+/// Reads the headers of the open file `fd` and its subtitles: the titles of tracks with text, the places of packets of
+/// the others, or of track `only` alone. The result does not depend on the number of threads.
+///
+/// The file is cut at clusters that its index names, and each stretch is read as if it were the rest of the file, up to
+/// the next cut. A stretch counts only if the one before it ends exactly where it begins; otherwise the reading goes on
+/// from there in one piece, as if there had been no cuts.
+pub fn File.read_titles(fd: std.os.Fd, only: Option<u64>) -> File needs { std.sys.Fs, std.tasks.Tasks } fails { mp4.Bad, std.sys.IoError } {
+    File.read_titles_by(fd, only, LEAST_STRETCH)?
+}
+
+/// [[File.read_titles]] with stretches of at least `least` bytes, for tests: the result is the same for any number.
+pub fn File.read_titles_by(fd: std.os.Fd, only: Option<u64>, least: u64) -> File needs { std.sys.Fs, std.tasks.Tasks } fails { mp4.Bad, std.sys.IoError } {
+    let f = File { size: std.sys.Fs.size(fd)?, wish: .Titles, head: std.bytes.Bytes.new(), only }
+    let w = Window.new(f.size)
+    let (from, end) = open_segment(mut f, mut w, fd)?
+    let at = read_segment(mut f, mut w, fd, from, end, [end], false)?
+    if f.tracks.is_empty() { fail mp4.Bad { why: "the file has no list of tracks" } }
+    // Without general information in front the length of a tick is not known yet.
+    let starts = if f.informed && (end - at) / 2 >= least { find_starts(mut w, fd, from, at, end, least)? } else { [] }
+    if !starts.is_empty() {
+        let parts: Vec<Stretch> = [Stretch { from: x } for x in starts]
+        let stops = starts.clone()
+        std.tasks.par_for_chunks_mut(mut parts, 1) { _, p => read_stretch(f, fd, end, stops, mut p[0]) }
+        let i: u64 = 0
+        while i < parts.len() {
+            if parts[i].from < at {
+                i += 1
+                continue
+            }
+            if parts[i].from > at {
+                // A gap up to the next cut, or a cut that was none.
+                at = read_segment(mut f, mut w, fd, at, end, stops, true)?
+                continue
+            }
+            if parts[i].bad is .Some(why) { fail mp4.Bad { why: why.clone() } }
+            if parts[i].io is .Some(e) { fail std.sys.IoError { kind: e.kind, path: e.path.clone() } }
+            at = parts[i].upto
+            let part = std.mem.take(mut parts[i].file)
+            if move part is .Some(x) { merge(mut f, move x)? }
+            i += 1
+        }
+    }
+    let _ = read_segment(mut f, mut w, fd, at, end, [end], true)?
+    f
+}
+
+/// Reads one stretch in a thread, with the headers of `f`.
+fn read_stretch(f: File, fd: std.os.Fd, end: u64, stops: Vec<u64>, mut p: Stretch) needs { std.sys.Fs } {
+    let x = File { size: f.size, wish: .Titles, tick: f.tick, informed: true, only: f.only, head: std.bytes.Bytes.new() }
+    x.head.push_bytes(f.head)
+    for t in f.tracks {
+        let y = t.clone()
+        y.titles = []
+        y.packets = []
+        x.tracks.push(move y)
+    }
+    let w = Window.new(f.size)
+    w.ahead = 1
+    try {
+        p.upto = read_segment(mut x, mut w, fd, p.from, end, stops, true)?
+        p.file = .Some(move x)
+    } catch {
+        mp4.Bad { why } => p.bad = .Some(why.clone()),
+        std.sys.IoError { kind, path } => p.io = .Some(std.sys.IoError { kind, path: path.clone() }),
+    }
+}
+
+/// Adds what a later stretch found.
+fn merge(mut f: File, move x: File) fails { mp4.Bad } {
+    f.damaged += x.damaged
+    f.places += x.places
+    f.incomplete = f.incomplete || x.incomplete
+    f.another = f.another || x.another
+    f.chapters = f.chapters || x.chapters
+    for a in x.attachments { if f.attachments.len() < NAME_LIMIT { f.attachments.push(a.clone()) } }
+    let used = WORDS - x.words
+    if used > f.words { fail mp4.Bad { why: "the titles of the file are together larger than ${WORDS / 1048576} MiB" } }
+    f.words -= used
+    let listed = mp4.MOST - x.room
+    if listed > f.room { fail too_many() }
+    f.room -= listed
+    for i in 0..f.tracks.len() {
+        if f.tracks[i].first is .None { f.tracks[i].first = x.tracks[i].first }
+        if f.tracks[i].titles.len() + x.tracks[i].titles.len() > MOST_TITLES { fail mp4.Bad { why: "a track has more than $MOST_TITLES titles" } }
+        f.tracks[i].titles.append_move(std.mem.take(mut x.tracks[i].titles))
+        f.tracks[i].packets.append_move(std.mem.take(mut x.tracks[i].packets))
+    }
+}
+
+/// Clusters at which the reading can start, about evenly spread behind `at`, in order. They come from the index; a
+/// file without one is searched at some places.
+fn find_starts(mut w: Window, fd: std.os.Fd, segment: u64, at: u64, end: u64, least: u64) -> Vec<u64> needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let count = std.num.min((end - at) / least, STRETCHES)
+    let step = (end - at) / count
+    let found: Vec<u64> = []
+    let known = read_cues(mut w, fd, segment, end)?
+    if known.is_empty() {
+        for i in 1..std.num.min(count, 16) {
+            let from = at + i * ((end - at) / std.num.min(count, 16))
+            if search_cluster(mut w, fd, from, std.num.min(from.saturating_add(least), end))? is .Some(x) { found.push(x) }
+        }
+    } else {
+        known.sort()
+        let next = at + step
+        for x in known {
+            if x < next || x >= end { continue }
+            if w.element(fd, x)? is .Some(e) && e.id == CLUSTER {
+                found.push(x)
+                next = x + step
+            }
+        }
+    }
+    found.sort()
+    let out: Vec<u64> = []
+    // A place behind the end of the segment would never be reached.
+    for x in found { if x > at && x < end && (out.is_empty() || out[out.len() - 1] < x) { out.push(x) } }
+    out
+}
+
+/// The places of clusters in the index of the file, or nothing.
+fn read_cues(mut w: Window, fd: std.os.Fd, segment: u64, end: u64) -> Vec<u64> needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    // The list of the parts of the file comes first in the segment.
+    let at = segment
+    let place: Option<u64> = .None
+    for _ in 0..8 {
+        let .Some(e) = w.element(fd, at)? else { break }
+        if !e.fits(end) || e.id == CLUSTER { break }
+        if e.id == CUES {
+            place = .Some(at)
+            break
+        }
+        if e.id == SEEK_HEAD && e.size <= WINDOW {
+            w.load(fd, e.at, e.size)?
+            let d = w.bytes.view_range(e.at - w.from, e.end() - w.from)
+            let x: u64 = 0
+            while (next(d, mut x, d.len()) ?? .None) is .Some(s) {
+                if s.id != 0x4DBB { continue }
+                let y = s.at
+                let id: u64 = 0
+                let where: Option<u64> = .None
+                while (next(d, mut y, s.end()) ?? .None) is .Some(z) {
+                    if z.id == 0x53AB { id = uint(d, z) ?? 0 } else if z.id == 0x53AC { where = .Some(uint(d, z) ?? 0) }
+                }
+                if id == CUES && where is .Some(v) && v < end - segment { place = .Some(segment + v) }
+            }
+        }
+        if place is .Some(_) { break }
+        at = e.end()
+    }
+    let .Some(p) = place else { return [] }
+    let .Some(e) = w.element(fd, p)? else { return [] }
+    if e.id != CUES || !e.fits(end) || e.size > CUES_LIMIT { return [] }
+    let d = std.bytes.Bytes.new()
+    if std.sys.Fs.read_at(fd, e.at, e.size, mut d)? != e.size { return [] }
+    let out: Vec<u64> = []
+    let x: u64 = 0
+    while (next(d, mut x, d.len()) ?? .None) is .Some(point) {
+        if point.id != 0xBB { continue }
+        let y = point.at
+        while (next(d, mut y, point.end()) ?? .None) is .Some(track) {
+            if track.id != 0xB7 { continue }
+            let z = track.at
+            while (next(d, mut z, track.end()) ?? .None) is .Some(v) {
+                if v.id == 0xF1 {
+                    let n = uint(d, v) ?? 0
+                    if n < end - segment { out.push(segment + n) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The first place from `from` up to `end` that looks like the beginning of a cluster.
+fn search_cluster(mut w: Window, fd: std.os.Fd, from: u64, end: u64) -> Option<u64> needs { std.sys.Fs } fails { mp4.Bad, std.sys.IoError } {
+    let at = from
+    while at < end && end - at > HEADER {
+        w.load(fd, at, HEADER + 1)?
+        let d = w.bytes.view_of()
+        let x = at - w.from
+        loop {
+            x = std.bytes.find(d, x, d.len(), b"\x1F\x43\xB6\x75")
+            if x + HEADER >= d.len() { break }
+            if header(d, x) is .Some(e) && (d[e.at] == 0xE7 || d[e.at] == 0xBF || d[e.at] == 0xEC) { return .Some(w.from + x) }
+            x += 1
+        }
+        at = std.num.max(at + 1, w.from + d.len() - HEADER)
+    }
+    .None
+}

@@ -1,0 +1,6 @@
+/// Subtitles: SubRip, WebVTT and ASS files (vendored from alecharmon/smear).
+Package {
+    name: "subs"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [Dep { name: "mp4", caps: [.Fs, .Stdio, .Env] }]
+}

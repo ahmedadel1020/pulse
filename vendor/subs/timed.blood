@@ -1,0 +1,436 @@
+/// The forms that subtitles have in MP4: "tx3g", the timed text of 3GPP TS 26.245, and "wvtt", WebVTT in ISO/IEC
+/// 14496-30. In both a track is a row of samples without gaps, and each sample holds everything that is seen while it
+/// lasts.
+namespace subs
+
+/// The samples of a track. All bytes lie one after the other in `data`.
+pub struct Row {
+    pub data: std.bytes.Bytes
+    pub samples: Vec<Piece> = []
+    /// Titles that are seen together with others.
+    pub together: u64 = 0
+    /// Titles that are too short to be seen in the units of the track.
+    pub short: u64 = 0
+}
+
+/// The size of a sample in bytes and its length in units of the track.
+@derive(Copy)
+pub struct Piece { pub size: u32, pub length: u32 }
+
+/// What may be written for one track. Titles that overlap are repeated in many samples.
+const MOST_ROW: u64 = 67_108_864
+
+/// A title on its way into samples: its first unit and the one behind its last.
+@derive(Copy)
+struct Lane { from: u64, to: u64 }
+
+/// Lays titles out as samples. `lanes` are in the order of time; `put` writes a sample from the lanes that are seen,
+/// or an empty one for none; false says that there is more text than a sample can hold.
+fn lay(lanes: Vec<Lane>, put: (mut std.bytes.Bytes, Vec<u64>, u64) -> bool) -> Row fails { mp4.Bad } {
+    let row = Row { data: std.bytes.Bytes.new() }
+    let seen: Vec<u64> = []
+    let live: Vec<u64> = []
+    for i in 0..lanes.len() { if lanes[i].to > lanes[i].from { live.push(i) } else { row.short += 1 } }
+    let next: u64 = 0
+    let now: u64 = 0
+    let last_mixed: Option<u64> = .None
+    while next < live.len() || seen.len() > 0 {
+        while next < live.len() && lanes[live[next]].from <= now {
+            seen.push(live[next])
+            next += 1
+        }
+        let until: u64 = if next < live.len() { lanes[live[next]].from } else { std.u64.MAX }
+        for i in seen { until = std.num.min(until, lanes[i].to) }
+        if until == std.u64.MAX { break }
+        if seen.len() > 1 {
+            for i in seen { if (last_mixed ?? 0) <= i || last_mixed is .None {
+                row.together += 1
+                last_mixed = .Some(i + 1)
+            } }
+        }
+        // A sample can last 2^32 - 1 units, which are 49 days. Longer rests are cut.
+        while until > now {
+            let n: u64 = std.num.min(until - now, std.u32.MAX_U64)
+            let at = row.data.len()
+            if !put(mut row.data, seen, now) { fail mp4.Bad { why: "the text that is seen at one time has more than 65,535 bytes, which tx3g cannot hold" } }
+            row.samples.push(Piece { size: (row.data.len() - at).to_u32(), length: n.to_u32() })
+            if row.data.len() > MOST_ROW { fail mp4.Bad { why: "so many titles overlap that the track would be larger than ${MOST_ROW / 1048576} MiB" } }
+            now += n
+        }
+        seen.retain { i => lanes[i].to > now }
+    }
+    row
+}
+
+/// The units of titles, which must be in the order of time.
+fn lanes_of(all: Vec<Title>, rate: u64) -> Vec<Lane> fails { mp4.Bad } {
+    let out: Vec<Lane> = Vec.with_capacity(all.len())
+    for t in all { out.push(Lane { from: ticks(t.from, rate)?, to: ticks(t.to, rate)? }) }
+    out
+}
+
+/// A time in units of a track that has `rate` of them in a second.
+fn ticks(t: i64, rate: u64) -> u64 fails { mp4.Bad } {
+    mp4.scale(if t < 0 { 0 } else { t.to_u64() }, rate, 1_000_000_000)?
+}
+
+/// How a tx3g track looks, for a picture of a given size.
+@derive(Copy)
+pub struct Box { pub width: u64, pub height: u64, pub down: u64, pub letters: u64 }
+
+/// The usual look: across the whole picture, in its lower part, with letters of a twentieth of its height.
+pub fn Box.of(width: u64, height: u64) -> Box {
+    let w = std.num.clamp(width, 16, 32767)
+    let h = std.num.clamp(height, 16, 32767)
+    let part = h * 3 / 10
+    Box { width: w, height: part, down: h - part - h / 20, letters: std.num.clamp(h / 20, 6, 255) }
+}
+
+/// The sample entry of a tx3g track (3GPP TS 26.245, 5.16). Bits 31 and 30 of the flags are those of QuickTime for
+/// tracks of which all titles are forced.
+pub fn tx3g_entry(x: Box, forced: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x01")
+    b.push_u32_be(if forced { 0xC000_0000 } else { 0 })
+    // In the middle, at the lower border, on a background that is not seen.
+    b.push_byte(1)
+    b.push_byte(255)
+    b.push_u32_be(0)
+    b.push_u16_be(0)
+    b.push_u16_be(0)
+    b.push_u16_be(x.height.to_u16())
+    b.push_u16_be(x.width.to_u16())
+    put_record(mut b, 0, 0, 0, x.letters, 0xFFFFFF)
+    // One font: 8 + 2 + 3 + 10 bytes.
+    b.push_bytes(b"\x00\x00\x00\x17ftab\x00\x01\x00\x01\x0ASans-Serif")
+    mp4.boxed("tx3g", b)
+}
+
+fn put_record(mut b: std.bytes.Bytes, from: u64, to: u64, style: u8, letters: u64, colour: u32) {
+    b.push_u16_be(from.to_u16())
+    b.push_u16_be(to.to_u16())
+    b.push_u16_be(1)
+    b.push_byte(style)
+    b.push_byte(letters.to_u8())
+    b.push_u32_be((colour << 8) | 255)
+}
+
+/// How many characters some text has.
+fn count_chars(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for c in b { if c & 0xC0 != 0x80 { n += 1 } }
+    n
+}
+
+/// Titles as samples of tx3g. Titles that are seen at the same time stand one below the other in one sample.
+pub fn tx3g_row(all: Vec<Title>, rate: u64, box: Box, mut lost: Losses) -> Row fails { mp4.Bad } {
+    for t in all {
+        let bits: u64 = if t.rich.place != 0 { PLACE } else { 0 }
+        for x in t.rich.runs {
+            if x.look.face != 0 { bits |= FACE }
+            if x.look.size != 0 { bits |= SIZE }
+            if x.look.style & STRUCK != 0 { bits |= STRIKE }
+        }
+        lost.add(bits)
+    }
+    lay(lanes_of(all, rate)?) { out, seen, _ =>
+        let at = out.len()
+        out.push_u16_be(0)
+        for k in 0..seen.len() {
+            if k > 0 { out.push_byte(10) }
+            out.push_bytes(all[seen[k]].rich.text)
+        }
+        let n = out.len() - at - 2
+        if n > 65535 { return false }
+        out.put_u16_be(at, n.to_u16())
+        let styl = out.len()
+        let records: u64 = 0
+        let chars: u64 = 0
+        for k in 0..seen.len() {
+            if k > 0 { chars += 1 }
+            let b = all[seen[k]].rich.text.view_of()
+            let from: u64 = 0
+            for x in all[seen[k]].rich.runs {
+                let m = count_chars(b[from..x.end])
+                let style = x.look.style & 7
+                if style != 0 || x.look.colour != PLAIN {
+                    if records == 0 {
+                        out.push_u32_be(0)
+                        out.push_str("styl")
+                        out.push_u16_be(0)
+                    }
+                    put_record(mut out, chars, chars + m, style, box.letters, if x.look.colour == PLAIN { 0xFFFFFF } else { x.look.colour })
+                    records += 1
+                }
+                chars += m
+                from = x.end
+            }
+        }
+        if records > 0 {
+            out.put_u32_be(styl, (out.len() - styl).to_u32())
+            out.put_u16_be(styl + 8, records.to_u16())
+        }
+        true
+    }?
+}
+
+/// The usual look of a tx3g track, from its sample entry.
+pub struct Entry {
+    pub forced: bool = false
+    priv style: u8 = 0
+    priv letters: u8 = 0
+    priv colour: u32 = 0xFFFFFF
+    priv font: u64 = 0
+    priv fonts: Vec<(u64, str)> = []
+}
+
+/// Reads a sample entry without the header of its box. What is missing at the end has its usual value.
+pub fn read_entry(b: [u8]) -> Entry {
+    let e = Entry {}
+    if b.len() >= 12 { e.forced = std.bytes.load_u32_be(b, 8) & 0x8000_0000 != 0 }
+    if b.len() < 38 { return e }
+    e.font = std.bytes.load_u16_be(b, 30).to_u64()
+    e.style = b[32] & 7
+    e.letters = b[33]
+    e.colour = std.bytes.load_u32_be(b, 34) >> 8
+    let at: u64 = 38
+    while b.len() - at >= 8 {
+        let size: u64 = std.bytes.load_u32_be(b, at).to_u64()
+        if size < 8 || size > b.len() - at { break }
+        if std.bytes.load_u32_be(b, at + 4) == mp4.tag("ftab") && size >= 10 {
+            let x = b[at + 8..at + size]
+            let k: u64 = 2
+            for _ in 0..std.bytes.load_u16_be(x, 0) {
+                if x.len() - k < 3 || e.fonts.len() >= 1000 { break }
+                let n: u64 = x[k + 2].to_u64()
+                if n > x.len() - k - 3 { break }
+                e.fonts.push((std.bytes.load_u16_be(x, k).to_u64(), text_of(x[k + 3..k + 3 + n])))
+                k += 3 + n
+            }
+        }
+        at += size
+    }
+    e
+}
+
+/// The text of a sample of tx3g, or of the older "text" of QuickTime, which begins in the same way. Damaged parts are
+/// read as far as they go.
+pub fn rich_from_tx3g(b: [u8], e: Entry, mut forced: bool) -> Rich {
+    let r = Rich.new()
+    if b.len() < 2 { return r }
+    let n: u64 = std.num.min(std.bytes.load_u16_be(b, 0).to_u64(), b.len() - 2)
+    let raw = b[2..2 + n]
+    let text = if n >= 2 && raw[0] == 0xFE && raw[1] == 0xFF { wide_text(raw[2..], true) } else if n >= 2 && raw[0] == 0xFF && raw[1] == 0xFE { wide_text(raw[2..], false) } else { std.bytes.to_str(raw) ?? std.text.from_utf8_lossy(raw) }
+    // The records of the "styl" box: places are counted in characters.
+    let records: Vec<(u64, u64, Look)> = []
+    let at = 2 + n
+    while b.len() - at >= 8 {
+        let size: u64 = std.bytes.load_u32_be(b, at).to_u64()
+        if size < 8 || size > b.len() - at { break }
+        let kind = std.bytes.load_u32_be(b, at + 4)
+        let x = b[at + 8..at + size]
+        if kind == mp4.tag("styl") && x.len() >= 2 && records.is_empty() {
+            let count = std.num.min(std.bytes.load_u16_be(x, 0).to_u64(), (x.len() - 2) / 12)
+            let before: u64 = 0
+            for i in 0..count {
+                let k = 2 + 12 * i
+                let from: u64 = std.bytes.load_u16_be(x, k).to_u64()
+                let to: u64 = std.bytes.load_u16_be(x, k + 2).to_u64()
+                // They must come in order and not overlap.
+                if from < before || to <= from { continue }
+                before = to
+                let look = Look { style: x[k + 6] & 7, colour: std.bytes.load_u32_be(x, k + 8) >> 8 }
+                let font: u64 = std.bytes.load_u16_be(x, k + 4).to_u64()
+                if font != e.font { for f in e.fonts { if f.0 == font && look.face == 0 { look.face = r.face(f.1) } } }
+                if x[k + 7] != e.letters { r.lost |= SIZE }
+                records.push((from, to, look))
+            }
+        } else if kind == mp4.tag("forc") { forced = true } else if kind == mp4.tag("krok") { r.lost |= PARTS } else if kind == mp4.tag("tbox") { r.lost |= PLACE } else if kind == mp4.tag("hlit") || kind == mp4.tag("hclr") { r.lost |= EFFECT }
+        at += size
+    }
+    let usual = Look { style: e.style, colour: e.colour }
+    let t: [u8] = text
+    let (i, chars, k) = (0u64, 0u64, 0u64)
+    let now = usual
+    let after = false
+    while i < t.len() {
+        while k < records.len() && records[k].1 <= chars { k += 1 }
+        let look = if k < records.len() && records[k].0 <= chars { records[k].2 } else { usual }
+        if look != now {
+            r.close(shown_look(now))
+            now = look
+        }
+        let end = i + 1
+        while end < t.len() && t[end] & 0xC0 == 0x80 { end += 1 }
+        // Every sign that begins a new line (5.11).
+        let one = t[i..end]
+        let line = one == b"\xE2\x80\xA8"[..] || one == b"\xE2\x80\xA9"[..] || one == b"\xC2\x85"[..]
+        if line { r.text.push_byte(10) } else if one.len() == 1 { if one[0] != 0 { put_plain(mut r.text, one[0], mut after) } } else {
+            r.text.push_bytes(one)
+            after = false
+        }
+        chars += 1
+        i = end
+    }
+    r.close(shown_look(now))
+    r.trim()
+    r
+}
+
+/// White is what players show anyway.
+fn shown_look(l: Look) -> Look { if l.colour == 0xFFFFFF { Look { style: l.style, face: l.face } } else { l } }
+
+/// UTF-16 with the ends of lines as they are, because places in the text are counted. Halves of characters become
+/// signs for something that cannot be read.
+fn wide_text(d: [u8], big: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let high: u32 = 0
+    for i in 0..d.len() / 2 {
+        let c: u32 = if big { std.bytes.load_u16_be(d, 2 * i).to_u32() } else { std.bytes.load_u16_le(d, 2 * i).to_u32() }
+        if high != 0 {
+            let pair = c >= 0xDC00 && c < 0xE000
+            put_char(mut out, if pair { 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { 0xFFFD })
+            high = 0
+            if pair { continue }
+        }
+        if c >= 0xD800 && c < 0xDC00 { high = c } else { put_char(mut out, if c >= 0xDC00 && c < 0xE000 { 0xFFFD } else { c }) }
+    }
+    if high != 0 { put_char(mut out, 0xFFFD) }
+    out.to_str() ?? ""
+}
+
+/// The sample entry of a wvtt track (ISO/IEC 14496-30): the header of the file stands in it.
+pub fn wvtt_entry(head: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x01")
+    b.push_bytes(mp4.boxed("vttC", if head.is_empty() { "WEBVTT" } else { head }))
+    mp4.boxed("wvtt", b)
+}
+
+/// The header of the file in a sample entry of wvtt without the header of its box.
+pub fn read_wvtt_entry(b: [u8]) -> str {
+    let out = ""
+    if b.len() > 8 { each_box(b[8..]) { kind, x => if kind == mp4.tag("vttC") { out = text_of(x) } } }
+    if out.starts_with("WEBVTT") { trim_lines(out) } else { "WEBVTT" }
+}
+
+/// Calls `f` for the boxes in `b`, up to the first that is damaged.
+@inline
+fn each_box(b: [u8], f: (u32, [u8]) -> ()) {
+    let at: u64 = 0
+    while b.len() - at >= 8 {
+        let size: u64 = std.bytes.load_u32_be(b, at).to_u64()
+        if size < 8 || size > b.len() - at { break }
+        f(std.bytes.load_u32_be(b, at + 4), b[at + 8..at + size])
+        at += size
+    }
+}
+
+/// Titles of WebVTT as samples of wvtt. The titles must be in the order of time.
+pub fn wvtt_row(s: Script, rate: u64) -> Row fails { mp4.Bad } {
+    let lanes: Vec<Lane> = Vec.with_capacity(s.cues.len())
+    for c in s.cues { lanes.push(Lane { from: ticks(c.from, rate)?, to: ticks(c.to, rate)? }) }
+    lay(lanes) { out, seen, now =>
+        if seen.is_empty() { out.push_bytes(b"\x00\x00\x00\x08vtte") }
+        for i in seen {
+            let c = s.cues[i]
+            let at = out.len()
+            out.push_u32_be(0)
+            out.push_str("vttc")
+            // The same title in the next sample has the same number.
+            out.push_bytes(b"\x00\x00\x00\x0Cvsid")
+            out.push_u32_be((i & 0x7FFF_FFFF).to_u32())
+            if !c.id.is_empty() { out.push_bytes(mp4.boxed("iden", c.id)) }
+            if has_stamps(c.text) {
+                // The time of this sample on the clock of the times inside the title.
+                let t = std.bytes.Bytes.new()
+                put_stamp(mut t, (mp4.scale(now, 1_000_000_000, rate) ?? 0).to_i64(), '.')
+                out.push_bytes(mp4.boxed("ctim", t))
+            }
+            if !c.settings.is_empty() { out.push_bytes(mp4.boxed("sttg", c.settings)) }
+            out.push_bytes(mp4.boxed("payl", c.text))
+            out.put_u32_be(at, (out.len() - at).to_u32())
+        }
+        true
+    }?
+}
+
+/// Whether times stand inside a title.
+fn has_stamps(text: str) -> bool {
+    let b: [u8] = text
+    for i in 0..b.len() { if b[i] == '<' && i + 1 < b.len() && is_digit(b[i + 1]) { return true } }
+    false
+}
+
+/// Titles that come out of samples of wvtt.
+pub struct Gather {
+    pub cues: Vec<Cue> = []
+    /// Titles of the sample before: their numbers and places in `cues`.
+    priv open: Vec<(Option<u32>, u64)> = []
+    priv bytes: u64 = 0
+}
+
+pub fn Gather.new() -> Gather { Gather {} }
+
+/// Reads one sample, which is seen from `from` to `to`. A title that goes on from the sample before becomes longer.
+pub fn Gather.add(mut g: Gather, b: [u8], from: i64, to: i64) fails { mp4.Bad } {
+    let before = std.mem.take(mut g.open)
+    let notes = ""
+    let at: u64 = 0
+    while b.len() - at >= 8 {
+        let size: u64 = std.bytes.load_u32_be(b, at).to_u64()
+        if size < 8 || size > b.len() - at { break }
+        let kind = std.bytes.load_u32_be(b, at + 4)
+        let x = b[at + 8..at + size]
+        at += size
+        if kind == mp4.tag("vtta") { notes = text_of(x) }
+        if kind != mp4.tag("vttc") { continue }
+        let number: Option<u32> = .None
+        let clock: Option<i64> = .None
+        let c = Cue { from, to }
+        each_box(x) { k, y =>
+            if k == mp4.tag("vsid") && y.len() >= 4 { number = .Some(std.bytes.load_u32_be(y, 0)) } else if k == mp4.tag("iden") { c.id = one_line(y) } else if k == mp4.tag("sttg") { c.settings = one_line(y) } else if k == mp4.tag("payl") { c.text = trim_ends(y) } else if k == mp4.tag("ctim") {
+                let z: u64 = 0
+                clock = vtt_stamp(y, mut z)
+            }
+        }
+        // Times inside count on a clock of their own, whose place is given.
+        if clock is .Some(t) { if t != from { c.text = move_stamps(c.text, 1, 1, from - t)? } }
+        let found: Option<u64> = .None
+        if before.len() < 1000 {
+            for o in before {
+                if found is .None && g.cues[o.1].to == from && (o.0 is .None) == (number is .None) && (o.0 ?? 0) == (number ?? 0) && g.cues[o.1].text == c.text && g.cues[o.1].id == c.id && g.cues[o.1].settings == c.settings { found = .Some(o.1) }
+            }
+        }
+        if found is .Some(i) {
+            g.cues[i].to = to
+            g.open.push((number, i))
+            continue
+        }
+        check_room(g.cues.len())?
+        g.bytes += c.text.len()
+        if g.bytes > MOST_TEXT { fail mp4.Bad { why: "the track has more than ${MOST_TEXT / 1048576} MiB of text" } }
+        c.notes = std.mem.take(mut notes)
+        g.open.push((number, g.cues.len()))
+        g.cues.push(move c)
+    }
+}
+
+/// Text that must stand in one line.
+fn one_line(b: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in b { out.push_byte(if c == 10 || c == 13 { 32 } else { c }) }
+    text_of(trim_blank(out))
+}
+
+/// Text without line ends at its end and without empty lines, which would end a title in a file.
+fn trim_ends(b: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let after = false
+    for c in b {
+        if (c == 10 && !after || c == 13) && (out.len() == 0 || out.byte(out.len() - 1) == 10) { out.push_byte(' ') }
+        put_plain(mut out, c, mut after)
+    }
+    while out.len() > 0 && (out.byte(out.len() - 1) == 10 || out.byte(out.len() - 1) == 32) { out.truncate(out.len() - 1) }
+    text_of(out)
+}

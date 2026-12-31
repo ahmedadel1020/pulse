@@ -1,0 +1,377 @@
+namespace mkv
+
+/// A new file: what the package mp4 needs to write it.
+pub struct New {
+    pub movie: mp4.Movie
+    pub takes: Vec<mp4.Take>
+    pub timescale: u64
+    /// The samples of new tracks with text, which are no part of the file: for the writer the input behind the file and
+    /// behind sound that was made anew.
+    pub held: Vec<u8>
+    /// What the user should know.
+    pub notes: Vec<str>
+}
+
+/// One track as it will be in the new file.
+struct Lane {
+    track: u64
+    timing: Timing
+    entry: Vec<u8>
+    /// Sample groups.
+    more: Vec<u8>
+}
+
+/// The times and the sample entry of track `i`, or the reason why it cannot be stored.
+fn lane(f: File, i: u64) -> Lane fails { mp4.Bad } {
+    let t = f.tracks[i]
+    if t.codec == .Other { fail mp4.Bad { why: "its codec is not one that can be stored${if t.codec_id == "A_VORBIS" { "; --sound aac encodes it anew" } else { "" }}" } }
+    if t.closed != "" { fail mp4.Bad { why: t.closed.clone() } }
+    // Every packet gets the common start back, so a small file could ask for one that fills the disk.
+    if t.front.len * t.packets.len() > f.size + 64 * 1024 * 1024 { fail mp4.Bad { why: "the new file would be much larger than this one" } }
+    let d = f.head.view_of()
+    if t.kind == PICTURE {
+        let timing = picture_times(t, f.tick)?
+        let seconds = (timing.to - timing.from).to_f64() / timing.rate.to_f64()
+        let entry = picture_entry(t, d, seconds)?
+        return Lane { track: i, timing: move timing, entry: move entry, more: [] }
+    }
+    let s = sound_setup(t, d)?
+    let timing = sound_times(t, f.tick, s.rate, s.samples)?
+    let more = if t.codec == .Opus || t.codec == .Aac { roll(t, s, timing.packets.len()) } else { [] }
+    Lane { track: i, timing: move timing, entry: std.mem.take(mut s.entry), more: move more }
+}
+
+/// Sample groups that say how many packets a decoder needs before the sound is right: 80 ms of Opus, one
+/// packet of AAC (the Opus document, 4.3.6.2; QuickTime File Format, "Audio Priming").
+fn roll(t: Track, s: SoundSetup, count: u64) -> Vec<u8> {
+    let least = s.samples
+    if t.codec == .Opus {
+        for p in t.packets { if p.samples > 0 { least = std.num.min(least, p.samples.to_u64()) } }
+    }
+    roll_groups(if t.codec == .Opus { (3840 + least - 1) / least } else { 1 }, count)
+}
+
+/// The boxes for `count` packets that each need `packets` before them.
+fn roll_groups(packets: u64, count: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(26)
+    out.push_u32_be(mp4.tag("sgpd"))
+    out.push_u32_be(0x100_0000)
+    out.push_u32_be(mp4.tag("roll"))
+    out.push_u32_be(2)
+    out.push_u32_be(1)
+    out.push_u16_be((65536 - packets).to_u16())
+    out.push_u32_be(28)
+    out.push_u32_be(mp4.tag("sbgp"))
+    out.push_u32_be(0)
+    out.push_u32_be(mp4.tag("roll"))
+    out.push_u32_be(1)
+    out.push_u32_be(count.to_u32())
+    out.push_u32_be(1)
+    out.into_vec()
+}
+
+/// The most important track of a kind: the first one that is marked as default, or the first.
+fn main_track(f: File, kind: u64) -> Option<u64> {
+    let first: Option<u64> = .None
+    for i in 0..f.tracks.len() {
+        if f.tracks[i].kind != kind { continue }
+        if f.tracks[i].main { return .Some(i) }
+        if first is .None { first = .Some(i) }
+    }
+    first
+}
+
+/// What is wrong with a file, in words for the user.
+pub fn what_is_wrong(f: File) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.places > 0 { out.push("warning: ${f.damaged} bytes in ${f.places} places of the file are damaged and were passed over") }
+    if f.incomplete { out.push("warning: the file is incomplete; the packets that are there are used") }
+    if f.another { out.push("warning: another recording follows in the same file, which is not used") }
+    out
+}
+
+fn kind_name(kind: u64) -> str {
+    match kind {
+        PICTURE => "picture",
+        SOUND => "sound",
+        17 => "subtitles",
+        18 => "buttons",
+        33 => "metadata",
+        _ => "other",
+    }
+}
+
+fn describe(t: Track, i: u64) -> str {
+    let name = if t.name == "" { "" } else { ", \"${t.name}\"" }
+    "track $i (${kind_name(t.kind)}, ${t.codec_id}$name)"
+}
+
+/// AAC sound that was made for a track whose own sound has no form in MP4. Its packets lie one behind the other in the second input of
+/// the new file. The first one only prepares the second.
+pub struct Anew {
+    pub track: u64
+    pub sizes: Vec<u32>
+    pub setup: [u8; 2]
+    pub rate: u64
+    pub channels: u64
+    /// When the sound begins, on the clock of the file, and how long it is, in samples.
+    pub start: i64
+    pub samples: u64
+}
+
+/// Samples in a packet of AAC.
+const AAC_FRAME: u64 = 1024
+
+fn anew_lane(x: Anew) -> Lane {
+    let packets: Vec<mp4.Packet> = Vec.with_capacity(x.sizes.len())
+    let pos: u64 = 0
+    for i in 0..x.sizes.len() {
+        let time = x.start + (i * AAC_FRAME).to_i64() - AAC_FRAME.to_i64()
+        let size: u64 = x.sizes[i].to_u64()
+        packets.push(mp4.Packet { dts: time, pts: time, duration: AAC_FRAME, size, pos, key: true, entry: 1 })
+        pos += size
+    }
+    let count = packets.len()
+    let timing = Timing { rate: x.rate, packets: move packets, from: x.start, to: x.start + x.samples.to_i64() }
+    Lane { track: x.track, timing: move timing, entry: mp4.aac_entry(x.setup, x.rate, x.channels), more: roll_groups(1, count) }
+}
+
+/// Plans the new file. The lists of packets in `f` are used up.
+pub fn convert(mut f: File) -> New fails { mp4.Bad } { convert_with(mut f, .None)? }
+
+/// The same with sound that was made anew for one track.
+pub fn convert_with(mut f: File, anew: Option<Anew>) -> New fails { mp4.Bad } {
+    let notes = what_is_wrong(f)
+    let picture = main_track(f, PICTURE)
+    let sound = main_track(f, SOUND)
+    let lanes: Vec<Lane> = []
+    for i in 0..f.tracks.len() {
+        let kind = f.tracks[i].kind
+        if kind == TITLES && !f.tracks[i].titles.is_empty() { continue }
+        if kind != PICTURE && kind != SOUND {
+            notes.push("${describe(f.tracks[i], i)} is not in the new file")
+            continue
+        }
+        if anew is .Some(x) && x.track == i {
+            lanes.push(anew_lane(x))
+            f.tracks[i].packets = []
+            notes.push("${describe(f.tracks[i], i)} was encoded anew as AAC")
+            continue
+        }
+        let usable = f.tracks[i].codec != .Other && f.tracks[i].closed == ""
+        if usable && f.tracks[i].packets.is_empty() {
+            notes.push("${describe(f.tracks[i], i)} has no packets and is not in the new file")
+            continue
+        }
+        let is_main = (picture ?? std.u64.MAX) == i || (sound ?? std.u64.MAX) == i
+        try { lanes.push(lane(f, i)?) } catch {
+            mp4.Bad { why } => {
+                if is_main { fail mp4.Bad { why: "${describe(f.tracks[i], i)} cannot be stored in an MP4 file: $why" } }
+                notes.push("${describe(f.tracks[i], i)} is not in the new file: $why")
+            }
+        }
+        if f.tracks[i].round { notes.push("track $i is a picture for a sphere, which the new file does not say") }
+        if f.tracks[i].stereo { notes.push("track $i has a view for each eye, which the new file does not say") }
+        if f.tracks[i].alpha { notes.push("the transparency of track $i is not in the new file") }
+        f.tracks[i].packets = []
+    }
+    for x in f.attachments { notes.push("the attached file \"$x\" is not in the new file") }
+    if f.chapters { notes.push("the chapters are not in the new file") }
+    if lanes.is_empty() { fail mp4.Bad { why: "there is no packet of picture or sound in the file" } }
+
+    // The new file begins with the first thing that is shown.
+    let begin = std.i64.MAX
+    for x in lanes { begin = std.num.min(begin, mp4.scale_signed(x.timing.from, SECOND, x.timing.rate)?) }
+    let timescale = mp4.common_scale([x.timing.rate for x in lanes])
+    let movie = make_movie(f, lanes, timescale)?
+    let takes: Vec<mp4.Take> = []
+    for k in 0..lanes.len() {
+        let rate = lanes[k].timing.rate
+        let origin = mp4.scale_signed(begin, rate, SECOND)?
+        let from = mp4.scale(std.num.max(lanes[k].timing.from - origin, 0).to_u64(), timescale, rate)?
+        let to = mp4.scale(std.num.max(lanes[k].timing.to - origin, 0).to_u64(), timescale, rate)?
+        let _ = mp4.time(to)?
+        let edits: Vec<mp4.Edit> = []
+        if from > 0 { edits.push(mp4.Edit { length: from, start: -1, rate: 0x10000 }) }
+        edits.push(mp4.Edit { length: std.num.max(to, from + 1) - from, start: lanes[k].timing.from - lanes[k].timing.packets[0].dts, rate: 0x10000 })
+        let t = f.tracks[lanes[k].track]
+        let made = anew is .Some(x) && x.track == lanes[k].track
+        let count = lanes[k].timing.packets.len()
+        takes.push(mp4.Take {
+            track: k,
+            packets: std.mem.take(mut lanes[k].timing.packets),
+            origins: if made { [mp4.Origin { input: 1, until: count }] } else { [] },
+            edits: move edits,
+            front: if made { mp4.Span {} } else { mp4.Span { at: t.front_at, len: t.front.len } },
+            more: std.mem.take(mut lanes[k].more),
+        })
+    }
+    // Titles count on the clock of the file, whose zero is not that of the other times here.
+    let start = nanos((f.begin ?? 0).to_i64(), f.tick)? + begin
+    let held = add_titles(mut f, mut movie, mut takes, if anew is .Some(_) { 2 } else { 1 }, timescale, start, mut notes)?
+    New { movie: move movie, takes: move takes, timescale, held: move held, notes: move notes }
+}
+
+/// Adds the tracks with text as tx3g and gives the bytes of their samples, which are input number `input`. One that has no form there is left out
+/// with a note.
+fn add_titles(mut f: File, mut movie: mp4.Movie, mut takes: Vec<mp4.Take>, input: u64, timescale: u64, start: i64, mut notes: Vec<str>) -> Vec<u8> fails { mp4.Bad } {
+    let held: Vec<u8> = []
+    let (width, height) = (1920u64, 1080u64)
+    if main_track(f, PICTURE) is .Some(i) {
+        let t = f.tracks[i]
+        let (across, down) = pixel(t)
+        width = mp4.scale(t.width - t.crop[0] - t.crop[1], across, down)?
+        height = t.height - t.crop[2] - t.crop[3]
+        if turns(t.roll) % 2 == 1 {
+            let x = width
+            width = height
+            height = x
+        }
+    }
+    for i in 0..f.tracks.len() {
+        if f.tracks[i].titles.is_empty() { continue }
+        let name = describe(f.tracks[i], i)
+        let given = f.tracks[i].language.clone()
+        let wanted = subs.Wanted {
+            language: packed_language(language(given)), tag: if given.contains("-") && given.len() <= 35 { given } else { "" }, name: f.tracks[i].name.clone(),
+            main: f.tracks[i].main, forced: f.tracks[i].forced,
+        }
+        try {
+            let said: Vec<str> = []
+            let s = f.script(i, start)?
+            let x = subs.make_extra(move s, wanted, width, height, mut said)?
+            let track = movie.add_text(x)?
+            takes.push(x.take(track, input, held.len(), timescale)?)
+            held.push_bytes(x.data)
+            for n in said { notes.push("$name: $n") }
+        } catch { mp4.Bad { why } => notes.push("$name is not in the new file: $why") }
+    }
+    held
+}
+
+/// Appends `body` to the headers and gives its place.
+fn add(mut head: std.bytes.Bytes, body: [u8]) -> mp4.Span {
+    let at = head.len()
+    head.push_bytes(body)
+    mp4.Span { at, len: body.len() }
+}
+
+/// The headers of a file that never existed, from which the package mp4 makes those of the new one.
+fn make_movie(f: File, lanes: Vec<Lane>, timescale: u64) -> mp4.Movie fails { mp4.Bad } {
+    let head = std.bytes.Bytes.new()
+    // The movie header (ISO/IEC 14496-12): usual speed and volume, no rotation.
+    let b = std.bytes.Bytes.new()
+    b.push_bytes([0u8; 20])
+    b.push_u32_be(0x10000)
+    b.push_u16_be(0x100)
+    b.push_bytes([0u8; 10])
+    put_matrix(mut b, 0, [false; 2], 0, 0)
+    b.push_bytes([0u8; 28])
+    let header = add(mut head, b)
+    let user = if f.title == "" { mp4.Span {} } else { add(mut head, title_box(f.title)) }
+    let tracks: Vec<mp4.Track> = []
+    for k in 0..lanes.len() {
+        let t = f.tracks[lanes[k].track]
+        let is_sound = t.kind == SOUND
+        b.clear()
+        b.push_bytes([0u8; 32])
+        b.push_u16_be(0)
+        // A player chooses one track of a group. All sound tracks are one group.
+        b.push_u16_be(if is_sound { 1 } else { 0 })
+        b.push_u16_be(if is_sound { 0x100 } else { 0 })
+        b.push_u16_be(0)
+        if is_sound {
+            put_matrix(mut b, 0, [false; 2], 0, 0)
+            b.push_u64_be(0)
+        } else {
+            let (across, down) = pixel(t)
+            let w = std.num.min(mp4.scale((t.width - t.crop[0] - t.crop[1]) << 16, across, down)?, std.u32.MAX_U64)
+            let h = (t.height - t.crop[2] - t.crop[3]) << 16
+            put_matrix(mut b, turns(t.roll), t.mirrored, w, h)
+            b.push_u32_be(w.to_u32())
+            b.push_u32_be(h.to_u32())
+        }
+        let track_header = add(mut head, b)
+        b.clear()
+        b.push_bytes([0u8; 8])
+        b.push_u32_be(if is_sound { mp4.AUDIO } else { mp4.VIDEO })
+        b.push_bytes([0u8; 12])
+        b.push_str(if t.name != "" { t.name } else if is_sound { "Sound" } else { "Picture" })
+        b.push_byte(0)
+        let handler_box = add(mut head, b)
+        b.clear()
+        if is_sound {
+            b.push_bytes(b"\x00\x00\x00\x10smhd\x00\x00\x00\x00\x00\x00\x00\x00")
+        } else {
+            b.push_bytes(b"\x00\x00\x00\x14vmhd\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00")
+        }
+        let information = add(mut head, b)
+        b.clear()
+        b.push_u64_be(1)
+        b.push_bytes(lanes[k].entry)
+        let entries = add(mut head, b)
+        tracks.push(mp4.Track {
+            id: k + 1,
+            handler: if is_sound { mp4.AUDIO } else { mp4.VIDEO },
+            timescale: lanes[k].timing.rate,
+            language: packed_language(language(t.language)),
+            track_header,
+            handler_box,
+            information,
+            entries,
+        })
+    }
+    mp4.Movie { size: f.size, brand: mp4.tag("isom"), timescale, header, user, tracks: move tracks, head: move head }
+}
+
+/// How many quarter turns to the right a picture needs.
+fn turns(roll: f64) -> u64 {
+    if !(roll >= -360.0 && roll <= 360.0) || std.f64.round(roll / 90.0) * 90.0 != roll { return 0 }
+    let left = std.f64.round(roll / 90.0).to_i64()
+    ((8 - left) % 4).to_u64()
+}
+
+/// The matrix that mirrors a picture of the size `w` by `h`, turns it to the right, and moves it back to the
+/// corner.
+fn put_matrix(mut out: std.bytes.Bytes, turn: u64, mirrored: [bool; 2], w: u64, h: u64) {
+    let m: [i64; 4] = match turn {
+        1 => [0, 1, -1, 0],
+        2 => [-1, 0, 0, -1],
+        3 => [0, -1, 1, 0],
+        _ => [1, 0, 0, 1],
+    }
+    for i in 0..2u64 {
+        if mirrored[i] {
+            m[2 * i] = - m[2 * i]
+            m[2 * i + 1] = - m[2 * i + 1]
+        }
+    }
+    let x = (if m[0] < 0 { w } else { 0 }) + (if m[2] < 0 { h } else { 0 })
+    let y = (if m[1] < 0 { w } else { 0 }) + (if m[3] < 0 { h } else { 0 })
+    for v in [m[0] * 65536, m[1] * 65536, 0, m[2] * 65536, m[3] * 65536, 0, x.to_i64(), y.to_i64(), 0x4000_0000] {
+        out.push_u32_be((v & 0xFFFF_FFFF).to_u32())
+    }
+}
+
+/// The title in the form that Apple's players read (QuickTime File Format, "Metadata").
+fn title_box(title: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(title)
+    let n = bytes.len()
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((77 + n).to_u32())
+    out.push_u32_be(mp4.tag("meta"))
+    out.push_u32_be(0)
+    out.push_bytes(b"\x00\x00\x00\x21hdlr\x00\x00\x00\x00\x00\x00\x00\x00mdirappl\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    out.push_u32_be((32 + n).to_u32())
+    out.push_u32_be(mp4.tag("ilst"))
+    out.push_u32_be((24 + n).to_u32())
+    out.push_bytes(b"\xA9nam")
+    out.push_u32_be((16 + n).to_u32())
+    out.push_u32_be(mp4.tag("data"))
+    // UTF-8, any country and language.
+    out.push_u32_be(1)
+    out.push_u32_be(0)
+    out.push_bytes(bytes)
+    out.into_vec()
+}

@@ -1,0 +1,82 @@
+namespace mkv
+
+/// Codec numbers of Matroska that this package can store, and the names that ffprobe has for them and
+/// for others.
+const CODECS: [(str, str, Codec); 40] = [
+    ("V_MPEG4/ISO/AVC", "h264", .H264), ("V_MPEGH/ISO/HEVC", "hevc", .Hevc), ("V_AV1", "av1", .Av1), ("V_VP9", "vp9", .Vp9),
+    ("A_AAC", "aac", .Aac), ("A_OPUS", "opus", .Opus), ("A_FLAC", "flac", .Flac), ("A_MPEG/L3", "mp3", .Mp3),
+    ("A_AC3", "ac3", .Ac3), ("A_EAC3", "eac3", .Eac3), ("V_VP8", "vp8", .Other), ("V_MPEG1", "mpeg1video", .Other),
+    ("V_MPEG2", "mpeg2video", .Other), ("V_MPEG4/ISO/SP", "mpeg4", .Other), ("V_MPEG4/ISO/ASP", "mpeg4", .Other),
+    ("V_MPEG4/ISO/AP", "mpeg4", .Other), ("V_THEORA", "theora", .Other), ("V_PRORES", "prores", .Other), ("V_FFV1", "ffv1", .Other),
+    ("V_MJPEG", "mjpeg", .Other), ("V_UNCOMPRESSED", "rawvideo", .Other), ("A_VORBIS", "vorbis", .Other), ("A_DTS", "dts", .Other),
+    ("A_TRUEHD", "truehd", .Other), ("A_MLP", "mlp", .Other), ("A_MPEG/L2", "mp2", .Other), ("A_MPEG/L1", "mp1", .Other),
+    ("A_PCM/INT/LIT", "pcm_le", .Other), ("A_PCM/INT/BIG", "pcm_be", .Other), ("A_PCM/FLOAT/IEEE", "pcm_float", .Other),
+    ("A_ALAC", "alac", .Other), ("A_WAVPACK4", "wavpack", .Other), ("A_TTA1", "tta", .Other), ("S_TEXT/UTF8", "subrip", .Other),
+    ("S_TEXT/ASS", "ass", .Other), ("S_TEXT/SSA", "ssa", .Other), ("S_TEXT/WEBVTT", "webvtt", .Other), ("S_HDMV/PGS", "hdmv_pgs_subtitle", .Other),
+    ("S_VOBSUB", "dvd_subtitle", .Other), ("S_DVBSUB", "dvb_subtitle", .Other),
+]
+
+fn known(id: str) -> Codec {
+    for x in CODECS { if x.0 == id { return x.2 } }
+    if id.starts_with("A_AAC/") { return .Aac }
+    if id.starts_with("A_AC3/") { return .Ac3 }
+    .Other
+}
+
+/// Whether a track holds subtitles as text that can be read: SubRip, ASS, SSA or WebVTT.
+pub fn is_text(t: Track) -> bool {
+    for id in ["S_TEXT/UTF8", "S_TEXT/ASCII", "S_TEXT/ASS", "S_ASS", "S_TEXT/SSA", "S_SSA", "S_TEXT/WEBVTT", "D_WEBVTT/SUBTITLES", "D_WEBVTT/CAPTIONS"] { if t.codec_id == id { return t.kind == TITLES } }
+    false
+}
+
+/// The name of a track's codec, as ffprobe spells it. An unknown one keeps its number.
+fn codec_name(t: Track) -> str {
+    for x in CODECS { if x.0 == t.codec_id { return x.1.clone() } }
+    if t.codec == .Aac { return "aac" }
+    if t.codec == .Ac3 { return "ac3" }
+    if t.codec_id.starts_with("A_DTS/") { return "dts" }
+    t.codec_id.clone()
+}
+
+/// Languages whose code in Matroska (ISO 639-2/B) is another one in MP4 (ISO 639-2/T).
+const TERMS: [(str, str); 20] = [
+    ("alb", "sqi"), ("arm", "hye"), ("baq", "eus"), ("bur", "mya"), ("chi", "zho"), ("cze", "ces"), ("dut", "nld"), ("fre", "fra"),
+    ("geo", "kat"), ("ger", "deu"), ("gre", "ell"), ("ice", "isl"), ("mac", "mkd"), ("mao", "mri"), ("may", "msa"), ("per", "fas"),
+    ("rum", "ron"), ("slo", "slk"), ("tib", "bod"), ("wel", "cym"),
+]
+
+/// Common languages with two letters (ISO 639-1), as the newer language element has them.
+const SHORT: [(str, str); 48] = [
+    ("ar", "ara"), ("bg", "bul"), ("bn", "ben"), ("ca", "cat"), ("cs", "ces"), ("cy", "cym"), ("da", "dan"), ("de", "deu"),
+    ("el", "ell"), ("en", "eng"), ("es", "spa"), ("et", "est"), ("eu", "eus"), ("fa", "fas"), ("fi", "fin"), ("fr", "fra"),
+    ("ga", "gle"), ("he", "heb"), ("hi", "hin"), ("hr", "hrv"), ("hu", "hun"), ("id", "ind"), ("is", "isl"), ("it", "ita"),
+    ("ja", "jpn"), ("ko", "kor"), ("lt", "lit"), ("lv", "lav"), ("ms", "msa"), ("mt", "mlt"), ("nb", "nob"), ("nl", "nld"),
+    ("no", "nor"), ("pl", "pol"), ("pt", "por"), ("ro", "ron"), ("ru", "rus"), ("sk", "slk"), ("sl", "slv"), ("sq", "sqi"),
+    ("sr", "srp"), ("sv", "swe"), ("ta", "tam"), ("th", "tha"), ("tr", "tur"), ("uk", "ukr"), ("vi", "vie"), ("zh", "zho"),
+]
+
+/// A language in three letters of ISO 639-2/T, from either language element of Matroska.
+fn language(given: str) -> str {
+    let b = std.bytes.of_str(given)
+    let n: u64 = 0
+    while n < b.len() && n < 4 && b[n] != '-' {
+        if b[n] < 'a' || b[n] > 'z' { return "und" }
+        n += 1
+    }
+    let main = given[0..n]
+    if n == 2 {
+        for x in SHORT { if x.0 == main { return x.1.clone() } }
+        return "und"
+    }
+    if n != 3 { return "und" }
+    for x in TERMS { if x.0 == main { return x.1.clone() } }
+    main
+}
+
+/// A language in the 15 bits of a media header.
+fn packed_language(three: str) -> u64 {
+    let b = std.bytes.of_str(three)
+    let out: u64 = 0
+    for c in b { out = (out << 5) | (c.to_u64() - 96) }
+    out
+}

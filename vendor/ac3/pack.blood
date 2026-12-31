@@ -1,0 +1,176 @@
+/// Samples as bytes: all channels in turn, eight samples of up to eight channels at a time.
+///
+/// These functions run without overflow checks. Their numbers are places in a buffer that is made here for 1536 samples of at most 22
+/// channels, and every load and store is still checked against its slice.
+namespace ac3
+
+/// Bytes that a store may reach beyond the last sample.
+priv const REACH: u64 = 32
+
+@inline(always)
+priv fn whole(x: f32, full: f64) -> i32 { std.f64.round_ties_even(std.f64.min(std.f64.max(x.to_f64() * full, -full), full - 1.0)).to_i32() }
+
+/// Appends samples `from` to `to` of the first `outs` channels in `sound`, which has MOST_SAMPLES for each, to `out`. Whole numbers are
+/// rounded to the nearest and held within their range.
+pub fn pack(sound: [f32], outs: u64, form: Form, from: u64, to: u64, mut out: std.bytes.Bytes) {
+    let size = form.bytes()
+    let frame = outs * size
+    let base = out.len()
+    let n = to - from
+    out.resize(base + n * frame + REACH, 0)
+    let b = out.slice_mut(base, base + n * frame + REACH)
+    let done: u64 = 0
+    if outs <= 8 {
+        done = n / 8 * 8
+        match form {
+            .S16 => pack_s16(sound, outs, from, done, mut b)
+            .S24 => pack_s24(sound, outs, from, done, mut b)
+            .F32 => pack_f32(sound, outs, from, done, mut b)
+        }
+    }
+    for i in done..n {
+        for o in 0..outs {
+            let x = sound[o * MOST_SAMPLES + from + i]
+            let p = i * frame + o * size
+            match form {
+                .S16 => std.bytes.store_u16_le_slice(mut b, p, whole(x, 32768.0).to_u16())
+                .S24 => store_24(mut b, p, whole(x, 8388608.0))
+                .F32 => std.bytes.store_u32_le_slice(mut b, p, std.f32.to_bits(x))
+            }
+        }
+    }
+    out.truncate(base + n * frame)
+}
+
+@inline(always)
+priv fn store_24(mut b: [u8], at: u64, x: i32) {
+    let y = x.to_u32()
+    std.bytes.store_u16_le_slice(mut b, at, y.to_u16())
+    b[at + 2] = (y >> 16).to_u8()
+}
+
+@inline(always)
+priv fn pairs_low(a: simd<u32, 8>, b: simd<u32, 8>) -> simd<u32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.u32x8.from_array([x[0], y[0], x[1], y[1], x[4], y[4], x[5], y[5]])
+}
+@inline(always)
+priv fn pairs_high(a: simd<u32, 8>, b: simd<u32, 8>) -> simd<u32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.u32x8.from_array([x[2], y[2], x[3], y[3], x[6], y[6], x[7], y[7]])
+}
+/// Numbers 0, 1 (or 2, 3) and 4, 5 (or 6, 7) of both.
+@inline(always)
+priv fn halves(a: simd<u32, 8>, b: simd<u32, 8>, up: bool) -> simd<u32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    if up { std.simd.u32x8.from_array([x[2], x[3], y[2], y[3], x[6], x[7], y[6], y[7]]) } else { std.simd.u32x8.from_array([x[0], x[1], y[0], y[1], x[4], x[5], y[4], y[5]]) }
+}
+
+/// The nearest whole number of 16 bits in the low half of each lane.
+@inline(always)
+priv fn rounded(sound: [f32], at: u64, mut tmp: [u8; 32]) -> simd<u32, 8> {
+    // Adding this number leaves the whole part in the lowest bits.
+    let x = std.simd.f32x8.load_slice(sound, at).mul(std.simd.f32x8.splat(32768.0)).min(std.simd.f32x8.splat(32767.0)).max(std.simd.f32x8.splat(-32768.0)).add(std.simd.f32x8.splat(12582912.0))
+    std.simd.f32x8.store(x, mut tmp, 0)
+    std.simd.u32x8.load(tmp, 0)
+}
+
+/// Channels `o` and `o + 1` in one lane; what is behind the last channel does not matter.
+@inline(always)
+priv fn couple(sound: [f32], at: u64, o: u64, outs: u64, mut tmp: [u8; 32]) -> simd<u32, 8> {
+    if o >= outs { return std.simd.u32x8.splat(0) }
+    let a = rounded(sound, o * MOST_SAMPLES + at, mut tmp) & std.simd.u32x8.splat(65535)
+    if o + 1 >= outs { return a }
+    a | (rounded(sound, (o + 1) * MOST_SAMPLES + at, mut tmp) << std.simd.u32x8.splat(16))
+}
+
+@inline(always)
+priv fn put_half(x: simd<u32, 8>, up: bool, mut b: [u8], at: u64) {
+    let v = x.to_array()
+    let h = if up { std.simd.u32x4.from_array([v[4], v[5], v[6], v[7]]) } else { std.simd.u32x4.from_array([v[0], v[1], v[2], v[3]]) }
+    std.simd.u32x4.store(h, mut b, at)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn pack_s16(sound: [f32], outs: u64, from: u64, n: u64, mut b: [u8]) {
+    let tmp: [u8; 32] = [0; 32]
+    let step = outs * 2
+    let i: u64 = 0
+    if outs == 2 {
+        while i < n {
+            std.simd.u32x8.store(couple(sound, from + i, 0, 2, mut tmp), mut b, i * 4)
+            i += 8
+        }
+        return
+    }
+    while i < n {
+        let p0 = couple(sound, from + i, 0, outs, mut tmp)
+        let p1 = couple(sound, from + i, 2, outs, mut tmp)
+        let p2 = couple(sound, from + i, 4, outs, mut tmp)
+        let p3 = couple(sound, from + i, 6, outs, mut tmp)
+        let a = pairs_low(p0, p1)
+        let c = pairs_low(p2, p3)
+        let d = pairs_high(p0, p1)
+        let e = pairs_high(p2, p3)
+        // Samples 0 and 4, 1 and 5, 2 and 6, 3 and 7. Each store reaches into the next sample, which comes after it.
+        let r0 = halves(a, c, false)
+        let r1 = halves(a, c, true)
+        let r2 = halves(d, e, false)
+        let r3 = halves(d, e, true)
+        let at = i * step
+        put_half(r0, false, mut b, at)
+        put_half(r1, false, mut b, at + step)
+        put_half(r2, false, mut b, at + 2 * step)
+        put_half(r3, false, mut b, at + 3 * step)
+        put_half(r0, true, mut b, at + 4 * step)
+        put_half(r1, true, mut b, at + 5 * step)
+        put_half(r2, true, mut b, at + 6 * step)
+        put_half(r3, true, mut b, at + 7 * step)
+        i += 8
+    }
+}
+
+@inline(always)
+priv fn lane(sound: [f32], at: u64, o: u64, outs: u64) -> simd<f32, 8> {
+    if o < outs { std.simd.f32x8.load_slice(sound, o * MOST_SAMPLES + at) } else { std.simd.f32x8.splat(0.0) }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn pack_f32(sound: [f32], outs: u64, from: u64, n: u64, mut b: [u8]) {
+    let step = outs * 4
+    let i: u64 = 0
+    while i < n {
+        let at = from + i
+        let r = turned(lane(sound, at, 0, outs), lane(sound, at, 4, outs), lane(sound, at, 1, outs), lane(sound, at, 5, outs), lane(sound, at, 2, outs), lane(sound, at, 6, outs), lane(sound, at, 3, outs), lane(sound, at, 7, outs))
+        for k in 0..8u64 { std.simd.f32x8.store(r[k], mut b, (i + k) * step) }
+        i += 8
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn pack_s24(sound: [f32], outs: u64, from: u64, n: u64, mut b: [u8]) {
+    let half = std.simd.f32x8.splat(0.5)
+    let one = std.simd.i32x8.splat(1)
+    let none = std.simd.i32x8.splat(0)
+    for o in 0..outs {
+        let i: u64 = 0
+        while i < n {
+            let x = std.simd.f32x8.load_slice(sound, o * MOST_SAMPLES + from + i).mul(std.simd.f32x8.splat(8388608.0)).min(std.simd.f32x8.splat(8388607.0)).max(std.simd.f32x8.splat(-8388608.0))
+            // Cut off, then one further where more than a half was lost, or a half beside an odd number.
+            let whole = x.to_i32()
+            let rest = x.sub(std.simd.i32x8.to_f32(whole))
+            let far = rest.abs()
+            let odd = whole & one
+            let more = std.simd.i32x8.select(far > half, one, std.simd.i32x8.select(far == half, odd, none))
+            let y = std.simd.i32x8.select(rest < std.simd.f32x8.splat(0.0), whole - more, whole + more).to_array()
+            for k in 0..8u64 { store_24(mut b, (i + k) * outs * 3 + o * 3, y[k]) }
+            i += 8
+        }
+    }
+}

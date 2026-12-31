@@ -1,0 +1,68 @@
+/// Platform-agnostic media playback service boundary + pure-Blood FLAC probe.
+/// Windows Media Foundation + WASAPI plugs into `MediaEngine` in Milestone 2.
+namespace kineto
+
+@derive(Eq, Show)
+pub enum EngineError {
+    OpenFailed { reason: str }
+    UnsupportedFormat { path: str }
+    NoMediaLoaded
+}
+
+@derive(Copy, Eq, Show)
+pub struct FlacSummary {
+    pub sample_rate: u32
+    pub channels: u8
+    pub bits_per_sample: u8
+}
+
+/// Inspect a FLAC stream header using Blood's pure-Blood `flac` package.
+pub fn probe_flac_header(data: [u8]) -> Option<FlacSummary> {
+    let decoder = flac.Decoder.from_stream_header(data) catch { _ => return .None }
+    let info = decoder.info()
+    .Some(FlacSummary {
+        sample_rate: info.format.sample_rate
+        channels: info.format.channels
+        bits_per_sample: info.format.bits_per_sample
+    })
+}
+
+/// Service interface isolating platform decoding/output from UI and player state.
+pub service MediaEngine {
+    fn open(path: str) -> u64 fails { EngineError }
+    fn play()
+    fn pause()
+    fn stop()
+    fn seek_ms(pos_ms: u64)
+    fn set_volume(volume: f32)
+    fn set_muted(muted: bool)
+    fn set_speed(speed: f32)
+    fn set_eq(eq: EqBands)
+    fn set_video_adjust(adj: VideoAdjust)
+    fn position_ms() -> u64
+    fn duration_ms() -> u64
+}
+
+/// Deterministic in-memory mock layer for unit tests and the Milestone 1 shell.
+pub layer MediaEngine.Memory: MediaEngine {
+    fn open(path: str) -> u64 fails { EngineError } {
+        if path.is_empty() {
+            fail EngineError.UnsupportedFormat { path: path.clone() }
+        }
+        match classify_media(path) {
+            .Audio => 184000
+            .Video => 215000
+        }
+    }
+    fn play() {}
+    fn pause() {}
+    fn stop() {}
+    fn seek_ms(_pos_ms: u64) {}
+    fn set_volume(_volume: f32) {}
+    fn set_muted(_muted: bool) {}
+    fn set_speed(_speed: f32) {}
+    fn set_eq(_eq: EqBands) {}
+    fn set_video_adjust(_adj: VideoAdjust) {}
+    fn position_ms() -> u64 { 0 }
+    fn duration_ms() -> u64 { 0 }
+}

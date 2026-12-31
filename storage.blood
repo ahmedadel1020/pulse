@@ -1,0 +1,31 @@
+/// JSON persistence for settings, playlist queue, recent history, and resume positions.
+namespace kineto
+
+pub fn encode_state(state: PersistedState) -> str {
+    std.json.encode(state)
+}
+
+pub fn decode_state(text: str) -> PersistedState fails { std.json.Bad } {
+    std.json.decode<PersistedState>(text)?
+}
+
+pub fn default_state_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("APPDATA") is .Some(appdata) {
+        return std.path.join(std.path.join(appdata, "Pulse"), "state.json")
+    }
+    "pulse-state.json"
+}
+
+pub fn load_state(path: str) -> PersistedState needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return PersistedState {} }
+    decode_state(text) catch { _ => PersistedState {} }
+}
+
+pub fn save_state(path: str, state: PersistedState) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) catch { _ => "" }
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    let json = encode_state(state)
+    std.sys.write_text(path, json)?
+}

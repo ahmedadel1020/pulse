@@ -1,0 +1,5 @@
+/// Reads MP4 and MOV files and writes small ones, without decoding anything (vendored from alecharmon/smear).
+Package {
+    name: "mp4"
+    caps: [.Fs, .Stdio, .Env]
+}

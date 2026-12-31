@@ -1,0 +1,9 @@
+.blood/
+*.exe
+*.pdb
+*.obj
+*.o
+*.ilk
+state.json
+pulse-state.json
+kineto-state.json

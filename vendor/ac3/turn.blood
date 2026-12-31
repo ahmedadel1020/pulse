@@ -1,0 +1,369 @@
+/// The inverse transforms (ETSI TS 102 366, clause 6.9.4): 256 lines become the two halves of a block of 512 samples.
+///
+/// Before the window the first half of a block is a curve and the same curve backwards with its sign turned, and the second half is one
+/// and the same backwards. So 128 numbers stand for each half: `front`, samples 128 to 255, and `back`, samples 384 to 511. The window
+/// and the sum with the block before come afterwards. Everything here is linear, so channels may be mixed before or after it.
+///
+/// The functions run without overflow checks: whole numbers are only places in arrays of at most 256 here, counted by fixed loops, and
+/// every load and store is still checked against its slice.
+namespace ac3
+
+/// Constants, the same for all threads.
+pub struct Turns {
+    /// cos and sin of 2 pi (8 k + 1) / 4096 for 128 lines and of 2 pi (8 k + 1) / 2048 for 64.
+    long_c: Vec<f32>, long_s: Vec<f32>, short_c: Vec<f32>, short_s: Vec<f32>,
+    /// Between 16 (or 8) points and 8: cos and sin of 2 pi a b / 128 (or / 64), eight values of b for each a.
+    mid_c: Vec<f32>, mid_s: Vec<f32>, small_c: Vec<f32>, small_s: Vec<f32>,
+    /// The upper half of the window, samples 128 to 255, and the lower half backwards, samples 127 to 0; both twice as large (6.9.4.1, step 6).
+    high: Vec<f32>, low: Vec<f32>,
+}
+
+/// The modified Bessel function of order 0.
+priv fn bessel0(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    for k in 1..80u64 {
+        let h = x / (2.0 * k.to_f64())
+        term = term * h * h
+        sum = sum + term
+    }
+    sum
+}
+
+/// The rising half of the window. Table 6.33 has five digits of it; it is the Kaiser-Bessel derived window with alpha 5, which a test compares.
+pub fn window() -> Vec<f64> {
+    let sums: Vec<f64> = []
+    let sum: f64 = 0.0
+    for i in 0..257u64 {
+        let r = 2.0 * i.to_f64() / 256.0 - 1.0
+        sum = sum + bessel0(std.f64.PI * 5.0 * std.f64.sqrt(std.f64.max(0.0, 1.0 - r * r)))
+        sums.push(sum)
+    }
+    let out: Vec<f64> = []
+    for i in 0..256u64 { out.push(std.f64.sqrt(sums[i] / sum)) }
+    out
+}
+
+pub fn Turns.new() -> Turns {
+    let t = Turns { long_c: [], long_s: [], short_c: [], short_s: [], mid_c: [], mid_s: [], small_c: [], small_s: [], high: [], low: [] }
+    for k in 0..128u64 {
+        let a = std.f64.TAU * (8 * k + 1).to_f64() / 4096.0
+        t.long_c.push(std.f64.cos(a).to_f32())
+        t.long_s.push(std.f64.sin(a).to_f32())
+    }
+    for k in 0..64u64 {
+        let a = std.f64.TAU * (8 * k + 1).to_f64() / 2048.0
+        t.short_c.push(std.f64.cos(a).to_f32())
+        t.short_s.push(std.f64.sin(a).to_f32())
+    }
+    for a in 0..16u64 {
+        for b in 0..8u64 {
+            let x = std.f64.TAU * (a * b).to_f64() / 128.0
+            t.mid_c.push(std.f64.cos(x).to_f32())
+            t.mid_s.push(std.f64.sin(x).to_f32())
+        }
+    }
+    for a in 0..8u64 {
+        for b in 0..8u64 {
+            let x = std.f64.TAU * (a * b).to_f64() / 64.0
+            t.small_c.push(std.f64.cos(x).to_f32())
+            t.small_s.push(std.f64.sin(x).to_f32())
+        }
+    }
+    let w = window()
+    for i in 0..128u64 {
+        t.high.push((2.0 * w[128 + i]).to_f32())
+        t.low.push((2.0 * w[127 - i]).to_f32())
+    }
+    t
+}
+
+/// Room for one transform.
+pub struct Room { re: [f32; 128] = [0.0; 128], im: [f32; 128] = [0.0; 128], re2: [f32; 128] = [0.0; 128], im2: [f32; 128] = [0.0; 128] }
+
+@inline(always)
+priv fn get(x: [f32], at: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, at) }
+
+/// Eight complex numbers.
+@derive(Copy)
+priv struct Eight { r: simd<f32, 8>, i: simd<f32, 8> }
+
+@inline(always)
+priv fn Eight.get(re: [f32], im: [f32], at: u64) -> Eight { Eight { r: get(re, at), i: get(im, at) } }
+
+@inline(always)
+priv fn Eight.put(z: Eight, mut re: [f32], mut im: [f32], at: u64) {
+    z.r.store_slice(mut re, at)
+    z.i.store_slice(mut im, at)
+}
+
+@inline(always)
+priv fn Eight.plus(a: Eight, b: Eight) -> Eight { Eight { r: a.r.add(b.r), i: a.i.add(b.i) } }
+@inline(always)
+priv fn Eight.minus(a: Eight, b: Eight) -> Eight { Eight { r: a.r.sub(b.r), i: a.i.sub(b.i) } }
+/// a + i b
+@inline(always)
+priv fn Eight.left(a: Eight, b: Eight) -> Eight { Eight { r: a.r.sub(b.i), i: a.i.add(b.r) } }
+/// a - i b
+@inline(always)
+priv fn Eight.right(a: Eight, b: Eight) -> Eight { Eight { r: a.r.add(b.i), i: a.i.sub(b.r) } }
+/// Times (c + i s).
+@inline(always)
+priv fn Eight.spin(a: Eight, c: simd<f32, 8>, s: simd<f32, 8>) -> Eight {
+    Eight { r: std.simd.f32x8.fma(a.r, c, a.i.mul(s).neg()), i: std.simd.f32x8.fma(a.i, c, a.r.mul(s)) }
+}
+
+/// Eight points in each lane, from (at + n * step) to (to + k * leap): sums of z[n] e^(2 pi i n k / 8).
+@inline(always)
+priv fn eight_points(xr: [f32], xi: [f32], at: u64, step: u64, mut yr: [f32], mut yi: [f32], to: u64, leap: u64) {
+    let z0 = Eight.get(xr, xi, at)
+    let z1 = Eight.get(xr, xi, at + step)
+    let z2 = Eight.get(xr, xi, at + 2 * step)
+    let z3 = Eight.get(xr, xi, at + 3 * step)
+    let z4 = Eight.get(xr, xi, at + 4 * step)
+    let z5 = Eight.get(xr, xi, at + 5 * step)
+    let z6 = Eight.get(xr, xi, at + 6 * step)
+    let z7 = Eight.get(xr, xi, at + 7 * step)
+    let a0 = z0.plus(z4)
+    let a1 = z0.minus(z4)
+    let a2 = z2.plus(z6)
+    let a3 = z2.minus(z6)
+    let b0 = z1.plus(z5)
+    let b1 = z1.minus(z5)
+    let b2 = z3.plus(z7)
+    let b3 = z3.minus(z7)
+    let e0 = a0.plus(a2)
+    let e2 = a0.minus(a2)
+    let e1 = a1.left(a3)
+    let e3 = a1.right(a3)
+    let o0 = b0.plus(b2)
+    let o2 = b0.minus(b2)
+    let o1 = b1.left(b3)
+    let o3 = b1.right(b3)
+    let h = std.simd.f32x8.splat(0.70710678)
+    // Times (1 + i) / sqrt 2 and (-1 + i) / sqrt 2.
+    let q1 = Eight { r: o1.r.sub(o1.i).mul(h), i: o1.r.add(o1.i).mul(h) }
+    let q3 = Eight { r: o3.r.add(o3.i).mul(h).neg(), i: o3.r.sub(o3.i).mul(h) }
+    e0.plus(o0).put(mut yr, mut yi, to)
+    e0.minus(o0).put(mut yr, mut yi, to + 4 * leap)
+    e1.plus(q1).put(mut yr, mut yi, to + leap)
+    e1.minus(q1).put(mut yr, mut yi, to + 5 * leap)
+    e2.left(o2).put(mut yr, mut yi, to + 2 * leap)
+    e2.right(o2).put(mut yr, mut yi, to + 6 * leap)
+    e3.plus(q3).put(mut yr, mut yi, to + 3 * leap)
+    e3.minus(q3).put(mut yr, mut yi, to + 7 * leap)
+}
+
+/// Eight rows of eight at `at` become eight columns.
+@inline(always)
+priv fn transpose(x: [f32], at: u64, mut y: [f32]) {
+    let a = turned(get(x, at), get(x, at + 32), get(x, at + 8), get(x, at + 40), get(x, at + 16), get(x, at + 48), get(x, at + 24), get(x, at + 56))
+    for i in 0..8u64 { a[i].store_slice(mut y, i * 8) }
+}
+
+/// The rows come in the order 0, 4, 1, 5, 2, 6, 3, 7.
+@inline(always)
+priv fn turned(a: simd<f32, 8>, e: simd<f32, 8>, b: simd<f32, 8>, f: simd<f32, 8>, c: simd<f32, 8>, g: simd<f32, 8>, d: simd<f32, 8>, h: simd<f32, 8>) -> [simd<f32, 8>; 8] {
+    let ab0 = ones_low(a, b)
+    let ab1 = ones_high(a, b)
+    let cd0 = ones_low(c, d)
+    let cd1 = ones_high(c, d)
+    let ef0 = ones_low(e, f)
+    let ef1 = ones_high(e, f)
+    let gh0 = ones_low(g, h)
+    let gh1 = ones_high(g, h)
+    let p0 = twos_low(ab0, cd0)
+    let p1 = twos_high(ab0, cd0)
+    let p2 = twos_low(ab1, cd1)
+    let p3 = twos_high(ab1, cd1)
+    let q0 = twos_low(ef0, gh0)
+    let q1 = twos_high(ef0, gh0)
+    let q2 = twos_low(ef1, gh1)
+    let q3 = twos_high(ef1, gh1)
+    [fours_low(p0, q0), fours_low(p1, q1), fours_low(p2, q2), fours_low(p3, q3), fours_high(p0, q0), fours_high(p1, q1), fours_high(p2, q2), fours_high(p3, q3)]
+}
+
+@inline(always)
+priv fn ones_low(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[0], y[0], x[1], y[1], x[4], y[4], x[5], y[5]])
+}
+@inline(always)
+priv fn ones_high(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[2], y[2], x[3], y[3], x[6], y[6], x[7], y[7]])
+}
+@inline(always)
+priv fn twos_low(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[0], x[1], y[0], y[1], x[4], x[5], y[4], y[5]])
+}
+@inline(always)
+priv fn twos_high(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[2], x[3], y[2], y[3], x[6], x[7], y[6], y[7]])
+}
+@inline(always)
+priv fn fours_low(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[0], x[1], x[2], x[3], y[0], y[1], y[2], y[3]])
+}
+@inline(always)
+priv fn fours_high(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[4], x[5], x[6], x[7], y[4], y[5], y[6], y[7]])
+}
+/// Numbers 0, 2, 4 ... of 16.
+@inline(always)
+priv fn evens(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[0], x[2], x[4], x[6], y[0], y[2], y[4], y[6]])
+}
+/// Numbers 15, 13, 11 ... of 16.
+@inline(always)
+priv fn odds_back(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([y[7], y[5], y[3], y[1], x[7], x[5], x[3], x[1]])
+}
+/// a0, b7, a1, b6, a2, b5, a3, b4: the first half of `a` in turn with `b` backwards.
+@inline(always)
+priv fn weave_low(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[0], y[7], x[1], y[6], x[2], y[5], x[3], y[4]])
+}
+@inline(always)
+priv fn weave_high(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.f32x8.from_array([x[4], y[3], x[5], y[2], x[6], y[1], x[7], y[0]])
+}
+
+const C1: f32 = 0.92387953
+const S1: f32 = 0.38268343
+const H: f32 = 0.70710678
+
+/// One transform of 512 samples: `front` and `back` get 128 numbers each.
+@inline(never)
+@overflow(wrap)
+pub fn long_turn(t: Turns, line: [f32], mut m: Room, mut front: [f32], mut back: [f32]) {
+    assert line.len() >= 256 && front.len() >= 128 && back.len() >= 128
+    // Steps 1 and 2. The two rotations of the standard are both negative, which does not show in the result.
+    let k: u64 = 0
+    while k < 128 {
+        let re = odds_back(get(line, 240 - 2 * k), get(line, 248 - 2 * k))
+        let im = evens(get(line, 2 * k), get(line, 2 * k + 8))
+        Eight { r: re, i: im }.spin(get(t.long_c, k), get(t.long_s, k)).put(mut m.re, mut m.im, k)
+        k += 8
+    }
+    // Step 3: 16 points in eight lanes as two times eight, a rotation, and eight points across.
+    eight_points(m.re, m.im, 0, 16, mut m.re2, mut m.im2, 0, 8)
+    eight_points(m.re, m.im, 8, 16, mut m.re2, mut m.im2, 64, 8)
+    let cos: [f32; 8] = [1.0, C1, H, S1, 0.0, -S1, -H, -C1]
+    let sin: [f32; 8] = [0.0, S1, H, C1, 1.0, C1, H, S1]
+    for a in 0..8u64 {
+        let e = Eight.get(m.re2, m.im2, a * 8)
+        let o = Eight.get(m.re2, m.im2, 64 + a * 8).spin(std.simd.f32x8.splat(cos[a]), std.simd.f32x8.splat(sin[a]))
+        e.plus(o).spin(get(t.mid_c, a * 8), get(t.mid_s, a * 8)).put(mut m.re, mut m.im, a * 8)
+        e.minus(o).spin(get(t.mid_c, 64 + a * 8), get(t.mid_s, 64 + a * 8)).put(mut m.re, mut m.im, 64 + a * 8)
+    }
+    let r: [f32; 64] = [0.0; 64]
+    let i: [f32; 64] = [0.0; 64]
+    for g in 0..2u64 {
+        transpose(m.re, g * 64, mut r)
+        transpose(m.im, g * 64, mut i)
+        eight_points(r, i, 0, 8, mut m.re2, mut m.im2, g * 8, 16)
+    }
+    // Steps 4 and 5 without the window: the front is -re[n] in turn with im[127 - n], the back im[n] in turn with -re[127 - n].
+    let n: u64 = 0
+    while n < 64 {
+        let a = Eight.get(m.re2, m.im2, n).spin(get(t.long_c, n), get(t.long_s, n))
+        let b = Eight.get(m.re2, m.im2, 120 - n).spin(get(t.long_c, 120 - n), get(t.long_s, 120 - n))
+        let ra = a.r.neg()
+        let rb = b.r.neg()
+        weave_low(ra, b.i).store_slice(mut front, 2 * n)
+        weave_high(ra, b.i).store_slice(mut front, 2 * n + 8)
+        weave_low(a.i, rb).store_slice(mut back, 2 * n)
+        weave_high(a.i, rb).store_slice(mut back, 2 * n + 8)
+        n += 8
+    }
+}
+
+/// 64 points in place, by way of (re2, im2), and the rotations before and after. In: the lines of one of the two short transforms,
+/// `first` or `first + 1` and every second after it.
+@inline(always)
+@overflow(wrap)
+priv fn half_turn(t: Turns, line: [f32], first: u64, mut m: Room) {
+    for k in 0..64u64 {
+        m.re2[k] = line[first + 2 * (127 - 2 * k)]
+        m.im2[k] = line[first + 4 * k]
+    }
+    let k: u64 = 0
+    while k < 64 {
+        Eight.get(m.re2, m.im2, k).spin(get(t.short_c, k), get(t.short_s, k)).put(mut m.re, mut m.im, k)
+        k += 8
+    }
+    eight_points(m.re, m.im, 0, 8, mut m.re2, mut m.im2, 0, 8)
+    for a in 0..8u64 { Eight.get(m.re2, m.im2, a * 8).spin(get(t.small_c, a * 8), get(t.small_s, a * 8)).put(mut m.re2, mut m.im2, a * 8) }
+    let r: [f32; 64] = [0.0; 64]
+    let i: [f32; 64] = [0.0; 64]
+    transpose(m.re2, 0, mut r)
+    transpose(m.im2, 0, mut i)
+    eight_points(r, i, 0, 8, mut m.re, mut m.im, 0, 8)
+    k = 0
+    while k < 64 {
+        Eight.get(m.re, m.im, k).spin(get(t.short_c, k), get(t.short_s, k)).put(mut m.re, mut m.im, k)
+        k += 8
+    }
+}
+
+/// Two transforms of 256 samples (6.9.4.2). The first one makes the front and the second one the back.
+@inline(never)
+@overflow(wrap)
+pub fn short_turn(t: Turns, line: [f32], mut m: Room, mut front: [f32], mut back: [f32]) {
+    assert line.len() >= 256 && front.len() >= 128 && back.len() >= 128
+    half_turn(t, line, 0, mut m)
+    for n in 0..64u64 {
+        front[2 * n] = -m.re[n]
+        front[2 * n + 1] = m.im[63 - n]
+    }
+    half_turn(t, line, 1, mut m)
+    for n in 0..64u64 {
+        back[2 * n] = m.im[n]
+        back[2 * n + 1] = -m.re[63 - n]
+    }
+}
+
+@inline(always)
+priv fn backwards(a: simd<f32, 8>) -> simd<f32, 8> {
+    let x = a.to_array()
+    std.simd.f32x8.from_array([x[7], x[6], x[5], x[4], x[3], x[2], x[1], x[0]])
+}
+
+/// The window and the sum with the block before (step 6): 256 samples from the front of this block and the back of the last one. Each
+/// comes with its own factor.
+@inline(never)
+@overflow(wrap)
+pub fn join(t: Turns, front: [f32], gain: f32, back: [f32], back_gain: f32, mut out: [f32]) {
+    assert front.len() >= 128 && back.len() >= 128 && out.len() >= 256
+    let g = std.simd.f32x8.splat(gain)
+    let h = std.simd.f32x8.splat(back_gain)
+    let i: u64 = 0
+    while i < 128 {
+        let p = get(front, i).mul(g)
+        let q = get(back, i).mul(h)
+        let high = get(t.high, i)
+        let low = get(t.low, i)
+        std.simd.f32x8.fma(p, high, q.mul(low)).store_slice(mut out, 128 + i)
+        backwards(std.simd.f32x8.fma(q, high, p.mul(low).neg())).store_slice(mut out, 120 - i)
+        i += 8
+    }
+}

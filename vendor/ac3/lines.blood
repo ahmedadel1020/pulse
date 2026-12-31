@@ -1,0 +1,154 @@
+/// From quantized mantissas to spectral lines (ETSI TS 102 366, clauses 6.3 and E.2.4).
+///
+/// The hot loops run without overflow checks: bins are below 256 and codes have at most 16 bits. The place in the stream grows by at
+/// most 16 bits for each of 7 * 256 bins in a block, and it is compared with the end of the frame after every block.
+namespace ac3
+
+/// Mantissas that share a code word, by quantizer: where the next value stands in Keys.shared, and how many of the last word are left.
+/// They go on from channel to channel within a block.
+@derive(Copy)
+pub struct Groups {
+    next: [u64; 4] = [0; 4]
+    left: [u64; 4] = [0; 4]
+    /// A code word that stands for nothing was read.
+    pub wrong: bool = false
+}
+
+/// The bits of a mantissa by quantizer; for 1, 2 and 4, of a word for three, three and two.
+const BITS: [u64; 16] = [0, 5, 7, 3, 7, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16]
+/// A mantissa is (code ^ FLIP) * STEP - DOWN. Codes of quantizers from 6 on have a sign, and turning its bit makes them count from the
+/// lowest value up, as the others do.
+const FLIP: [u64; 16] = [0, 0, 0, 0, 0, 0, 16, 32, 64, 128, 256, 512, 1024, 2048, 8192, 32768]
+const STEP: [f32; 16] = [0.0, 0.0, 0.0, 0.2857142857, 0.0, 0.1333333333, 0.0625, 0.03125, 0.015625, 0.0078125, 0.00390625, 0.001953125, 0.0009765625, 0.00048828125, 0.0001220703125, 0.000030517578125]
+const DOWN: [f32; 16] = [0.0, 0.0, 0.0, 0.8571428571, 0.0, 0.9333333333, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+/// The highest code there is.
+const TOP: [u64; 16] = [0, 26, 124, 6, 120, 14, 31, 63, 127, 255, 511, 1023, 2047, 4095, 16383, 65535]
+
+/// The values of grouped mantissas: four for each code, 128 codes for each of the quantizers 1, 2 and 4.
+pub fn shared_values() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for q in 0..4u64 {
+        let base: u64 = [1u64, 3, 5, 11][q]
+        for c in 0..128u64 {
+            let m = if q == 3 { [c / 11, c % 11, 0, 0] } else if q == 0 { [0u64; 4] } else { [c / (base * base), c / base % base, c % base, 0] }
+            for i in 0..4u64 { out.push(if c > TOP[[0u64, 1, 2, 4][q]] { 0.0 } else { (2 * m[i]).to_f32() / base.to_f32() - (base - 1).to_f32() / base.to_f32() }) }
+        }
+    }
+    out
+}
+
+/// Reads the lines `from` to `to` of one channel. Where nothing was sent, `noise` times `loud` stands in.
+@inline(never)
+@overflow(wrap)
+pub fn read_lines(d: [u8], mut r: Reader, k: Keys, mut g: Groups, quant: [u8; 256], exponent: [u8; 256], from: u64, to: u64, noise: [f32], loud: f32, mut out: [f32]) {
+    assert d.len() >= 8 && out.len() >= 256 && noise.len() >= 256 && to <= 256 && k.shared.len() == 2048
+    let shared = k.shared.view_of()[0..2048]
+    let last = d.len() - 8
+    let at = r.at
+    let s = g
+    // Its highest bit is set by a code above the highest there is.
+    let wrong: u64 = 0
+    let loudness: [f32; 16] = [0.0; 16]
+    loudness[0] = loud
+    for i in from..to {
+        let q = quant[i].to_u64() & 15
+        let scale = k.scale[(exponent[i] & 31).to_u64()]
+        // Quantizers 1, 2 and 4.
+        if 22 >> q & 1 == 1 {
+            let n = std.num.min(q, 3)
+            if s.left[n] == 0 {
+                let c = peek(d, at) >> (64 - BITS[q])
+                at += BITS[q]
+                wrong |= TOP[q] - c
+                s.next[n] = (n << 9) + (c << 2)
+                s.left[n] = if n == 3 { 2 } else { 3 }
+            }
+            out[i] = shared[s.next[n] & 2047] * scale
+            s.next[n] += 1
+            s.left[n] -= 1
+            continue
+        }
+        let place = at >> 3
+        let word = std.bytes.load_u64_be(d, if place < last { place } else { last }) << (at & 7).to_u32()
+        // Two shifts, because one by 64 is none.
+        let c = word >> 1 >> (63 - BITS[q])
+        at += BITS[q]
+        wrong |= TOP[q] - c
+        out[i] = ((c ^ FLIP[q]).to_i64().to_f32() * STEP[q] - DOWN[q] + noise[i] * loudness[q]) * scale
+    }
+    if wrong >> 63 == 1 { s.wrong = true }
+    g = s
+    r.at = at
+}
+
+/// The bits of a mantissa by quantizer with the adaptive hybrid transform, from 8 on; those of a vector before that (table E.2.2).
+const FINE_BITS: [u64; 20] = [0, 2, 3, 4, 5, 7, 8, 9, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16]
+
+@inline(always)
+priv fn signed(x: u64, bits: u64) -> i64 { (x << (64 - bits).to_u32()).to_i64() >> (64 - bits).to_i64() }
+
+/// Reads the lines of all six blocks of one channel (E.2.4.2 to E.2.4.5). Block `m` of bin `i` goes to `out[m * step + i]`. Returns false
+/// if a code word stands for nothing.
+@inline(never)
+@overflow(wrap)
+pub fn read_adaptive(d: [u8], mut r: Reader, k: Keys, quant: [u8; 256], exponent: [u8; 256], from: u64, to: u64, step: u64, mut out: [f32]) -> bool {
+    assert to <= 256 && step <= 65536 && out.len() >= 5 * step + 256
+    let mode = take(d, mut r, 2)
+    let stop: u8 = if mode < 2 { 12 } else { 17 }
+    // One gain for each bin with a quantizer in the range that has them: as a shift.
+    let shift: [u8; 256] = [0; 256]
+    if mode == 1 || mode == 2 {
+        for i in from..to { if quant[i] > 7 && quant[i] < stop { shift[i] = (take(d, mut r, 1) * mode).to_u8() } }
+    } else if mode == 3 {
+        let code: u64 = 0
+        let left: u64 = 0
+        for i in from..to {
+            if quant[i] <= 7 || quant[i] >= stop { continue }
+            if left == 0 {
+                code = take(d, mut r, 5)
+                if code > 26 { return false }
+                left = 3
+            }
+            left -= 1
+            shift[i] = (if left == 2 { code / 9 } else if left == 1 { code % 9 / 3 } else { code % 3 }).to_u8()
+        }
+    }
+    for i in from..to {
+        let q = std.num.min(quant[i].to_u64(), 19)
+        let x: [f32; 6] = [0.0; 6]
+        let n = FINE_BITS[q]
+        if q == 0 {
+            for m in 0..6u64 { out[m * step + i] = 0.0 }
+            continue
+        }
+        if q < 8 {
+            let v = (VECTOR_AT[q - 1] + take(d, mut r, n)) * 6
+            for j in 0..6u64 { x[j] = VECTORS[v + j].to_f32() * 0.000030517578125 }
+        } else {
+            let g = shift[i].to_u64()
+            for j in 0..6u64 {
+                let bits = n
+                if g > 0 {
+                    // A small value, or the most negative code to say that a large one follows.
+                    let few = n - g
+                    let c = signed(take(d, mut r, few), few)
+                    if c != - (1i64 << (few - 1).to_i64()) {
+                        x[j] = c.to_f32() / (1u64 << (few - 1 + g)).to_f32()
+                        continue
+                    }
+                    bits = if g == 1 { n - 1 } else { n }
+                }
+                let v = signed(take(d, mut r, bits), bits).to_f32() / (1u64 << (bits - 1)).to_f32()
+                let at = ((q - 8) * 3 + g) * 4 + (if v < 0.0 { 2 } else { 0 })
+                x[j] = v + REMAP[at].to_f32() * 0.000030517578125 * v + REMAP[at + 1].to_f32() * 0.000030517578125
+            }
+        }
+        let scale = k.scale[(exponent[i] & 31).to_u64()]
+        for m in 0..6u64 {
+            let sum: f32 = 0.0
+            for j in 0..6u64 { sum += x[j] * k.cosine[6 * m + j] }
+            out[m * step + i] = sum * scale
+        }
+    }
+    true
+}

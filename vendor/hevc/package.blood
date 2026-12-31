@@ -1,0 +1,6 @@
+/// HEVC (H.265) Main & Main 10 pure-Blood video decoder (vendored from alecharmon/smear).
+Package {
+    name: "hevc"
+    caps: [.Fs, .Stdio, .Env, .Scheduler]
+    deps: [Dep { name: "mp4", caps: [.Fs, .Stdio, .Env] }]
+}

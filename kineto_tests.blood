@@ -1,0 +1,190 @@
+/// Unit tests for Kineto's domain helpers, subtitle parser, JSON storage, and playback state machine.
+namespace kineto
+
+test "format timecode mm:ss and hh:mm:ss" {
+    assert format_timecode(0) == "00:00"
+    assert format_timecode(65000) == "01:05"
+    assert format_timecode(3661000) == "1:01:01"
+}
+
+test "classify media audio vs video" {
+    assert classify_media("song.FLAC") == .Audio
+    assert classify_media("track.mp3") == .Audio
+    assert classify_media("movie.mp4") == .Video
+    assert classify_media("clip.mkv") == .Video
+}
+
+test "parse srt subtitles and lookup active cue" {
+    let srt = "1\r\n00:00:01,500 --> 00:00:04,000\r\nHello world\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,250\r\nSecond line\r\n"
+    let cues = parse_subtitles("movie.srt", srt)
+    assert cues.len() == 2
+    assert active_cue_text(cues.view_of(), 1000) is .None
+    assert active_cue_text(cues.view_of(), 2000) == .Some("Hello world")
+    assert active_cue_text(cues.view_of(), 6000) == .Some("Second line")
+}
+
+test "parse vtt subtitles with header and cue settings" {
+    let vtt = "WEBVTT\n\n00:01.000 --> 00:03.500 align:start\nCaption A\n\n00:04.000 --> 00:06.000\nCaption B\n"
+    let cues = parse_subtitles("movie.vtt", vtt)
+    assert cues.len() == 2
+    assert cues[0].start_ms == 1000
+    assert cues[0].end_ms == 3500
+    assert active_cue_text(cues.view_of(), 2500) == .Some("Caption A")
+}
+
+test "json state persistence round trip with MemFs" {
+    provide { std.sys.MemFs } {
+        let state = PersistedState {
+            volume: 0.65
+            muted: false
+            speed: 1.5
+            shuffle: true
+            repeat: "all"
+            playlist_open: false
+            subtitles_enabled: true
+            eq: EqBands { b60: 3.0, b230: 0.0, b910: -2.0, b4k: 1.5, b14k: 4.0 }
+            video_adjust: VideoAdjust { brightness: 1.1, contrast: 1.2, saturation: 0.9 }
+            queue: sample_tracks()
+            recent: ["C:\\Media\\a.mp4"]
+            resume: [ResumeEntry { path: "C:\\Media\\a.mp4", position_ms: 42000, duration_ms: 120000 }]
+        }
+        save_state("state/kineto.json", state)?
+        let loaded = load_state("state/kineto.json")
+        assert loaded.shuffle
+        assert loaded.repeat == "all"
+        assert loaded.queue.len() == 3
+        assert loaded.resume.len() == 1
+        assert loaded.resume[0].position_ms == 42000
+    }
+}
+
+test "playback reducer controls queue eq and color" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, Msg.TogglePlay)
+        assert s.status == .Playing
+        apply_msg(mut s, Msg.StepFrame(1))
+        assert s.status == .Paused
+        assert s.position_ms > 2500
+        apply_msg(mut s, Msg.SetEq(0, 99.0))
+        assert s.eq.b60 == 12.0
+        apply_msg(mut s, Msg.SetVideoParam(0, -5.0))
+        assert s.video_adjust.brightness == 0.0
+        apply_msg(mut s, Msg.ResetAdjustments)
+        assert s.eq.b60 == 0.0
+        assert s.video_adjust.brightness == 1.0
+        apply_msg(mut s, Msg.NextTrack)
+        assert s.current_index == .Some(1)
+        apply_msg(mut s, Msg.MoveTrackUp(1))
+        assert s.current_index == .Some(0)
+        assert s.queue[0].title == "ambient_pulse.flac"
+    }
+}
+
+test "flac probe rejects invalid header safely" {
+    let bad: Vec<u8> = [0, 1, 2, 3]
+    assert probe_flac_header(bad.view_of()) is .None
+}
+
+test "fullscreen auto hide triggers only while playing past idle threshold" {
+    assert !should_auto_hide_controls(false, .Playing, 10000, 0)
+    assert !should_auto_hide_controls(true, .Paused, 10000, 0)
+    assert !should_auto_hide_controls(true, .Playing, 499, 0)
+    assert should_auto_hide_controls(true, .Playing, 500, 0)
+    assert !should_auto_hide_controls(true, .Playing, 5000, 4800)
+}
+
+test "hotkey mapping decodes media keys and seek/volume shortcuts" {
+    let s = initial_state()
+    assert hotkey_to_msg(0, s) is .None
+    assert hotkey_to_msg(1, s) == .Some(.TogglePlay)
+    assert hotkey_to_msg(5, s) == .Some(.SeekMs(s.position_ms + 5000))
+    assert hotkey_to_msg(9, s) == .Some(.ToggleMute)
+    assert hotkey_to_msg(10, s) == .Some(.ToggleFullscreen)
+    assert hotkey_to_msg(12, s) == .Some(.StepFrame(1))
+    assert hotkey_to_msg(16, s) == .Some(.OpenSettings)
+}
+
+test "strip extension and sibling subtitle candidates" {
+    assert strip_extension("C:\\Movies\\film.2026.mp4") == "C:\\Movies\\film.2026"
+    assert strip_extension("C:\\Movies\\noext") == "C:\\Movies\\noext"
+    let cands = sibling_subtitle_paths("C:\\Movies\\inception.mp4")
+    assert cands[0] == "C:\\Movies\\inception.srt"
+    assert cands[1] == "C:\\Movies\\inception.vtt"
+    assert cands[2] == "C:\\Movies\\inception.en.srt"
+    assert cands[4] == "C:\\Movies\\inception.mp4.srt"
+}
+
+test "parse vtt with utf8 bom" {
+    let bom_vtt = "\u{FEFF}WEBVTT\n\n00:00.500 --> 00:02.000\nBOM line\n"
+    let cues = parse_subtitles("test.vtt", bom_vtt)
+    assert cues.len() == 1
+    assert active_cue_text(cues.view_of(), 1000) == .Some("BOM line")
+}
+
+test "smear bridge recognizes mkv and webm and labels codecs" {
+    assert is_mkv_or_webm("Silo.S01E01.2160p.10bit.HEVC.mkv")
+    assert is_mkv_or_webm("clip.WEBM")
+    assert !is_mkv_or_webm("movie.mp4")
+    assert smear_codec_label(.Hevc) == "HEVC (H.265)"
+    assert smear_codec_label(.Eac3) == "E-AC-3 (DDP)"
+}
+
+test "smear ac3 rejects invalid packet safely and hevc initializes" {
+    let bad: Vec<u8> = [0, 1, 2, 3, 4]
+    if decode_ac3_packet_stereo(bad.view_of()) is .Some(decoded) {
+        assert decoded.pcm_s16_le.len() == 0
+    }
+    assert hevc_decoder_available()
+}
+
+test "yuv420 to bgra converts 8-bit and 10-bit frames accurately" {
+    // 2x2 frame: Y=16 (black), U=128, V=128 -> B=0, G=0, R=0, A=255
+    let yuv8: Vec<u8> = [16, 16, 16, 16, 128, 128]
+    let out8 = std.bytes.Bytes.new()
+    yuv420_to_bgra(yuv8.view_of(), 2, 2, 8, mut out8)
+    let b8 = out8.view_of()
+    assert b8.len() == 16
+    assert b8[0] == 0u8 && b8[1] == 0u8 && b8[2] == 0u8 && b8[3] == 255u8
+
+    // 2x2 10-bit white: Y=235<<2=940 (0x03AC), U=512 (0x0200), V=512 (0x0200)
+    let yuv10: Vec<u8> = [
+        0xac, 0x03, 0xac, 0x03, 0xac, 0x03, 0xac, 0x03,
+        0x00, 0x02, 0x00, 0x02,
+    ]
+    let out10 = std.bytes.Bytes.new()
+    yuv420_to_bgra(yuv10.view_of(), 2, 2, 10, mut out10)
+    let b10 = out10.view_of()
+    assert b10.len() == 16
+    assert b10[0] >= 250u8 && b10[1] >= 250u8 && b10[2] >= 250u8 && b10[3] == 255u8
+}
+
+test "open smear session detects missing file safely" {
+    provide { std.sys.MemFs } {
+        let s = open_smear_session("C:\\does_not_exist\\clip.mkv")
+        assert !s.active
+    }
+}
+
+test "ebml cluster scanner and simple block header parser" {
+    let data: Vec<u8> = [0x00, 0x11, 0x22, 0x1f, 0x43, 0xb6, 0x75, 0x99]
+    assert find_next_cluster_offset(data.view_of(), 0) == .Some(3)
+    assert find_next_cluster_offset(data.view_of(), 4) is .None
+
+    // Track 2 (0x82), rel timestamp +100 (0x00, 0x64), flags 0x80, payload byte 0x0B
+    let blk: Vec<u8> = [0x82, 0x00, 0x64, 0x80, 0x0b]
+    assert parse_simple_block_header(blk.view_of()) == .Some((2, 100, 4))
+
+    let sess = SmearSession { active: true, file_size: 10000 }
+    seek_smear_stream(mut sess, 5000, 10000)
+    assert sess.cursor == 5000
+    assert sess.position_ms == 5000
+}
+
+test "f32 to s16 bits handles negative and clamped samples without trapping" {
+    assert f32_to_s16_bits(0.0) == 0u16
+    assert f32_to_s16_bits(1.0) == 32767u16
+    assert f32_to_s16_bits(2.5) == 32767u16
+    assert f32_to_s16_bits(-1.0) == 32769u16
+    assert f32_to_s16_bits(-2.5) == 32769u16
+}

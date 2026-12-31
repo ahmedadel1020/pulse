@@ -1,0 +1,176 @@
+/// Bit allocation (ETSI TS 102 366, clause 6.2): from the exponents of a channel to the quantizer of each mantissa. Encoder and decoder
+/// do the same whole-number steps, so that nothing about the quantizers needs to be sent.
+///
+/// The hot functions run without overflow checks. Exponents are 0 to 24 (they are checked when they are read), so powers lie between 0
+/// and 3072 and their sums stay below 3072 + 253 * 64; every other number here comes from a small table or a field of at most six bits.
+namespace ac3
+
+/// The bands: 28 of 1 bin, 7 of 3, 6 of 6, 4 of 12, 5 of 24 (table 6.12). Band 50 is the end.
+pub const BAND_AT: [u64; 51] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+    28, 31, 34, 37, 40, 43, 46, 49, 55, 61, 67, 73, 79, 85, 97, 109, 121, 133, 157, 181, 205, 229, 253,
+]
+
+/// The band of a bin.
+@inline(always)
+pub fn band_of(bin: u64) -> u64 {
+    if bin < 28 { return bin }
+    if bin < 49 { return 28 + (bin - 28) / 3 }
+    if bin < 85 { return 35 + (bin - 49) / 6 }
+    if bin < 133 { return 41 + (bin - 85) / 12 }
+    45 + (bin - 133) / 24
+}
+
+/// The parameters that all channels share.
+@derive(Copy, Eq)
+pub struct Model { pub slow_decay: i32, pub fast_decay: i32, pub slow_gain: i32, pub knee: i32, pub floor: i32 }
+
+/// Tables 6.6 to 6.10.
+pub fn Model.of(sd: u64, fd: u64, sg: u64, db: u64, floor: u64) -> Model {
+    Model {
+        slow_decay: [0x0Fi32, 0x11, 0x13, 0x15][sd], fast_decay: [0x3Fi32, 0x53, 0x67, 0x7B][fd], slow_gain: [0x540i32, 0x4D8, 0x478, 0x410][sg],
+        knee: [0i32, 0x700, 0x900, 0xB00][db], floor: [0x2F0i32, 0x2B0, 0x270, 0x230, 0x1F0, 0x170, 0x0F0, -2048][floor],
+    }
+}
+
+/// Changes of the mask that the encoder sends: up to eight segments of offset, length and code.
+@derive(Copy)
+pub struct Delta {
+    /// Segments that were sent in this frame, and whether they are in use now.
+    pub count: u64 = 0
+    pub used: bool = false
+    pub offset: [u8; 8] = [0; 8]
+    pub length: [u8; 8] = [0; 8]
+    pub code: [u8; 8] = [0; 8]
+}
+
+/// What is known of one channel. The steps build on each other, and each is only done again when something that goes into it has changed.
+pub struct Mask {
+    power: [i32; 51] = [0; 51]
+    mask: [i32; 51] = [0; 51]
+    /// The quantizer for each bin.
+    pub quant: [u8; 256] = [0; 256]
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn low_compensation(a: i32, b0: i32, b1: i32, k: u64) -> i32 {
+    if k >= 20 { return std.num.max(0, a - 128) }
+    if b0 + 256 == b1 { return if k < 7 { 384 } else { 320 } }
+    if b0 > b1 { return std.num.max(0, a - 64) }
+    a
+}
+
+/// First step: the powers of the bands from `from` to `to`.
+@inline(never)
+@overflow(wrap)
+pub fn Mask.gather(mut m: Mask, exponent: [u8; 256], from: u64, to: u64) {
+    let k = from
+    let b = band_of(from)
+    while k < to {
+        let last = std.num.min(BAND_AT[b + 1], to)
+        let sum = 3072 - (exponent[k].to_i32() << 7)
+        k += 1
+        while k < last {
+            let x = 3072 - (exponent[k].to_i32() << 7)
+            let c = sum - x
+            let far = std.num.min((c.abs() >> 1).to_u64(), 255)
+            sum = std.num.max(sum, x) + LOG_ADD[far]
+            k += 1
+        }
+        m.power[b] = sum
+        b += 1
+    }
+    // The next step looks one band ahead. Behind a channel that ends below band 22 (enhanced coupling can begin at bin 13) the standard
+    // does not say what stands there; it must not be what an earlier frame has left.
+    m.power[b] = 0
+}
+
+/// Second step: how much noise each band hides. `leak` holds the starting values of the coupling channel; false if a change of the mask
+/// goes beyond the last band.
+@inline(never)
+@overflow(wrap)
+pub fn Mask.shape(mut m: Mask, from: u64, to: u64, p: Model, fast_gain: i32, leak: [i32; 2], rate_code: u64, delta: Delta) -> bool {
+    let first = band_of(from)
+    let end = band_of(to - 1) + 1
+    let fast = leak[0]
+    let slow = leak[1]
+    let begin = first
+    if first == 0 {
+        // The LFE channel has seven bands, and nothing is above the last one.
+        let bass = end == 7
+        let low = low_compensation(0, m.power[0], m.power[1], 0)
+        m.mask[0] = m.power[0] - fast_gain - low
+        low = low_compensation(low, m.power[1], m.power[2], 1)
+        m.mask[1] = m.power[1] - fast_gain - low
+        begin = 7
+        for b in 2..7u64 {
+            let open = !(bass && b == 6)
+            if open { low = low_compensation(low, m.power[b], m.power[b + 1], b) }
+            fast = m.power[b] - fast_gain
+            slow = m.power[b] - p.slow_gain
+            m.mask[b] = fast - low
+            if open && m.power[b] <= m.power[b + 1] {
+                begin = b + 1
+                break
+            }
+        }
+        for b in begin..std.num.min(end, 22) {
+            if !(bass && b == 6) { low = low_compensation(low, m.power[b], m.power[b + 1], b) }
+            fast = std.num.max(fast - p.fast_decay, m.power[b] - fast_gain)
+            slow = std.num.max(slow - p.slow_decay, m.power[b] - p.slow_gain)
+            m.mask[b] = std.num.max(fast - low, slow)
+        }
+        begin = 22
+    }
+    let b = begin
+    while b < end {
+        fast = std.num.max(fast - p.fast_decay, m.power[b] - fast_gain)
+        slow = std.num.max(slow - p.slow_decay, m.power[b] - p.slow_gain)
+        m.mask[b] = std.num.max(fast, slow)
+        b += 1
+    }
+    let quiet = rate_code * 50
+    for b in first..end {
+        let x = m.mask[b]
+        if m.power[b] < p.knee { x += (p.knee - m.power[b]) >> 2 }
+        m.mask[b] = std.num.max(x, HEARING[quiet + b])
+    }
+    if delta.used {
+        // The standard writes this down with a band that starts at 0 for every channel. For the coupling channel it is counted from the
+        // first coupled band here, as "the number of the first bit allocation band of the coupling channel" (4.4.3.51): five bits
+        // would hardly reach that band otherwise. ffmpeg does the same.
+        let b = first
+        for i in 0..delta.count {
+            b += delta.offset[i].to_u64()
+            let code = delta.code[i].to_i32()
+            let step = (if code >= 4 { code - 3 } else { code - 4 }) << 7
+            for _ in 0..delta.length[i] {
+                if b >= 50 { return false }
+                m.mask[b] += step
+                b += 1
+            }
+        }
+    }
+    true
+}
+
+/// Third step: the quantizers, by the table BAP or HEBAP.
+@inline(never)
+@overflow(wrap)
+pub fn Mask.choose(mut m: Mask, exponent: [u8; 256], from: u64, to: u64, p: Model, offset: i32, table: [u8; 64]) {
+    let k = from
+    let b = band_of(from)
+    while k < to {
+        let last = std.num.min(BAND_AT[b + 1], to)
+        let x = (std.num.max(m.mask[b] - offset - p.floor, 0) & 0x1FE0) + p.floor
+        // (3072 - 128 e - x) >> 5 for each exponent e.
+        let top = (3072 - x) >> 5
+        while k < last {
+            let i = std.num.min(std.num.max(top - (exponent[k].to_i32() << 2), 0), 63)
+            m.quant[k] = table[i.to_u64()]
+            k += 1
+        }
+        b += 1
+    }
+}

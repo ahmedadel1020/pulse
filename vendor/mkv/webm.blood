@@ -1,0 +1,208 @@
+/// Writing WebM from packets, shared by the VP9 encoder and the stream copier.
+/// RFC 8794 (EBML) and RFC 9559 (Matroska). Times are in milliseconds.
+namespace mkv
+
+/// Milliseconds after which a new cluster begins, and bytes. Times in a cluster have 16 bits, so 32 seconds are the limit.
+pub const CLUSTER_TIME: u64 = 5000
+priv const CLUSTER_BYTES: u64 = 4_000_000
+
+/// Puts an element of a few bytes together. Sizes have as many bytes as they need.
+pub fn put_id(mut out: std.bytes.Bytes, id: u64) {
+    let n: u64 = if id > 0xFF_FFFF { 4 } else if id > 0xFFFF { 3 } else if id > 0xFF { 2 } else { 1 }
+    for i in 0..n { out.push_byte((id >> (8 * (n - 1 - i))).to_u8()) }
+}
+
+pub fn put_size(mut out: std.bytes.Bytes, size: u64) {
+    let n: u64 = 1
+    // All ones mean an unknown size.
+    while n < 8 && size >= (1u64 << (7 * n)) - 1 { n += 1 }
+    let v = size | (1u64 << (7 * n))
+    for i in 0..n { out.push_byte((v >> (8 * (n - 1 - i))).to_u8()) }
+}
+
+/// A size of eight bytes, to be filled in or not.
+pub fn put_long_size(mut out: std.bytes.Bytes, size: Option<u64>) { out.push_u64_be((1u64 << 56) | (size ?? 0xFF_FFFF_FFFF_FFFF)) }
+
+pub fn put_data(mut out: std.bytes.Bytes, id: u64, d: [u8]) {
+    put_id(mut out, id)
+    put_size(mut out, d.len())
+    out.push_bytes(d)
+}
+
+pub fn put_number(mut out: std.bytes.Bytes, id: u64, v: u64) {
+    let n: u64 = 1
+    while n < 8 && v >> (8 * n) > 0 { n += 1 }
+    put_id(mut out, id)
+    put_size(mut out, n)
+    for i in 0..n { out.push_byte((v >> (8 * (n - 1 - i))).to_u8()) }
+}
+
+pub fn put_real(mut out: std.bytes.Bytes, id: u64, v: f64) {
+    put_id(mut out, id)
+    put_size(mut out, 8)
+    out.push_u64_be(v.to_bits())
+}
+
+/// Where the parts of a file that are filled in at the end are.
+@derive(Copy)
+pub struct WebmMarks {
+    /// The size of the segment, its first byte, the room for the list of parts, the length, and the headers of the information and the tracks.
+    pub size: u64 = 0
+    pub start: u64 = 0
+    pub seek: u64 = 0
+    pub length: u64 = 0
+    info: u64 = 0
+    tracks: u64 = 0
+}
+
+/// Bytes for the list of parts.
+priv const SEEK_ROOM: u64 = 96
+
+/// The beginning of a file. `known` says whether sizes can be filled in later.
+pub fn webm_head(tracks: [u8], writer: str, known: bool, mut m: WebmMarks, matroska: bool = false) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let e = std.bytes.Bytes.new()
+    put_number(mut e, 0x4286, 1)
+    put_number(mut e, 0x42F7, 1)
+    put_number(mut e, 0x42F2, 4)
+    put_number(mut e, 0x42F3, 8)
+    put_data(mut e, 0x4282, if matroska { "matroska" } else { "webm" })
+    put_number(mut e, 0x4287, 4)
+    put_number(mut e, 0x4285, 2)
+    put_data(mut out, 0x1A45DFA3, e)
+    put_id(mut out, 0x18538067)
+    m.size = out.len()
+    put_long_size(mut out, .None)
+    m.start = out.len()
+    if known {
+        m.seek = out.len()
+        put_void(mut out, SEEK_ROOM)
+    }
+    m.info = out.len()
+    let i = std.bytes.Bytes.new()
+    put_number(mut i, 0x2AD7B1, 1_000_000)
+    put_data(mut i, 0x4D80, b"smear")
+    put_data(mut i, 0x5741, writer)
+    if known { put_real(mut i, 0x4489, 0.0) }
+    put_data(mut out, 0x1549A966, i)
+    m.length = out.len() - 8
+    m.tracks = out.len()
+    put_data(mut out, 0x1654AE6B, tracks)
+    move out
+}
+
+priv fn put_void(mut out: std.bytes.Bytes, n: u64) {
+    out.push_byte(0xEC)
+    out.push_byte(0x80 | (n - 2).to_u8())
+    for _ in 0..n - 2 { out.push_byte(0) }
+}
+
+/// A cluster that is being filled.
+pub struct Cluster {
+    pub out: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub time: u64 = 0
+    pub open: bool = false
+    /// Where the current cluster begins in a buffer of consecutive clusters.
+    start: u64 = 0
+}
+
+/// Whether a block at this time needs a new cluster.
+pub fn Cluster.is_full(c: Cluster, time: u64, key: bool) -> bool { !c.open || key || time >= c.time + CLUSTER_TIME || c.out.len() - c.start > CLUSTER_BYTES }
+
+pub fn Cluster.begin(mut c: Cluster, time: u64) {
+    c.out.clear()
+    c.time = time
+    c.open = true
+    put_number(mut c.out, 0xE7, time)
+}
+
+/// For stream copy, pack the blocks directly into the write buffer.
+/// Reserving four bytes for the size avoids a second copy of every packet.
+pub fn Cluster.pack(mut c: Cluster, time: u64) {
+    c.time = time
+    c.open = true
+    c.out.push_u32_be(0x1F43B675)
+    c.out.push_u32_be(0)
+    c.start = c.out.len()
+    put_number(mut c.out, 0xE7, time)
+}
+
+pub fn Cluster.seal(mut c: Cluster) fails { mp4.Bad } {
+    if !c.open { return }
+    let n = c.out.len() - c.start
+    if c.start < 8 || n >= 0x0FFF_FFFF { fail mp4.Bad { why: "the WebM cluster is too large" } }
+    c.out.put_u32_be(c.start - 4, n.to_u32() | 0x1000_0000)
+    c.start = 0
+    c.open = false
+}
+
+/// Appends a block. Sound may begin a little before its cluster. `padding` nanoseconds at its end are not to be heard.
+pub fn Cluster.add(mut c: Cluster, track: u8, time: u64, key: bool, d: [u8], padding: u64, duration: u64 = 0) {
+    let from = (time.to_i64() - c.time.to_i64()).to_u16()
+    if padding == 0 && duration == 0 {
+        put_id(mut c.out, 0xA3)
+        put_size(mut c.out, d.len() + 4)
+        c.out.push_byte(0x80 | track)
+        c.out.push_u16_be(from)
+        c.out.push_byte(if key { 0x80 } else { 0 })
+        c.out.push_bytes(d)
+        return
+    }
+    let g = std.bytes.Bytes.new()
+    put_id(mut g, 0xA1)
+    put_size(mut g, d.len() + 4)
+    g.push_byte(0x80 | track)
+    g.push_u16_be(from)
+    g.push_byte(0)
+    g.push_bytes(d)
+    if duration > 0 { put_number(mut g, 0x9B, duration) }
+    if padding != 0 {
+        // Nanoseconds as a number with sign: eight bytes always fit.
+        put_id(mut g, 0x75A2)
+        put_size(mut g, 8)
+        g.push_u64_be(padding)
+    }
+    put_data(mut c.out, 0xA0, g)
+}
+
+/// Ends the cluster and appends it to `out`.
+pub fn Cluster.pour(mut c: Cluster, mut out: std.bytes.Bytes) {
+    if !c.open { return }
+    put_data(mut out, 0x1F43B675, c.out)
+    c.out.clear()
+    c.open = false
+}
+
+/// The table for jumping: time and place of each cluster that begins with a key picture, places counted from the start of the segment.
+pub fn webm_cues(list: Vec<(u64, u64)>) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    for (time, place) in list {
+        let p = std.bytes.Bytes.new()
+        put_number(mut p, 0xB3, time)
+        let t = std.bytes.Bytes.new()
+        put_number(mut t, 0xF7, 1)
+        put_number(mut t, 0xF1, place)
+        put_data(mut p, 0xB7, t)
+        put_data(mut all, 0xBB, p)
+    }
+    let out = std.bytes.Bytes.new()
+    put_data(mut out, 0x1C53BB6B, all)
+    move out
+}
+
+/// The list of parts, exactly [[SEEK_ROOM]] bytes. `cues` is the place of the table for jumping.
+pub fn webm_seek(m: WebmMarks, cues: u64) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    for (id, place) in [(0x1549A966u64, m.info - m.start), (0x1654AE6B, m.tracks - m.start), (0x1C53BB6B, cues)] {
+        let s = std.bytes.Bytes.new()
+        let name = std.bytes.Bytes.new()
+        put_id(mut name, id)
+        put_data(mut s, 0x53AB, name)
+        put_number(mut s, 0x53AC, place)
+        put_data(mut all, 0x4DBB, s)
+    }
+    let out = std.bytes.Bytes.new()
+    put_data(mut out, 0x114D9B74, all)
+    put_void(mut out, SEEK_ROOM - out.len())
+    move out
+}

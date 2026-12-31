@@ -1,0 +1,6 @@
+/// Loudness measurement and normalization (vendored from alecharmon/smear).
+Package {
+    name: "loud"
+    version: "0.1.0"
+    caps: [.Fs, .Stdio, .Env]
+}

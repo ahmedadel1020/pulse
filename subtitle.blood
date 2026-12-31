@@ -1,0 +1,149 @@
+/// External `.srt` and `.vtt` subtitle parser and cue lookup.
+namespace kineto
+
+pub fn parse_timestamp_ms(raw: str) -> Option<u64> {
+    let s = raw.trim().replace(",", ".")
+    let parts = s.split(":")
+    if parts.len() < 2 || parts.len() > 3 {
+        return .None
+    }
+    let hours: u64 = 0
+    let mins_str = ""
+    let sec_part = ""
+    if parts.len() == 3 {
+        hours = std.num.parse_u64(parts[0].trim()) catch { _ => return .None }
+        mins_str = parts[1].trim()
+        sec_part = parts[2].trim()
+    } else {
+        mins_str = parts[0].trim()
+        sec_part = parts[1].trim()
+    }
+    let mins = std.num.parse_u64(mins_str) catch { _ => return .None }
+    let sec_parts = sec_part.split(".")
+    if sec_parts.len() == 0 || sec_parts.len() > 2 {
+        return .None
+    }
+    let secs = std.num.parse_u64(sec_parts[0].trim()) catch { _ => return .None }
+    let millis: u64 = 0
+    if sec_parts.len() == 2 {
+        let frac = sec_parts[1].trim()
+        if frac.len() == 1 {
+            millis = (std.num.parse_u64(frac) catch { _ => return .None }) * 100
+        } else if frac.len() == 2 {
+            millis = (std.num.parse_u64(frac) catch { _ => return .None }) * 10
+        } else if frac.len() >= 3 {
+            millis = std.num.parse_u64(frac[0..3]) catch { _ => return .None }
+        }
+    }
+    .Some(((hours * 3600) + (mins * 60) + secs) * 1000 + millis)
+}
+
+pub fn parse_timing_line(line: str) -> Option<(u64, u64)> {
+    let sep_idx = line.find("-->") catch { _ => return .None }
+    let left = line[0..sep_idx].trim()
+    let right_all = line[sep_idx + 3..line.len()].trim()
+    // Strip optional WebVTT cue settings after the end timestamp (e.g. "align:start").
+    let right_tokens = right_all.split(" ")
+    if right_tokens.len() == 0 {
+        return .None
+    }
+    let right = right_tokens[0].trim()
+    let .Some(start_ms) = parse_timestamp_ms(left) else { return .None }
+    let .Some(end_ms) = parse_timestamp_ms(right) else { return .None }
+    if end_ms < start_ms {
+        return .None
+    }
+    .Some((start_ms, end_ms))
+}
+
+priv fn strip_utf8_bom(text: str) -> str {
+    if text.len() >= 3 && text.byte(0) == 239u8 && text.byte(1) == 187u8 && text.byte(2) == 191u8 {
+        return text[3..text.len()].clone()
+    }
+    text.clone()
+}
+
+pub fn parse_srt(text: str) -> Vec<SubtitleCue> {
+    let clean = strip_utf8_bom(text)
+    let norm = clean.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = norm.split("\n")
+    let cues: Vec<SubtitleCue> = []
+    let idx: u64 = 0
+    while idx < lines.len() {
+        let line = lines[idx].trim()
+        if parse_timing_line(line) is .Some((start_ms, end_ms)) {
+            idx += 1
+            let body: Vec<str> = []
+            while idx < lines.len() {
+                let b = lines[idx].trim()
+                if b.is_empty() { break }
+                body.push(b.clone())
+                idx += 1
+            }
+            if body.len() > 0 {
+                cues.push(SubtitleCue {
+                    start_ms
+                    end_ms
+                    text: std.text.join(body, "\n")
+                })
+            }
+        } else {
+            idx += 1
+        }
+    }
+    cues
+}
+
+pub fn parse_vtt(text: str) -> Vec<SubtitleCue> {
+    let clean = strip_utf8_bom(text)
+    let norm = clean.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = norm.split("\n")
+    let cues: Vec<SubtitleCue> = []
+    let idx: u64 = 0
+    while idx < lines.len() {
+        let line = lines[idx].trim()
+        if line.starts_with("WEBVTT") || line.starts_with("NOTE") {
+            idx += 1
+            while idx < lines.len() && !lines[idx].trim().is_empty() {
+                idx += 1
+            }
+        } else if parse_timing_line(line) is .Some((start_ms, end_ms)) {
+            idx += 1
+            let body: Vec<str> = []
+            while idx < lines.len() {
+                let b = lines[idx].trim()
+                if b.is_empty() { break }
+                body.push(b.clone())
+                idx += 1
+            }
+            if body.len() > 0 {
+                cues.push(SubtitleCue {
+                    start_ms
+                    end_ms
+                    text: std.text.join(body, "\n")
+                })
+            }
+        } else {
+            idx += 1
+        }
+    }
+    cues
+}
+
+pub fn parse_subtitles(path: str, text: str) -> Vec<SubtitleCue> {
+    let lower = std.text.ascii_lower_str(path)
+    if lower.ends_with(".vtt") {
+        return parse_vtt(text)
+    }
+    parse_srt(text)
+}
+
+pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
+    for i in 0..cues.len() {
+        let c = cues[i]
+        if pos_ms >= c.start_ms && pos_ms < c.end_ms {
+            return .Some(c.text.clone())
+        }
+    }
+    .None
+}
