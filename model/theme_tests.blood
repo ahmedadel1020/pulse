@@ -1,0 +1,37 @@
+/// Theme and accent tags.
+namespace kineto
+
+test "ui layout and accent color switching and parsing" {
+    assert parse_layout("studio") == .Studio
+    assert parse_layout("minimal") == .Minimal
+    assert parse_layout("unknown") == .Obsidian
+    assert parse_accent("ice") == .Ice
+    assert parse_accent("violet") == .Violet
+    assert accent_hex(.Crimson) == 0xe50914u32
+    assert accent_hex(.Ice) == 0x38bdf8u32
+
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, .SetLayout(.Studio))
+        assert s.layout == .Studio
+        apply_msg(mut s, .SetAccent(.Emerald))
+        assert s.accent == .Emerald
+        let p = to_persisted(s)
+        assert p.layout == "studio"
+        assert p.accent == "emerald"
+    }
+}
+
+test "every layout and accent survives a save and reload" {
+    let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
+    for l in layouts {
+        assert parse_layout(layout_tag(l)) == l
+    }
+    let accents: Vec<AccentColor> = [.Crimson, .Scarlet, .Blood, .Rose, .Amber, .Ice, .Emerald, .Violet]
+    for a in accents {
+        assert parse_accent(accent_tag(a)) == a
+    }
+    assert format_db(3.0) == "+3.0 dB"
+    assert format_db(-0.5) == "-0.5 dB"
+    assert format_db(0.0) == "0.0 dB"
+}

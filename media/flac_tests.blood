@@ -1,0 +1,7 @@
+/// FLAC probe.
+namespace kineto
+
+test "flac probe rejects invalid header safely" {
+    let bad: Vec<u8> = [0, 1, 2, 3]
+    assert probe_flac_header(bad.view_of()) is .None
+}

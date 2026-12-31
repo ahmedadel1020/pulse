@@ -1,0 +1,8 @@
+/// Time formatting.
+namespace kineto
+
+test "format timecode mm:ss and hh:mm:ss" {
+    assert format_timecode(0) == "00:00"
+    assert format_timecode(65000) == "01:05"
+    assert format_timecode(3661000) == "1:01:01"
+}

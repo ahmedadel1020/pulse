@@ -1,0 +1,47 @@
+/// Window geometry and video cut-outs.
+namespace kineto
+
+test "video covers the stage and never the docked chrome" {
+    let a = chrome_layout(ChromeInput { layout: .Obsidian, w: 1280.0, h: 760.0 })
+    assert a.left == 0.0 && a.right == 0.0 && a.bottom == 0.0 && a.top == TITLE_H
+    let b = chrome_layout(ChromeInput { layout: .Studio, drawer_open: true, w: 1280.0, h: 760.0 })
+    assert b.left == STUDIO_RAIL_W && b.right == STUDIO_PANEL_W && b.bottom == STUDIO_DECK_H
+    assert b.holes.len() == 0
+    let c = chrome_layout(ChromeInput { layout: .Minimal, drawer_open: true, w: 1280.0, h: 760.0 })
+    assert c.right == RIM_INSET + PANEL_W
+}
+
+test "floating bars are cut out of the video, centered, above the subtitles" {
+    let layouts: Vec<UiLayout> = [.Obsidian, .Minimal]
+    for l in layouts {
+        for open in [false, true] {
+            // Smallest window the app allows, and the default size.
+            for w in [960.0f32, 1280.0] {
+                let c = chrome_layout(ChromeInput { layout: l, drawer_open: open, w, h: 760.0 })
+                let at = c.holes.len() - 5
+                let stage_w = w - c.left - c.right
+                assert c.holes[at] >= c.left
+                assert c.holes[at] + c.holes[at + 2] <= c.left + stage_w
+                assert c.holes[at] * 2.0 + c.holes[at + 2] == c.left * 2.0 + stage_w
+                assert c.holes[at + 1] + c.holes[at + 3] <= 760.0 - c.bottom
+                assert c.subtitle_lift > 760.0 - c.bottom - c.holes[at + 1]
+            }
+        }
+    }
+}
+
+test "fullscreen hides every cut-out until controls are revealed" {
+    let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
+    for l in layouts {
+        let hidden = chrome_layout(ChromeInput { layout: l, drawer_open: true, fullscreen: true, controls_visible: false, caption_hover: true, w: 1920.0, h: 1080.0 })
+        assert hidden.holes.len() == 0
+        assert hidden.right == 0.0 && hidden.top == 0.0 && hidden.title_h == 0.0
+        assert chrome_layout(ChromeInput { layout: l, drawer_open: true, fullscreen: true, w: 1920.0, h: 1080.0 }).holes.len() == 10
+    }
+}
+
+test "crimson minimal reveals window buttons only on hover" {
+    let idle = chrome_layout(ChromeInput { layout: .Minimal, w: 1280.0, h: 760.0 })
+    let hover = chrome_layout(ChromeInput { layout: .Minimal, caption_hover: true, w: 1280.0, h: 760.0 })
+    assert hover.holes.len() == idle.holes.len() + 5
+}

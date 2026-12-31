@@ -1,0 +1,50 @@
+/// Per-tick upkeep of the native side: video bounds, title-bar regions, and queue thumbnails.
+namespace kineto
+
+/// Side of the square thumbnails returned by `KinetoWinSys.thumb_take`.
+const THUMB_PX: u64 = 96
+const MAX_THUMBS: u64 = 128
+
+/// Keep the native video window, its cut-outs, and the title-bar drag strip matched to the theme.
+fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
+    let hover = s.layout == .Minimal && KinetoWinSys.cursor_in_title() != 0
+    let c = chrome_layout(ChromeInput {
+        layout: s.layout
+        drawer_open: s.playlist_open
+        fullscreen: s.fullscreen
+        controls_visible: s.controls_visible
+        caption_hover: hover
+        w
+        h
+    })
+    KinetoWinSys.sync_titlebar(c.title_h, c.title_rects.view_of())
+    KinetoWinSys.sync_video_bounds(
+        if s.fullscreen { 1 } else { 0 },
+        c.left.to_i32(), c.top.to_i32(), c.right.to_i32(), c.bottom.to_i32(),
+        c.radius.to_i32(), c.subtitle_lift.to_i32(), c.holes.view_of(),
+    )
+}
+
+/// Load queue artwork one file at a time. Returns the finished RGBA pixels, empty when the file has none.
+fn poll_thumbnail(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } {
+    if s.thumb_pending.is_some() {
+        let size = THUMB_PX * THUMB_PX * 4
+        let buf: Vec<u8> = Vec.filled(size, 0u8)
+        let rc = KinetoWinSys.thumb_take(mut buf.items.slice_mut(0, size))
+        if rc == 0 { return .None }
+        if rc < 0 { return .Some([]) }
+        return .Some(move buf)
+    }
+    if s.thumbs.len() >= MAX_THUMBS { return .None }
+    for i in 0..s.queue.len() {
+        let path = s.queue[i].path
+        let known = false
+        for t in s.thumbs { if t.path == path { known = true } }
+        if !known {
+            let bytes = std.bytes.of_str(path)
+            if KinetoWinSys.thumb_request(bytes.view_of()) != 0 { s.thumb_pending = .Some(path.clone()) }
+            return .None
+        }
+    }
+    .None
+}

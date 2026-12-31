@@ -1,0 +1,69 @@
+/// Obsidian Cinema: edge-to-edge video under a slim title bar, with a floating transport bar.
+namespace kineto
+
+priv fn render_obsidian(mut v: ui.View<Msg>, s: PlayerState) {
+    let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
+    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let stage_w = v.width() - panel
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.col("page", ui.Box.fill()) { mut v =>
+            if !s.fullscreen { obsidian_title(mut v, s) }
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                stage_with_float(mut v, s, stage_w)
+                if panel > 0.0 { side_panel(mut v, s, 14.0) }
+            }
+        }
+        // In fullscreen the title strip overlays the video instead of pushing it down.
+        if s.fullscreen && s.controls_visible { obsidian_title(mut v, s) }
+    }
+}
+
+priv fn obsidian_title(mut v: ui.View<Msg>, s: PlayerState) {
+    let bar = v.style(ui.Style { bg: .Some(rgb(0x0a0a0bu32)) })
+    v.row("topbar", ui.Box { style: bar, w: .Fill, h: .Fixed { pt: TITLE_H }, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        brand_dot(mut v, s)
+        put_text(mut v, "app_name", "P U L S E", INK, 11.0, ui.FACE_SEMIBOLD)
+        v.spacer("title_fill", .Fill, .Fixed { pt: 1.0 })
+        v.row("actions", ui.Box { w: .Fixed { pt: OBSIDIAN_ACTIONS_W }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+            icon_button(mut v, "btn_open", ICON_OPEN, "Open file", 32.0, 14.0, INK_SOFT, Msg.OpenFile)
+            icon_button(mut v, "btn_drawer", ICON_QUEUE, "Show or hide the queue", 32.0, 14.0, if s.playlist_open && !s.fullscreen { accent_text_hex(s.accent) } else { INK_SOFT }, Msg.TogglePlaylist)
+            divider_v(mut v, "act_div", 16.0)
+        }
+        v.spacer("caption", .Fixed { pt: if s.fullscreen { 12.0 } else { CAPTION_W } }, .Fixed { pt: 1.0 })
+    }
+}
+
+priv fn obsidian_bar(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
+    let glass = v.style(ui.Style {
+
+        bg: .Some(rgb(0x18181au32))
+        border_w: 1.0
+        border: .Some(rgb(0x303034u32))
+        radius: bar.radius
+        pad: ui.Insets.xy(20.0, 0.0)
+    })
+    let inner = bar.w - 40.0
+    let mid_w: f32 = 124.0
+    let side = (inner - mid_w) * 0.5
+    let look = SliderLook { thumb: 10.0, track: 3.0 }
+    v.col("pill", ui.Box { style: glass, w: .Fixed { pt: bar.w }, h: .Fixed { pt: bar.h }, gap: 4.0, justify: .Center }) { mut v =>
+        seek_bar(mut v, s, inner, look)
+        v.row("ctrl", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center }) { mut v =>
+            v.row("left", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center }) { mut v =>
+                time_readout(mut v, s, ui.FACE_REGULAR)
+                volume_control(mut v, s, if side > 280.0 { 60.0 } else { 0.0 }, look)
+                speed_button(mut v, s, ui.FACE_REGULAR, false)
+            }
+            v.row("mid", ui.Box { w: .Fixed { pt: mid_w }, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                icon_button(mut v, "btn_prev", ICON_PREV, "Previous", 32.0, 14.0, INK, Msg.PrevTrack)
+                play_button(mut v, s, 36.0, 36.0, 14.0)
+                icon_button(mut v, "btn_next", ICON_NEXT, "Next", 32.0, 14.0, INK, Msg.NextTrack)
+            }
+            v.row("right", ui.Box { w: .Fixed { pt: side }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
+                cc_button(mut v, s)
+                settings_button(mut v)
+                fullscreen_button(mut v, s)
+            }
+        }
+    }
+}

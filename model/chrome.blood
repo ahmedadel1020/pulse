@@ -1,0 +1,136 @@
+/// Window geometry shared by the UI and the native video window: where the video sits and
+/// which floating controls are cut out of it.
+namespace kineto
+
+/// Height of the frameless title strip in points.
+pub const TITLE_H: f32 = 36.0
+
+/// Width the system minimize / maximize / close buttons take at the top right.
+pub const CAPTION_W: f32 = 138.0
+
+/// Width of the side panel in the Obsidian and Crimson themes.
+pub const PANEL_W: f32 = 320.0
+
+/// Title-bar buttons in the Obsidian theme, left of the system buttons.
+pub const OBSIDIAN_ACTIONS_W: f32 = 92.0
+pub const STUDIO_RAIL_W: f32 = 68.0
+pub const STUDIO_PANEL_W: f32 = 308.0
+pub const STUDIO_DECK_H: f32 = 96.0
+
+/// Gap between the window edge and the video in the Crimson theme; the hairline rim sits inside it.
+pub const RIM_INSET: f32 = 7.0
+pub const RIM_RADIUS: f32 = 9.0
+pub const BADGE_W: f32 = 142.0
+pub const BADGE_H: f32 = 30.0
+pub const BADGE_X: f32 = 20.0
+pub const BADGE_Y: f32 = 18.0
+
+/// Floating transport bar drawn over the video.
+@derive(Eq, Show, Copy)
+pub struct FloatBar {
+    pub w: f32
+    pub h: f32
+    pub gap: f32
+    pub radius: f32
+}
+
+/// Size of the floating bar for a stage `stage_w` points wide; `.None` when the theme docks its transport.
+pub fn float_bar(layout: UiLayout, stage_w: f32) -> Option<FloatBar> {
+    let room = stage_w - 48.0
+    match layout {
+        .Obsidian => .Some(FloatBar { w: if room < 760.0 { room } else { 760.0 }, h: 88.0, gap: 20.0, radius: 16.0 })
+        .Minimal => .Some(FloatBar { w: if room < 600.0 { room } else { 600.0 }, h: 74.0, gap: 22.0, radius: 37.0 })
+        .Studio => .None
+    }
+}
+
+/// What decides the window geometry.
+@derive(Copy)
+pub struct ChromeInput {
+    pub layout: UiLayout
+    pub drawer_open: bool = false
+    pub fullscreen: bool = false
+    /// Whether fullscreen controls are revealed. Ignored in a window.
+    pub controls_visible: bool = true
+    /// Pointer is near the top edge; reveals the system buttons in Crimson Minimal.
+    pub caption_hover: bool = false
+    pub w: f32
+    pub h: f32
+}
+
+/// Where the native video window sits and which parts of the UI show through it. All in points.
+pub struct Chrome {
+    pub left: f32
+    pub top: f32
+    pub right: f32
+    pub bottom: f32
+    pub radius: f32
+    /// Distance from the bottom of the video to the subtitle line.
+    pub subtitle_lift: f32
+    /// Packed `[x, y, w, h, radius]` cut-outs in window coordinates.
+    pub holes: Vec<f32>
+    pub title_h: f32
+    /// Packed `[x, y, w, h]` clickable controls inside the title strip.
+    pub title_rects: Vec<f32>
+}
+
+/// Width of the open side panel, or 0. Fullscreen never shows it.
+pub fn panel_width(layout: UiLayout, drawer_open: bool, fullscreen: bool) -> f32 {
+    if !drawer_open || fullscreen { return 0.0 }
+    if layout == .Studio { STUDIO_PANEL_W } else { PANEL_W }
+}
+
+/// The native video window draws above the UI, so docked chrome is kept out of its bounds and
+/// floating chrome is cut out of it.
+pub fn chrome_layout(input: ChromeInput) -> Chrome {
+    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, w, h } = input
+    let panel = panel_width(layout, drawer_open, fullscreen)
+    let c = Chrome {
+        left: 0.0, top: 0.0, right: panel, bottom: 0.0, radius: 0.0, subtitle_lift: 18.0
+        holes: [], title_h: if fullscreen { 0.0 } else { TITLE_H }, title_rects: []
+    }
+    if !fullscreen {
+        match layout {
+            .Obsidian => {
+                c.top = TITLE_H
+                push_all(mut c.title_rects, [w - CAPTION_W - OBSIDIAN_ACTIONS_W, 0.0, OBSIDIAN_ACTIONS_W, TITLE_H])
+            }
+            .Studio => {
+                c.left = STUDIO_RAIL_W
+                c.top = TITLE_H
+                c.bottom = STUDIO_DECK_H
+            }
+            .Minimal => {
+                c.left = RIM_INSET
+                c.top = RIM_INSET
+                c.right = RIM_INSET + panel
+                c.bottom = RIM_INSET
+                c.radius = RIM_RADIUS - 1.0
+                if caption_hover && !drawer_open {
+                    push_all(mut c.holes, [w - CAPTION_W - 8.0, 0.0, CAPTION_W + 8.0, TITLE_H, 8.0])
+                }
+            }
+        }
+    } else if !controls_visible {
+        return c
+    } else if layout != .Minimal {
+        push_all(mut c.holes, [0.0, 0.0, w, TITLE_H, 0.0])
+        if layout == .Studio {
+            push_all(mut c.holes, [0.0, h - STUDIO_DECK_H, w, STUDIO_DECK_H, 0.0])
+            c.subtitle_lift = STUDIO_DECK_H + 12.0
+        }
+    }
+    if layout == .Minimal {
+        push_all(mut c.holes, [BADGE_X, BADGE_Y, BADGE_W, BADGE_H, BADGE_H * 0.5])
+    }
+    let stage_w = w - c.left - c.right
+    if float_bar(layout, stage_w) is .Some(bar) {
+        push_all(mut c.holes, [c.left + (stage_w - bar.w) * 0.5, h - c.bottom - bar.gap - bar.h, bar.w, bar.h, bar.radius])
+        c.subtitle_lift = bar.gap + bar.h + 8.0
+    }
+    c
+}
+
+priv fn push_all(mut out: Vec<f32>, xs: [f32]) {
+    for i in 0..xs.len() { out.push(xs[i]) }
+}

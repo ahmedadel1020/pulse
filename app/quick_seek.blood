@@ -1,0 +1,47 @@
+/// Seeking with the seek bar: lands on a full picture near the target, because reaching any other place
+/// in a 4K film takes seconds.
+namespace kineto
+
+/// How long repeats of a seek, such as letting go of the bar, are taken as the same one.
+const SAME_SEEK_MS: u64 = 1000
+
+/// Where a seek to `target` with the seek bar should go, or `.None` when it is already on its way.
+priv fn quick_seek_target(mut s: PlayerState, target: u64) -> Option<u64> needs { KinetoWinSys } {
+    let now = KinetoWinSys.now_ms()
+    let recent = now - s.near_at_ms < SAME_SEEK_MS
+    if recent && target == s.near_asked_ms { return .None }
+    let landed: Option<u64> = if recent { .Some(s.near_went_ms) } else { .None }
+    // Sound on its own reaches every place at once.
+    let went = if s.smear.active && !s.smear.companion { target } else {
+        let before: u64 = 0
+        let after: u64 = 0
+        if s.quick_spots.len() == 0 && KinetoWinSys.mf_quick_spots(target, mut before, mut after) != 0 {
+            near_spot([before, after], s.position_ms, target, landed)
+        } else {
+            near_spot(s.quick_spots.view_of(), s.position_ms, target, landed)
+        }
+    }
+    let same = landed == .Some(went)
+    s.near_asked_ms = target
+    s.near_went_ms = went
+    s.near_at_ms = now
+    if same { .None } else { .Some(went) }
+}
+
+/// The spot nearest to `target`, or `target` itself when that spot is not on the same side of `current`:
+/// going forward never lands behind the current place, nor the other way round. A drag that has just
+/// `landed` on that spot stays there.
+priv fn near_spot(spots: [u64], current: u64, target: u64, landed: Option<u64>) -> u64 {
+    let best: Option<u64> = .None
+    for spot in spots {
+        if best is .Some(b) && distance(b, target) <= distance(spot, target) { continue }
+        best = .Some(spot)
+    }
+    let .Some(spot) = best else { return target }
+    if landed == .Some(spot) { return spot }
+    if target > current && spot <= current { return target }
+    if target < current && spot >= current { return target }
+    spot
+}
+
+priv fn distance(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }

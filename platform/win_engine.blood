@@ -1,0 +1,59 @@
+/// `MediaEngine` layer backed by Windows Media Foundation.
+namespace kineto
+
+fn read_last_error() -> str needs { KinetoWinSys } {
+    let buf: Vec<u8> = Vec.filled(256, 0u8)
+    let n = KinetoWinSys.get_last_error(mut buf.items.slice_mut(0, 256))
+    if n <= 0 {
+        return "Unknown Media Foundation error"
+    }
+    let slice = buf.slice(0, n.to_u64())
+    std.text.from_utf8(slice) catch { _ => "Media Foundation error" }
+}
+
+pub layer MediaEngine.Windows: MediaEngine needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    fn open(path: str) -> u64 fails { EngineError } {
+        let dur_ms: u64 = 0
+        let bytes = std.bytes.of_str(path)
+        // Windows cannot jump in an MKV without an index or a length, so give it a header that has both.
+        let patch = mkv_header_patch(path) ?? HeaderPatch { header: [], resume_at: 0 }
+        let rc = KinetoWinSys.mf_open(bytes.view_of(), patch.header.view_of(), patch.resume_at, mut dur_ms)
+        if rc != 0 {
+            fail EngineError.OpenFailed { reason: read_last_error() }
+        }
+        dur_ms
+    }
+    fn play() {
+        KinetoWinSys.mf_play()
+    }
+    fn pause() {
+        KinetoWinSys.mf_pause()
+    }
+    fn stop() {
+        KinetoWinSys.mf_stop()
+    }
+    fn seek_ms(pos_ms: u64) {
+        KinetoWinSys.mf_seek_ms(pos_ms)
+    }
+    fn set_volume(volume: f32) {
+        KinetoWinSys.mf_set_volume(volume)
+    }
+    fn set_muted(muted: bool) {
+        KinetoWinSys.mf_set_muted(if muted { 1 } else { 0 })
+    }
+    fn set_speed(speed: f32) {
+        KinetoWinSys.mf_set_speed(speed)
+    }
+    fn set_eq(_eq: EqBands) {
+        // DSP EQ filter graph plugs into WASAPI / MF transform in Milestone 3.
+    }
+    fn set_video_adjust(adj: VideoAdjust) {
+        KinetoWinSys.set_video_adjust(adj.brightness, adj.contrast, adj.saturation)
+    }
+    fn position_ms() -> u64 {
+        KinetoWinSys.mf_position_ms()
+    }
+    fn duration_ms() -> u64 {
+        KinetoWinSys.mf_duration_ms()
+    }
+}

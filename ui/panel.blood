@@ -1,0 +1,94 @@
+/// Side panel: tab strip, header, and the equalizer, color, and recent tabs.
+namespace kineto
+
+pub fn tab_name(tab: DrawerTab) -> str {
+    match tab {
+        .Queue => "Queue"
+        .Equalizer => "Equalizer"
+        .Color => "Color"
+        .Look => "Settings"
+        .Recent => "Recent"
+    }
+}
+
+/// Tab strip above the side panel in themes without an icon rail.
+pub fn panel_tabs(mut v: ui.View<Msg>, s: PlayerState) {
+    let tabs: Vec<(DrawerTab, str)> = [(.Queue, ICON_QUEUE), (.Equalizer, ICON_EQ), (.Color, ICON_COLOR), (.Recent, ICON_RECENT), (.Look, ICON_SETTINGS)]
+    v.row("panel_tabs", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..tabs.len() {
+            let (tab, glyph) = tabs[i]
+            let hex = if s.drawer_tab == tab { accent_text_hex(s.accent) } else { INK_MUTED }
+            icon_button(mut v, "tab_${tab_name(tab)}", glyph, tab_name(tab), 34.0, 15.0, hex, Msg.SelectTab(tab))
+        }
+        v.spacer("tabs_fill", .Fill, .Fixed { pt: 1.0 })
+        icon_button(mut v, "panel_close", ICON_REMOVE, "Close panel", 30.0, 11.0, INK_MUTED, Msg.TogglePlaylist)
+    }
+}
+
+/// Title row and scrolling body of the selected side-panel tab, `width` points across.
+pub fn panel_body(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    v.row("panel_head", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }) { mut v =>
+        put_text(mut v, "panel_title", tab_name(s.drawer_tab), INK, 14.0, ui.FACE_SEMIBOLD)
+        v.spacer("head_fill", .Fill, .Fixed { pt: 1.0 })
+        if s.drawer_tab == .Queue {
+            chip_button(mut v, "q_add", "Add", false, s.accent, 58.0, Msg.OpenFile)
+            icon_button(mut v, "q_folder", ICON_FOLDER_OPEN, "Choose folder", 28.0, 13.0, INK_MUTED, Msg.OpenFolder)
+            icon_button(mut v, "q_clear", ICON_CLEAR, "Clear queue", 28.0, 13.0, INK_MUTED, Msg.ClearQueue)
+        }
+    }
+    // One scroll key per tab so each keeps its own offset.
+    v.scroll("panel_scroll_${tab_name(s.drawer_tab)}", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        match s.drawer_tab {
+            .Queue => queue_tab(mut v, s, width)
+            .Equalizer => equalizer_tab(mut v, s, width)
+            .Color => color_tab(mut v, s, width)
+            .Look => look_tab(mut v, s, width)
+            .Recent => recent_tab(mut v, s, width)
+        }
+    }
+}
+
+/// Slider with its name and current value shown above the track.
+priv fn adjust_slider(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str, shown: str, value: f32, spec: ui.kit.SliderSpec, on_change: |f32| -> Msg) {
+    v.col("${key}_grp", ui.Box { w: .Fixed { pt: spec.width }, gap: 2.0 }) { mut v =>
+        v.row("cap", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            put_text(mut v, "name", label, INK_SOFT, 12.0)
+            put_text(mut v, "val", shown, INK_MUTED, 12.0)
+        }
+        accent_slider(mut v, key, label, value, spec, s.accent, SliderLook {}, { x, _by_key => on_change(x) })
+    }
+}
+
+priv fn equalizer_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    let spec = ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width }
+    adjust_slider(mut v, s, "eq_60", "60 Hz", format_db(s.eq.b60), s.eq.b60, spec, { x => Msg.SetEq(0, x) })
+    adjust_slider(mut v, s, "eq_230", "230 Hz", format_db(s.eq.b230), s.eq.b230, spec, { x => Msg.SetEq(1, x) })
+    adjust_slider(mut v, s, "eq_910", "910 Hz", format_db(s.eq.b910), s.eq.b910, spec, { x => Msg.SetEq(2, x) })
+    adjust_slider(mut v, s, "eq_4k", "4 kHz", format_db(s.eq.b4k), s.eq.b4k, spec, { x => Msg.SetEq(3, x) })
+    adjust_slider(mut v, s, "eq_14k", "14 kHz", format_db(s.eq.b14k), s.eq.b14k, spec, { x => Msg.SetEq(4, x) })
+    chip_button(mut v, "btn_reset_eq", "Reset EQ and color", false, s.accent, 150.0, Msg.ResetAdjustments)
+}
+
+priv fn color_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    let spec = ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width }
+    adjust_slider(mut v, s, "vid_bri", "Brightness", format_pct(s.video_adjust.brightness), s.video_adjust.brightness, spec, { x => Msg.SetVideoParam(0, x) })
+    adjust_slider(mut v, s, "vid_con", "Contrast", format_pct(s.video_adjust.contrast), s.video_adjust.contrast, spec, { x => Msg.SetVideoParam(1, x) })
+    adjust_slider(mut v, s, "vid_sat", "Saturation", format_pct(s.video_adjust.saturation), s.video_adjust.saturation, spec, { x => Msg.SetVideoParam(2, x) })
+    chip_button(mut v, "btn_reset_color", "Reset EQ and color", false, s.accent, 150.0, Msg.ResetAdjustments)
+}
+
+priv fn recent_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.recent.len() == 0 {
+        put_text(mut v, "rec_empty", "Files you open will appear here.", INK_MUTED, 12.0)
+        return
+    }
+    for i in 0..s.recent.len() {
+        let p = s.recent[i]
+        let resume_ms = find_resume_ms(s.resume.view_of(), p)
+        v.row("rec_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let name = fit_text(mut v, file_title(p), 12.0, ui.FACE_REGULAR, width - 70.0)
+            put_text(mut v, "name", name, INK_SOFT, 12.0)
+            put_text(mut v, "at", format_timecode(resume_ms), INK_MUTED, 11.0)
+        }
+    }
+}

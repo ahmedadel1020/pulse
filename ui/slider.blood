@@ -1,0 +1,83 @@
+/// Slider in the selected accent, with the same drag and keyboard behavior as `ui.kit.slider`.
+namespace kineto
+
+priv const PAGE_STEPS: i64 = 10
+
+/// Track and thumb proportions for `accent_slider`.
+@derive(Copy)
+pub struct SliderLook {
+    pub thumb: f32 = 14.0
+    pub track: f32 = 4.0
+    /// Paint the thumb in the accent instead of white.
+    pub accent_thumb: bool = false
+}
+
+/// Same drag and keyboard behavior as `ui.kit.slider`, with the fill in `accent`.
+pub fn accent_slider(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    value: f32,
+    spec: ui.kit.SliderSpec,
+    accent: AccentColor,
+    look: SliderLook,
+    // Gets the new value, and whether it came from a key, which moves by exact steps.
+    on_change: |f32, bool| -> Msg,
+) {
+    let ratio = ui.kit.slider_ratio(value, spec)
+    let travel = spec.width - look.thumb
+    let thumb_x = travel * ratio
+    let fill_w = if ratio > 0.0 { thumb_x + look.thumb * 0.5 } else { 0.0 }
+    let pct = std.f32.round(ratio * 100.0).to_u64()
+    v.stack(key, ui.Box { w: .Fixed { pt: spec.width }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        let action_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        let owner = v.scope_id().child("action")
+        v.button_box("action", "", .Fill, .Fill, action_st, on_change(ui.kit.slider_step_by(value, 1, spec), true))
+        v.describe_label(label)
+        v.describe_u64(0u8, pct)
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { return .None }
+            let span = ev.rect.w - look.thumb
+            let r = if span > 0.0 { (ev.x - ev.rect.x - look.thumb * 0.5) / span } else { 0.0 }
+            let next = ui.kit.slider_from_ratio(r, spec)
+            if next == value { .None } else { .Some(on_change(next, false)) }
+        }
+        v.on_key(.Left, ui.Mods {}, on_change(ui.kit.slider_step_by(value, -1, spec), true))
+        v.on_key(.Down, ui.Mods {}, on_change(ui.kit.slider_step_by(value, -1, spec), true))
+        v.on_key(.Right, ui.Mods {}, on_change(ui.kit.slider_step_by(value, 1, spec), true))
+        v.on_key(.Up, ui.Mods {}, on_change(ui.kit.slider_step_by(value, 1, spec), true))
+        v.on_key(.PageDown, ui.Mods {}, on_change(ui.kit.slider_step_by(value, -PAGE_STEPS, spec), true))
+        v.on_key(.PageUp, ui.Mods {}, on_change(ui.kit.slider_step_by(value, PAGE_STEPS, spec), true))
+        v.on_key(.Home, ui.Mods {}, on_change(ui.kit.slider_from_ratio(0.0, spec), true))
+        v.on_key(.End, ui.Mods {}, on_change(ui.kit.slider_from_ratio(1.0, spec), true))
+        v.stack("visual", ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.row("track_row", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let track_st = v.style(ui.Style {
+                    corners: .Capsule
+                    bg: .Some(ui.Color.from_rgb(0x71717au32, 0.32))
+                    clip_children: true
+                })
+                v.row("track", ui.Box { w: .Fill, h: .Fixed { pt: look.track }, style: track_st }) { mut v =>
+                    let fill_st = v.style(ui.Style {
+                        corners: .Capsule
+                        bg: .Some(ui.Color.from_rgb(accent_hex(accent), 1.0))
+                        opacity: if ratio > 0.0 { 1.0 } else { 0.0 }
+                    })
+                    v.col("fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: fill_st }) { _v => }
+                }
+            }
+            let thumb_row_st = v.style(ui.Style {
+                pad: ui.Insets { left: thumb_x, top: 0.0, right: travel - thumb_x, bottom: 0.0 }
+            })
+            v.row("thumb_row", ui.Box { w: .Fill, h: .Fill, align: .Center, style: thumb_row_st }) { mut v =>
+                let thumb_st = v.style(ui.Style {
+                    corners: .Circle
+                    bg: .Some(ui.Color.from_rgb(if look.accent_thumb { accent_hex(accent) } else { 0xffffffu32 }, 1.0))
+                    focus_for: owner
+                })
+                v.col("thumb", ui.Box { w: .Fixed { pt: look.thumb }, h: .Fixed { pt: look.thumb }, style: thumb_st }) { _v => }
+            }
+        }
+    }
+}

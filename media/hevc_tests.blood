@@ -1,0 +1,23 @@
+/// HEVC color conversion.
+namespace kineto
+
+test "yuv420 to bgra converts 8-bit and 10-bit frames accurately" {
+    // 2x2 frame: Y=16 (black), U=128, V=128 -> B=0, G=0, R=0, A=255
+    let yuv8: Vec<u8> = [16, 16, 16, 16, 128, 128]
+    let out8 = std.bytes.Bytes.new()
+    yuv420_to_bgra(yuv8.view_of(), 2, 2, 8, mut out8)
+    let b8 = out8.view_of()
+    assert b8.len() == 16
+    assert b8[0] == 0u8 && b8[1] == 0u8 && b8[2] == 0u8 && b8[3] == 255u8
+
+    // 2x2 10-bit white: Y=235<<2=940 (0x03AC), U=512 (0x0200), V=512 (0x0200)
+    let yuv10: Vec<u8> = [
+        0xac, 0x03, 0xac, 0x03, 0xac, 0x03, 0xac, 0x03,
+        0x00, 0x02, 0x00, 0x02,
+    ]
+    let out10 = std.bytes.Bytes.new()
+    yuv420_to_bgra(yuv10.view_of(), 2, 2, 10, mut out10)
+    let b10 = out10.view_of()
+    assert b10.len() == 16
+    assert b10[0] >= 250u8 && b10[1] >= 250u8 && b10[2] >= 250u8 && b10[3] == 255u8
+}

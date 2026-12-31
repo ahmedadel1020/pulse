@@ -1,0 +1,76 @@
+/// Length and index of MKV files that do not state them.
+namespace kineto
+
+/// A simple block of track `track` at `rel` ticks.
+priv fn frame(track: u8, rel: u8, flags: u8) -> Vec<u8> { element([0xA3], [0x80 | track, 0, rel, flags, 1, 2, 3]) }
+
+/// A header without a length or an index, then clusters at 0 s, 1 s and 2 s. The second one does not
+/// begin with a full picture, and the last block is at 2.04 s.
+priv fn unfinished_film() -> Vec<u8> {
+    let info = element([0x15, 0x49, 0xA9, 0x66], element([0x2A, 0xD7, 0xB1], [0x0F, 0x42, 0x40]))
+    let tracks = element([0x16, 0x54, 0xAE, 0x6B], [])
+    let cluster: Vec<u8> = [0x1F, 0x43, 0xB6, 0x75]
+    joined([
+        element([0x1A, 0x45, 0xDF, 0xA3], [])
+        element([0x18, 0x53, 0x80, 0x67], joined([
+            info
+            tracks
+            element(cluster.view_of(), joined([element([0xE7], [0]), frame(2, 0, 0x80), frame(1, 5, 0x80)]))
+            element(cluster.view_of(), joined([element([0xE7], [0x03, 0xE8]), frame(1, 0, 0)]))
+            element(cluster.view_of(), joined([element([0xE7], [0x07, 0xD0]), frame(1, 0, 0x80), frame(1, 40, 0)]))
+        ]))
+    ])
+}
+
+test "scan finds the end and the clusters that begin with a full picture" {
+    let film = unfinished_film()
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let size = film.len()
+        std.sys.Fs.write("clip.mkv", film)?
+        let fd = std.sys.Fs.open("clip.mkv", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let .Some((_, _, first)) = header_spans(fd, size) else {
+            assert false
+            return
+        }
+        let (points, end_ms) = scan_clusters(fd, size, first, 1, 1_000_000)
+        assert end_ms == 2040
+        assert points.len() == 2
+        assert points[0] == SeekPoint { time_ms: 5, offset: first }
+        assert points[1].time_ms == 2000
+    }
+}
+
+test "the replacement header gives the length and index and points at the same clusters" {
+    let film = unfinished_film()
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let size = film.len()
+        std.sys.Fs.write("clip.mkv", film.clone())?
+        let fd = std.sys.Fs.open("clip.mkv", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let .Some((_, _, first)) = header_spans(fd, size) else {
+            assert false
+            return
+        }
+        let (points, end_ms) = scan_clusters(fd, size, first, 1, 1_000_000)
+        let index = MkvIndex { duration_ms: end_ms, points: points.clone() }
+        let .Some(patch) = build_header(fd, size, index, 1, 1_000_000) else {
+            assert false
+            return
+        }
+        assert patch.resume_at == first
+
+        let whole = patch.header.clone()
+        whole.push_bytes(film.view_of()[patch.resume_at..film.len()])
+        let whole_size = whole.len()
+        std.sys.Fs.write("whole.mkv", whole)?
+        let fd2 = std.sys.Fs.open("whole.mkv", .Read)?
+        defer std.sys.Fs.close_quiet(move fd2)
+        let read = read_mkv_index(fd2, whole_size, 1_000_000)
+        assert read.duration_ms == 2040
+        assert read.points.len() == 2
+        let moved = patch.header.len() - patch.resume_at
+        assert read.points[0].offset == points[0].offset + moved
+        assert read.points[1] == SeekPoint { time_ms: 2000, offset: points[1].offset + moved }
+    }
+}

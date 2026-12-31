@@ -1,0 +1,59 @@
+/// Typed wrappers over `KinetoWinSys` for dialogs, text files, the window title, and subtitles.
+namespace kineto
+
+/// Open a native Win32 file picker (`mode == 0` media, `mode == 1` subtitles).
+pub fn pick_native_file(mode: i32) -> Option<str> needs { KinetoWinSys } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = KinetoWinSys.pick_file(mode, mut buf.items.slice_mut(0, 4096))
+    if n <= 0 {
+        return .None
+    }
+    let slice = buf.slice(0, n.to_u64())
+    let path = std.text.from_utf8(slice) catch { _ => return .None }
+    .Some(path)
+}
+
+/// Open a native Win32 folder picker to queue all media files in a folder.
+pub fn pick_native_folder() -> Option<str> needs { KinetoWinSys } {
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = KinetoWinSys.pick_folder(mut buf.items.slice_mut(0, 4096))
+    if n <= 0 {
+        return .None
+    }
+    let slice = buf.slice(0, n.to_u64())
+    let path = std.text.from_utf8(slice) catch { _ => return .None }
+    .Some(path)
+}
+
+/// Read a small UTF-8 file (e.g. `.srt`/`.vtt` subtitles) via Win32 Unicode API.
+pub fn read_text_native(path: str) -> Option<str> needs { KinetoWinSys } {
+    let pbytes = std.bytes.of_str(path)
+    let cap: u64 = 2097152
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let n = KinetoWinSys.read_text_file(pbytes.view_of(), mut buf.items.slice_mut(0, cap))
+    if n <= 0 {
+        return .None
+    }
+    let slice = buf.slice(0, n.to_u64())
+    let text = std.text.from_utf8(slice) catch { _ => return .None }
+    .Some(text)
+}
+
+/// Write UTF-8 text (e.g. persisted `state.json`) via Win32 Unicode API.
+pub fn write_text_native(path: str, content: str) -> bool needs { KinetoWinSys } {
+    let pbytes = std.bytes.of_str(path)
+    let dbytes = std.bytes.of_str(content)
+    KinetoWinSys.write_text_file(pbytes.view_of(), dbytes.view_of()) == 0
+}
+
+/// Update the native EVR video window title with the active track title.
+pub fn set_native_video_title(title: str) needs { KinetoWinSys } {
+    let bytes = std.bytes.of_str(title)
+    KinetoWinSys.set_video_title(bytes.view_of())
+}
+
+/// Push the active subtitle line to the Win32 video subtitle overlay strip.
+pub fn sync_native_subtitle(text: str) needs { KinetoWinSys } {
+    let bytes = std.bytes.of_str(text)
+    KinetoWinSys.set_subtitle_text(bytes.view_of())
+}

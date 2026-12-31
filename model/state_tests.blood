@@ -1,0 +1,10 @@
+/// Player state helpers.
+namespace kineto
+
+test "fullscreen auto hide triggers only while playing past idle threshold" {
+    assert !should_auto_hide_controls(false, .Playing, 10000, 0)
+    assert !should_auto_hide_controls(true, .Paused, 10000, 0)
+    assert !should_auto_hide_controls(true, .Playing, 499, 0)
+    assert should_auto_hide_controls(true, .Playing, 500, 0)
+    assert !should_auto_hide_controls(true, .Playing, 5000, 4800)
+}

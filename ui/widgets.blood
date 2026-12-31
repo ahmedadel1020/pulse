@@ -1,0 +1,101 @@
+/// Text, buttons, dividers, and level bars used throughout the UI.
+namespace kineto
+
+pub const INK: u32 = 0xf5f5f5u32
+pub const INK_SOFT: u32 = 0xc4c4c8u32
+pub const INK_MUTED: u32 = 0x8e8e93u32
+pub const HAIRLINE: u32 = 0x1e1e20u32
+
+pub fn rgb(hex: u32, alpha: f32 = 1.0) -> ui.Color {
+    ui.Color.from_rgb(hex, alpha)
+}
+
+/// One-line text in a given color, size, and face.
+pub fn put_text(mut v: ui.View<Msg>, key: str, text: str, hex: u32, pt: f32, face: u8 = ui.FACE_REGULAR) {
+    let st = v.style(ui.Style { color: .Some(rgb(hex)), font: ui.Font.sized(pt, face) })
+    v.text(key, text, st)
+}
+
+/// Shorten `text` with an ellipsis until it fits `max_w` points.
+pub fn fit_text(mut v: ui.View<Msg>, text: str, pt: f32, face: u8, max_w: f32) -> str {
+    let font = ui.Font.sized(pt, face)
+    if v.measure_text(text, font) <= max_w { return text.clone() }
+    let end = text.len()
+    while end > 1 {
+        end = text.floor_char_boundary(end - 1)
+        let cut = "${text[0..end]}…"
+        if v.measure_text(cut, font) <= max_w { return cut }
+    }
+    "…"
+}
+
+/// Vertical padding that leaves room for one centered line; taller boxes top-align their label.
+priv fn one_line_pad(h: f32, pt: f32) -> ui.Insets {
+    let spare = (h - pt * 1.5) * 0.5
+    ui.Insets.xy(0.0, if spare > 0.0 { spare } else { 0.0 })
+}
+
+/// Square glyph button. `label` is announced to assistive technology.
+pub fn icon_button(mut v: ui.View<Msg>, key: str, glyph: str, label: str, size: f32, pt: f32, hex: u32, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(pt, ICON_FACE, .Center)
+        color: .Some(rgb(hex))
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(rgb(0xffffffu32, 0.09))
+        pressed_bg: .Some(rgb(0xffffffu32, 0.16))
+        radius: 7.0
+        pad: one_line_pad(size, pt)
+    })
+    v.button_box(key, glyph, .Fixed { pt: size }, .Fixed { pt: size }, st, move msg)
+    v.describe_label(label)
+}
+
+/// Outlined text button that fills with the accent while `on`.
+pub fn chip_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, accent: AccentColor, width: f32, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        color: .Some(rgb(if on { accent_ink_hex(accent) } else { INK_SOFT }))
+        bg: .Some(if on { rgb(accent_hex(accent)) } else { rgb(0x121214u32) })
+        hover_bg: .Some(if on { rgb(accent_hex(accent), 0.85) } else { rgb(0x232326u32) })
+        border_w: if on { 0.0 } else { 1.0 }
+        border: .Some(rgb(0x2a2a2eu32))
+        radius: 7.0
+        pad: one_line_pad(28.0, 12.0)
+    })
+    v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+/// Small accent bars; they move only while something is playing.
+pub fn mini_spectrum(mut v: ui.View<Msg>, s: PlayerState, key: str, bars: u64, max_h: f32) {
+    let playing = s.status == .Playing
+    let st = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent), if playing { 1.0 } else { 0.45 })), radius: 1.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: max_h }, gap: 2.0, align: .End }) { mut v =>
+        v.decorative()
+        for i in 0..bars {
+            let phase = if playing { s.viz_phase } else { 0 }
+            let level = ((i * 37 + phase * 23 + i * i * 11) % 75 + 25).to_f32() / 100.0
+            v.col("b$i", ui.Box { style: st, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: max_h * level } }) { _v => }
+        }
+    }
+}
+
+priv fn brand_dot(mut v: ui.View<Msg>, s: PlayerState) {
+    let dot = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent))), corners: .Circle })
+    v.col("dot", ui.Box { style: dot, w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 } }) { _v => }
+    v.spacer("dot_gap", .Fixed { pt: 9.0 }, .Fixed { pt: 1.0 })
+}
+
+priv fn divider_v(mut v: ui.View<Msg>, key: str, h: f32) {
+    let st = v.style(ui.Style { bg: .Some(rgb(0x2a2a2eu32)) })
+    v.col(key, ui.Box { style: st, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h } }) { _v => }
+}
+
+priv fn line_v(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) })
+    v.col(key, ui.Box { style: st, w: .Fixed { pt: 1.0 }, h: .Fill }) { _v => }
+}
+
+priv fn line_h(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) })
+    v.col(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } }) { _v => }
+}

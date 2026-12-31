@@ -1,0 +1,218 @@
+/// MKV/WebM probing, embedded subtitles, and block parsing on top of the vendored `mkv` package.
+namespace kineto
+
+pub fn smear_codec_label(c: mkv.Codec) -> str {
+    match c {
+        .H264 => "H.264"
+        .Hevc => "HEVC (H.265)"
+        .Av1 => "AV1"
+        .Vp9 => "VP9"
+        .Aac => "AAC"
+        .Opus => "Opus"
+        .Flac => "FLAC"
+        .Mp3 => "MP3"
+        .Ac3 => "AC-3"
+        .Eac3 => "E-AC-3 (DDP)"
+        .Other => "Other"
+    }
+}
+
+pub fn describe_mkv_file(f: mkv.File) -> str {
+    let video = ""
+    let audio = ""
+    let sub_count: u64 = 0
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.kind == 1 && video.is_empty() {
+            video = smear_codec_label(t.codec)
+        } else if t.kind == 2 && audio.is_empty() {
+            audio = smear_codec_label(t.codec)
+        } else if mkv.is_text(t) {
+            sub_count += 1
+        }
+    }
+    let parts: Vec<str> = []
+    if !video.is_empty() { parts.push(move video) }
+    if !audio.is_empty() { parts.push(move audio) }
+    if sub_count > 0 { parts.push("${sub_count} sub(s)") }
+    if parts.len() == 0 {
+        return "MKV (no recognized tracks)"
+    }
+    "MKV: ${std.text.join(parts, " + ")}"
+}
+
+pub fn is_mkv_or_webm(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".mkv") || lower.ends_with(".webm")
+}
+
+/// Read MKV/WebM headers using `smear`'s pure-Blood `mkv` library.
+pub fn probe_mkv_summary(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !is_mkv_or_webm(path) {
+        return .None
+    }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let f = mkv.File.read_headers(fd) catch { _ => return .None }
+    .Some(describe_mkv_file(f))
+}
+
+/// Safety cap: never scan full clusters of multi-gigabyte 4K MKV files on the UI thread.
+pub const MAX_INLINE_MKV_SUB_BYTES: u64 = 104857600
+
+/// Extract the first embedded text subtitle track (SRT / WebVTT / ASS / SSA) from an MKV/WebM file.
+/// Skips files larger than `MAX_INLINE_MKV_SUB_BYTES` so opening multi-GB 4K movies never freezes the PC.
+pub fn extract_mkv_subtitles(path: str) -> Vec<SubtitleCue> needs { std.sys.Fs } {
+    let out: Vec<SubtitleCue> = []
+    if !is_mkv_or_webm(path) {
+        return out
+    }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return out }
+    if file_size > MAX_INLINE_MKV_SUB_BYTES {
+        return out
+    }
+    let f = mkv.File.read(fd, .Titles) catch { _ => return out }
+    let sub_idx: Option<u64> = .None
+    for i in 0..f.tracks.len() {
+        if mkv.is_text(f.tracks[i]) {
+            sub_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = sub_idx else { return out }
+    let script = f.script(idx, 0) catch { _ => return out }
+    for i in 0..script.cues.len() {
+        let c = script.cues[i]
+        if c.silent || c.text.trim().is_empty() { continue }
+        let start_ms: u64 = if c.from > 0 { (c.from / 1_000_000).to_u64() } else { 0 }
+        let end_ms: u64 = if c.to > c.from { (c.to / 1_000_000).to_u64() } else { start_ms + 3000 }
+        out.push(SubtitleCue {
+            start_ms
+            end_ms
+            text: c.text.trim().clone()
+        })
+    }
+    out
+}
+
+/// Scan forward inside `buf` for the 4-byte Matroska Cluster ID (`1F 43 B6 75`).
+pub fn find_next_cluster_offset(buf: [u8], from: u64) -> Option<u64> {
+    if buf.len() < 4 || from + 4 > buf.len() {
+        return .None
+    }
+    let limit = buf.len() - 3
+    for i in from..limit {
+        if buf[i] == 0x1fu8 && buf[i + 1] == 0x43u8 && buf[i + 2] == 0xb6u8 && buf[i + 3] == 0x75u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Parse a Matroska SimpleBlock payload header: returns `(track_number, rel_ts_i16, payload_offset)`.
+pub fn parse_simple_block_header(payload: [u8]) -> Option<(u64, i64, u64)> {
+    if payload.len() < 4 {
+        return .None
+    }
+    let first = payload[0].to_u64()
+    if first == 0 { return .None }
+    let width: u64 = 1
+    let mask: u64 = 0x80
+    while width <= 8 && (first & mask) == 0 {
+        width += 1
+        mask >>= 1
+    }
+    if width > 8 || width + 3 > payload.len() {
+        return .None
+    }
+    let track_num = first & (mask - 1)
+    for i in 1..width {
+        track_num = (track_num << 8) | payload[i].to_u64()
+    }
+    let hi = payload[width].to_u64()
+    let lo = payload[width + 1].to_u64()
+    let raw_ts = ((hi << 8) | lo).to_i64()
+    let rel_ts = if raw_ts >= 32768 { raw_ts - 65536 } else { raw_ts }
+    .Some((track_num, rel_ts, width + 3))
+}
+
+/// Name of the first audio track's format, for messages. `.None` when there is no audio or it cannot be read.
+pub fn mkv_audio_label(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !is_mkv_or_webm(path) { return .None }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let f = mkv.File.read_headers(fd) catch { _ => return .None }
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.kind != 2 { continue }
+        if t.codec_id.starts_with("A_DTS") { return .Some("DTS") }
+        if t.codec_id.starts_with("A_TRUEHD") { return .Some("Dolby TrueHD") }
+        return if t.codec == .Other { .None } else { .Some(smear_codec_label(t.codec)) }
+    }
+    .None
+}
+
+/// Splits block content into its packets. `lacing` is the two-bit field of the block flags: none, Xiph,
+/// fixed size, or EBML (RFC 9559, "Block Lacing"). Returns `(start, end)` offsets, none when damaged.
+pub fn split_laces(data: [u8], lacing: u64) -> Vec<(u64, u64)> {
+    if lacing == 0 { return [(0, data.len())] }
+    if data.len() == 0 { return [] }
+    let count = data[0].to_u64() + 1
+    let at: u64 = 1
+    let sizes: Vec<u64> = []
+    if lacing == 2 {
+        if (data.len() - at) % count != 0 { return [] }
+        for _ in 0..count { sizes.push((data.len() - at) / count) }
+    } else {
+        let total: u64 = 0
+        let last: i64 = 0
+        for k in 0..count - 1 {
+            let size: u64 = 0
+            if lacing == 1 {
+                loop {
+                    if at >= data.len() { return [] }
+                    let x = data[at].to_u64()
+                    at += 1
+                    size += x
+                    if x != 255 { break }
+                }
+            } else {
+                let .Some((value, width)) = lace_number(data, at) else { return [] }
+                at += width
+                // The first size is itself; the others are differences, shifted to avoid negative numbers.
+                last = if k == 0 { value.to_i64() } else { last + value.to_i64() - ((1u64 << (7 * width - 1)) - 1).to_i64() }
+                if last < 0 { return [] }
+                size = last.to_u64()
+            }
+            total += size
+            if total > data.len() { return [] }
+            sizes.push(size)
+        }
+        if at + total > data.len() { return [] }
+        sizes.push(data.len() - at - total)
+    }
+    let out: Vec<(u64, u64)> = []
+    for size in sizes {
+        out.push((at, at + size))
+        at += size
+    }
+    out
+}
+
+/// A variable-length number of up to four bytes, and its width.
+priv fn lace_number(data: [u8], at: u64) -> Option<(u64, u64)> {
+    if at >= data.len() { return .None }
+    let first = data[at].to_u64()
+    let width: u64 = 1
+    let mark: u64 = 0x80
+    while width <= 4 && first & mark == 0 {
+        width += 1
+        mark >>= 1
+    }
+    if width > 4 || at + width > data.len() { return .None }
+    let x = first & (mark - 1)
+    for i in 1..width { x = (x << 8) | data[at + i].to_u64() }
+    .Some((x, width))
+}

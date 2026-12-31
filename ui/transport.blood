@@ -1,0 +1,90 @@
+/// Playback controls shared by the themes' transport bars.
+namespace kineto
+
+/// Accent-filled play / pause button, `w` by `h` points.
+pub fn play_button(mut v: ui.View<Msg>, s: PlayerState, w: f32, h: f32, pt: f32) {
+    let playing = s.status == .Playing
+    let fill = rgb(accent_hex(s.accent))
+    let ink = accent_ink_hex(s.accent)
+    let shade = rgb(if ink == 0xffffffu32 { 0x000000u32 } else { 0xffffffu32 })
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(pt, ICON_FACE, .Center)
+        color: .Some(rgb(ink))
+        bg: .Some(fill)
+        hover_bg: .Some(ui.Color.over_srgb(fill, shade, 0.12))
+        pressed_bg: .Some(ui.Color.over_srgb(fill, shade, 0.24))
+        corners: .Capsule
+        pad: one_line_pad(h, pt)
+    })
+    v.button_box("btn_play", if playing { ICON_PAUSE } else { ICON_PLAY }, .Fixed { pt: w }, .Fixed { pt: h }, st, Msg.TogglePlay)
+    v.describe_label(if playing { "Pause" } else { "Play" })
+}
+
+/// Playback speed as a small text button; `boxed` draws the outlined chip.
+pub fn speed_button(mut v: ui.View<Msg>, s: PlayerState, face: u8, boxed: bool) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.0, face, .Center)
+        color: .Some(rgb(INK_SOFT))
+        bg: .Some(if boxed { rgb(0x141416u32) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(0x2a2a2eu32))
+        pressed_bg: .Some(rgb(0x36363au32))
+        border_w: if boxed { 1.0 } else { 0.0 }
+        border: .Some(rgb(0x2e2e32u32))
+        radius: 6.0
+        pad: one_line_pad(24.0, 11.0)
+    })
+    let label = format_speed_label(s.speed)
+    v.button_box("btn_speed", label, .Fixed { pt: 48.0 }, .Fixed { pt: 24.0 }, st, Msg.CycleSpeed)
+    v.describe_label("Playback speed $label")
+}
+
+pub fn cc_button(mut v: ui.View<Msg>, s: PlayerState) {
+    icon_button(mut v, "btn_subs", ICON_CC, if s.subtitles_enabled { "Hide subtitles" } else { "Show subtitles" }, 30.0, 15.0, if s.subtitles_enabled { INK } else { 0x5c5c60u32 }, Msg.ToggleSubtitles)
+}
+
+pub fn settings_button(mut v: ui.View<Msg>) {
+    icon_button(mut v, "btn_cfg", ICON_SETTINGS, "Theme and settings", 30.0, 15.0, INK_SOFT, Msg.OpenSettings)
+}
+
+pub fn fullscreen_button(mut v: ui.View<Msg>, s: PlayerState) {
+    icon_button(mut v, "btn_fs", if s.fullscreen { ICON_UNFULL } else { ICON_FULL }, if s.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, 30.0, 14.0, INK_SOFT, Msg.ToggleFullscreen)
+}
+
+/// Mute button, followed by a volume slider when `slider_w` is above zero.
+pub fn volume_control(mut v: ui.View<Msg>, s: PlayerState, slider_w: f32, look: SliderLook) {
+    icon_button(mut v, "btn_mute", if s.muted { ICON_MUTED } else { ICON_VOLUME }, if s.muted { "Unmute" } else { "Mute" }, 30.0, 15.0, INK_SOFT, Msg.ToggleMute)
+    if slider_w > 0.0 {
+        accent_slider(
+            mut v,
+            "vol_slider",
+            "Volume",
+            if s.muted { 0.0 } else { s.volume },
+            ui.kit.SliderSpec { min: 0.0, max: 1.0, step: 0.02, width: slider_w },
+            s.accent,
+            look,
+            { val, _by_key => Msg.SetVolume(val) },
+        )
+    }
+}
+
+pub fn seek_bar(mut v: ui.View<Msg>, s: PlayerState, width: f32, look: SliderLook) {
+    accent_slider(
+        mut v,
+        "seek_slider",
+        "Seek",
+        s.position_ms.to_f32(),
+        ui.kit.SliderSpec { min: 0.0, max: if s.duration_ms > 0 { s.duration_ms.to_f32() } else { 1.0 }, step: 1000.0, width },
+        s.accent,
+        look,
+        { val, by_key => if by_key { Msg.SeekMs(val.to_u64()) } else { Msg.SeekNear(val.to_u64()) } },
+    )
+}
+
+/// Elapsed time in white, then the total in gray.
+pub fn time_readout(mut v: ui.View<Msg>, s: PlayerState, face: u8) {
+    v.row("time", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        put_text(mut v, "pos_tc", format_timecode(s.position_ms), INK, 12.0, face)
+        put_text(mut v, "tc_sep", "/", 0x5c5c60u32, 12.0, face)
+        put_text(mut v, "dur_tc", format_timecode(s.duration_ms), INK_MUTED, 12.0, face)
+    }
+}

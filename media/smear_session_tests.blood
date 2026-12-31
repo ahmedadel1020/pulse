@@ -1,0 +1,62 @@
+/// Fallback MKV session.
+namespace kineto
+
+test "open smear session detects missing file safely" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let s = open_smear_session("C:\\does_not_exist\\clip.mkv", 0)
+        assert !s.active
+    }
+}
+
+test "rewound smear session starts from the first cluster again" {
+    let sess = SmearSession { active: true, file_size: 100, cursor: 100, find_cluster: false, skip_until_ms: 9, position_ms: 50 }
+    rewind_smear_stream(mut sess)
+    assert sess.active && sess.find_cluster
+    assert sess.cursor == 0 && sess.skip_until_ms == 0 && sess.position_ms == 0
+}
+
+test "smear slice collects laced audio and steps over large video frames" {
+    // Track 2 at +100 ms, EBML lacing with three packets of 2, 3 and 1 bytes.
+    let laced = element([0xA3], [0x82, 0x00, 0x64, 0x86, 0x02, 0x82, 0xC0, 1, 2, 3, 4, 5, 6])
+    let video = element([0xA3], Vec.filled(400000, 0x81u8))
+    let plain = element([0xA0], element([0xA1], [0x82, 0x00, 0xC8, 0x00, 9]))
+    let cluster = element([0x1F, 0x43, 0xB6, 0x75], joined([element([0xE7], [0x03, 0xE8]), laced, video, plain]))
+    provide { std.sys.MemFs } {
+        let sess = SmearSession { active: true, path: "clip.mkv", file_size: cluster.len(), audio_track_num: 2 }
+        std.sys.Fs.write("clip.mkv", cluster)?
+        let reads: u64 = 0
+        while sess.cursor < sess.file_size && reads < 10 {
+            assert read_smear_slice(mut sess)
+            reads += 1
+        }
+        assert sess.cursor == sess.file_size
+        assert sess.packets.len() == 4
+        assert sess.packets[0].time_ms == 1100 && sess.packets[1].time_ms == 1132
+        assert sess.packets[1].data == [3, 4, 5]
+        assert sess.packets[2].data == [6]
+        assert sess.packets[3].time_ms == 1200 && sess.packets[3].data == [9]
+    }
+}
+
+test "following sound waits for the clock to run and finds its place after a jump back" {
+    let sess = SmearSession { active: true, companion: true, file_size: 100 }
+    assert !follow_clock(mut sess, 5000)
+    assert !follow_clock(mut sess, 5000)
+    assert follow_clock(mut sess, 5016)
+    sess.cursor = 90
+    assert !follow_clock(mut sess, 1000)
+    assert sess.cursor == 0 && sess.skip_until_ms == 1000
+}
+
+test "the asked Dolby track plays, or else the first one" {
+    let tracks: Vec<mkv.Track> = [
+        mkv.Track { kind: 1 }
+        mkv.Track { kind: 2, codec: .Other }
+        mkv.Track { kind: 2, codec: .Ac3 }
+        mkv.Track { kind: 2, codec: .Eac3 }
+    ]
+    assert pick_dolby_track(tracks.view_of(), 3) == .Some(3)
+    assert pick_dolby_track(tracks.view_of(), 0) == .Some(2)
+    assert pick_dolby_track(tracks.view_of(), 1) == .Some(2)
+    assert pick_dolby_track(tracks.view_of()[0..2], 1) == .None
+}

@@ -17,7 +17,17 @@ Package {
     ffi: Ffi {
         symbols: ["kineto_*"]
         windows: Link {
-            c_sources: ["win/kineto_win.c"]
+            c_sources: [
+                "win/context.c"
+                "win/host_window.c"
+                "win/video_window.c"
+                "win/subtitle_overlay.c"
+                "win/media_session.c", "win/patched_file.c"
+                "win/wasapi.c"
+                "win/input.c"
+                "win/files.c"
+                "win/thumbnails.c"
+            ]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
             libs: [
                 "mfplat"

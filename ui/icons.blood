@@ -1,0 +1,32 @@
+/// Code points in the Windows icon font.
+namespace kineto
+
+/// Face slot `main` binds to the Windows icon font.
+pub const ICON_FACE: u8 = ui.FACE_USER
+pub const ICON_OPEN: str = "\u{E8B7}"
+pub const ICON_QUEUE: str = "\u{E8FD}"
+pub const ICON_EQ: str = "\u{E9E9}"
+pub const ICON_COLOR: str = "\u{E790}"
+pub const ICON_SETTINGS: str = "\u{E713}"
+pub const ICON_RECENT: str = "\u{E81C}"
+pub const ICON_PREV: str = "\u{E892}"
+pub const ICON_NEXT: str = "\u{E893}"
+pub const ICON_PLAY: str = "\u{F5B0}"
+pub const ICON_PAUSE: str = "\u{F8AE}"
+pub const ICON_STOP: str = "\u{E71A}"
+pub const ICON_VOLUME: str = "\u{E995}"
+pub const ICON_MUTED: str = "\u{E74F}"
+pub const ICON_CC: str = "\u{E7F0}"
+pub const ICON_FULL: str = "\u{E740}"
+pub const ICON_UNFULL: str = "\u{E73F}"
+pub const ICON_REPEAT: str = "\u{E8EE}"
+pub const ICON_REPEAT_ONE: str = "\u{E8ED}"
+pub const ICON_SHUFFLE: str = "\u{E8B1}"
+pub const ICON_ADD: str = "\u{E710}"
+pub const ICON_REMOVE: str = "\u{E711}"
+pub const ICON_UP: str = "\u{E70E}"
+pub const ICON_CLEAR: str = "\u{E74D}"
+pub const ICON_FOLDER_OPEN: str = "\u{E838}"
+pub const ICON_MUSIC: str = "\u{E8D6}"
+pub const ICON_FILM: str = "\u{E8B2}"
+pub const ICON_PULSE: str = "\u{E9D9}"

@@ -1,0 +1,166 @@
+/// Length and seek points of an MKV/WebM file, read from its headers without touching the media data.
+namespace kineto
+
+const EBML_SEGMENT_ID: u64 = 0x18538067
+const EBML_SEEK_HEAD_ID: u64 = 0x114D9B74
+const EBML_SEEK_ID: u64 = 0x4DBB
+const EBML_SEEK_TARGET_ID: u64 = 0x53AB
+const EBML_SEEK_POSITION_ID: u64 = 0x53AC
+const EBML_INFO_ID: u64 = 0x1549A966
+const EBML_DURATION_ID: u64 = 0x4489
+const EBML_CUES_ID: u64 = 0x1C53BB6B
+const EBML_CUE_POINT_ID: u64 = 0xBB
+const EBML_CUE_TIME_ID: u64 = 0xB3
+const EBML_CUE_PLACE_ID: u64 = 0xB7
+const EBML_CUE_CLUSTER_ID: u64 = 0xF1
+/// Larger header elements are treated as damaged and skipped.
+const MAX_HEADER_BYTES: u64 = 16777216
+
+/// A time and the file offset of the cluster that holds it.
+@derive(Copy, Eq, Show)
+pub struct SeekPoint {
+    pub time_ms: u64
+    pub offset: u64
+}
+
+pub struct MkvIndex {
+    /// Zero when the file does not say how long it is.
+    pub duration_ms: u64 = 0
+    /// Empty when the file has no index.
+    pub points: Vec<SeekPoint> = []
+}
+
+/// Reads the length and seek points. `tick_ns` is the file's timestamp unit.
+pub fn read_mkv_index(fd: std.os.Fd, file_size: u64, tick_ns: u64) -> MkvIndex needs { std.sys.Fs } {
+    let index = MkvIndex {}
+    let .Some(head) = file_element(fd, 0) else { return index }
+    if !head.fits(file_size) { return index }
+    let .Some(segment) = file_element(fd, head.end()) else { return index }
+    if segment.id != EBML_SEGMENT_ID { return index }
+
+    let cues_at: Option<u64> = .None
+    let at = segment.at
+    while at < file_size {
+        let .Some(el) = file_element(fd, at) else { break }
+        if el.id == EBML_CLUSTER_ID || !el.fits(file_size) { break }
+        if el.id == EBML_INFO_ID {
+            index.duration_ms = parse_duration_ms(file_body(fd, el).view_of(), tick_ns)
+        } else if el.id == EBML_CUES_ID {
+            cues_at = .Some(at)
+        } else if el.id == EBML_SEEK_HEAD_ID && cues_at.is_none() {
+            if parse_cues_position(file_body(fd, el).view_of()) is .Some(rel) && rel < file_size - segment.at {
+                cues_at = .Some(segment.at + rel)
+            }
+        }
+        at = el.end()
+    }
+    let .Some(cues) = cues_at else { return index }
+    if file_element(fd, cues) is .Some(el) && el.id == EBML_CUES_ID && el.fits(file_size) {
+        index.points = parse_seek_points(file_body(fd, el).view_of(), segment.at, file_size, tick_ns)
+    }
+    index
+}
+
+/// The last seek point at or before `time_ms`.
+pub fn seek_point_before(points: [SeekPoint], time_ms: u64) -> Option<SeekPoint> {
+    let best: Option<SeekPoint> = .None
+    for p in points {
+        if p.time_ms > time_ms { continue }
+        if best is .Some(b) && b.time_ms >= p.time_ms { continue }
+        best = .Some(p)
+    }
+    best
+}
+
+/// The element header at file offset `at`, with its content placed by file offset.
+priv fn file_element(fd: std.os.Fd, at: u64) -> Option<mkv.Element> needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(12)
+    let _ = std.sys.Fs.read_at(fd, at, 12, mut buf) catch { _ => return .None }
+    let .Some(el) = mkv.element_at(buf.view_of(), 0) else { return .None }
+    .Some(mkv.Element { id: el.id, at: at + el.at, size: el.size, unknown: el.unknown })
+}
+
+/// The content of `el`, or nothing when it is too large or cannot be read.
+priv fn file_body(fd: std.os.Fd, el: mkv.Element) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.new()
+    if el.size > MAX_HEADER_BYTES { return buf }
+    let _ = std.sys.Fs.read_at(fd, el.at, el.size, mut buf) catch { _ => return std.bytes.Bytes.new() }
+    buf
+}
+
+/// The elements directly inside `body`, up to the first damaged one.
+priv fn child_elements(body: [u8]) -> Vec<mkv.Element> {
+    let out: Vec<mkv.Element> = []
+    let at: u64 = 0
+    while at < body.len() {
+        let .Some(el) = mkv.element_at(body, at) else { break }
+        if !el.fits(body.len()) { break }
+        out.push(el)
+        at = el.end()
+    }
+    out
+}
+
+/// Big-endian unsigned number of up to eight bytes; longer ones count as zero.
+priv fn ebml_uint(body: [u8]) -> u64 {
+    if body.len() > 8 { return 0 }
+    let x: u64 = 0
+    for i in 0..body.len() { x = (x << 8) | body[i].to_u64() }
+    x
+}
+
+priv fn ticks_to_ms(ticks: u64, tick_ns: u64) -> u64 {
+    if tick_ns > 0 && ticks > std.u64.MAX / tick_ns { return std.u64.MAX }
+    ticks * tick_ns / 1_000_000
+}
+
+priv fn parse_duration_ms(info: [u8], tick_ns: u64) -> u64 {
+    for el in child_elements(info) {
+        if el.id != EBML_DURATION_ID { continue }
+        let bits = ebml_uint(info[el.at..el.end()])
+        let ticks = if el.size == 4 { std.f32.from_bits(bits.to_u32()).to_f64() } else { std.f64.from_bits(bits) }
+        let ms = ticks * tick_ns.to_f64() / 1000000.0
+        // Also rejects NaN and anything past 30 years.
+        return if ms > 0.0 && ms < 1000000000000.0 { ms.to_u64() } else { 0 }
+    }
+    0
+}
+
+/// Where the seek head says the Cues are, relative to the segment content.
+priv fn parse_cues_position(seek_head: [u8]) -> Option<u64> {
+    for seek in child_elements(seek_head) {
+        if seek.id != EBML_SEEK_ID { continue }
+        let entry = seek_head[seek.at..seek.end()]
+        let target: u64 = 0
+        let position: u64 = 0
+        for el in child_elements(entry) {
+            if el.id == EBML_SEEK_TARGET_ID { target = ebml_uint(entry[el.at..el.end()]) }
+            if el.id == EBML_SEEK_POSITION_ID { position = ebml_uint(entry[el.at..el.end()]) }
+        }
+        if target == EBML_CUES_ID { return .Some(position) }
+    }
+    .None
+}
+
+priv fn parse_seek_points(cues: [u8], segment_at: u64, file_size: u64, tick_ns: u64) -> Vec<SeekPoint> {
+    let out: Vec<SeekPoint> = []
+    for point in child_elements(cues) {
+        if point.id != EBML_CUE_POINT_ID { continue }
+        let body = cues[point.at..point.end()]
+        let time_ms: u64 = 0
+        let cluster: Option<u64> = .None
+        for el in child_elements(body) {
+            let part = body[el.at..el.end()]
+            if el.id == EBML_CUE_TIME_ID { time_ms = ticks_to_ms(ebml_uint(part), tick_ns) }
+            if el.id == EBML_CUE_PLACE_ID && cluster.is_none() {
+                for place in child_elements(part) {
+                    if place.id == EBML_CUE_CLUSTER_ID { cluster = .Some(ebml_uint(part[place.at..place.end()])) }
+                }
+            }
+        }
+        if cluster is .Some(rel) && rel < file_size - segment_at {
+            out.push(SeekPoint { time_ms, offset: segment_at + rel })
+        }
+    }
+    out
+}

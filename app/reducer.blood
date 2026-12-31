@@ -1,0 +1,287 @@
+/// Pure state transitions for `Msg`, driving playback through the `MediaEngine` service.
+namespace kineto
+
+pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
+    match move msg {
+        .Noop => {}
+        .OpenFile => {}
+        .OpenFolder => {}
+        .OpenSubtitle => {}
+        .SyncClock => {
+            let live_pos = MediaEngine.position_ms()
+            let live_dur = MediaEngine.duration_ms()
+            if live_dur > 0 { s.duration_ms = live_dur }
+            if s.status == .Playing && live_pos > 0 {
+                s.position_ms = live_pos
+                s.viz_phase += 1
+            }
+        }
+        .TogglePlay => {
+            if s.status == .Playing {
+                s.status = .Paused
+                MediaEngine.pause()
+                save_current_resume(mut s)
+                s.status_message = "Paused"
+            } else if s.queue.len() > 0 {
+                if !s.track_open {
+                    let from_ms = s.position_ms
+                    if !load_track_at(mut s, s.current_index ?? 0) { return }
+                    // Keep a position chosen before the track was opened.
+                    if from_ms > 0 && from_ms < s.duration_ms && from_ms != s.position_ms {
+                        s.position_ms = from_ms
+                        MediaEngine.seek_ms(from_ms)
+                    }
+                }
+                s.status = .Playing
+                s.viz_phase += 1
+                MediaEngine.play()
+                s.status_message = "Playing"
+            }
+        }
+        .Stop => {
+            save_current_resume(mut s)
+            s.status = .Stopped
+            s.position_ms = 0
+            MediaEngine.stop()
+            s.status_message = "Stopped"
+        }
+        .PrevTrack => {
+            if prev_track_index(s.queue.len(), s.current_index, s.repeat) is .Some(idx) {
+                play_track_at(mut s, idx)
+            }
+        }
+        .NextTrack => {
+            if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase + s.position_ms) is .Some(idx) {
+                play_track_at(mut s, idx)
+            } else {
+                s.status = .Stopped
+                s.status_message = "End of queue"
+            }
+        }
+        .SelectTrack(idx) => {
+            if idx < s.queue.len() {
+                save_current_resume(mut s)
+                play_track_at(mut s, idx)
+            }
+        }
+        .RemoveTrack(idx) => {
+            if idx < s.queue.len() {
+                let next: Vec<Track> = []
+                for i in 0..s.queue.len() {
+                    if i != idx {
+                        next.push(s.queue[i].clone())
+                    }
+                }
+                s.queue = move next
+                if s.queue.len() == 0 {
+                    clear_playback(mut s)
+                } else if s.current_index is .Some(cur) {
+                    if cur == idx {
+                        s.current_index = .Some(0)
+                        s.track_open = false
+                    } else if cur > idx {
+                        s.current_index = .Some(cur - 1)
+                    }
+                }
+            }
+        }
+        .MoveTrackUp(idx) => {
+            if idx > 0 && idx < s.queue.len() {
+                let a = s.queue[idx - 1].clone()
+                let b = s.queue[idx].clone()
+                s.queue[idx - 1] = move b
+                s.queue[idx] = move a
+                if s.current_index == .Some(idx) {
+                    s.current_index = .Some(idx - 1)
+                } else if s.current_index == .Some(idx - 1) {
+                    s.current_index = .Some(idx)
+                }
+            }
+        }
+        .ClearQueue => {
+            save_current_resume(mut s)
+            s.queue = []
+            clear_playback(mut s)
+            s.status_message = "Queue cleared"
+        }
+        .LoadSamples => {
+            s.queue = sample_tracks()
+            let _ = load_track_at(mut s, 0)
+            s.status = .Paused
+            s.status_message = "Loaded sample queue"
+        }
+        .SeekMs(ms) => {
+            // Without a known length every target would become the start.
+            if s.duration_ms == 0 { return }
+            let clamped = if ms > s.duration_ms { s.duration_ms } else { ms }
+            s.position_ms = clamped
+            s.viz_phase += 1
+            MediaEngine.seek_ms(clamped)
+        }
+        // `dispatch_native` picks the quick place; without it the target is exact.
+        .SeekNear(ms) => {
+            apply_msg(mut s, .SeekMs(ms))
+        }
+        .StepFrame(delta) => {
+            let step_ms: u64 = 42
+            if delta >= 0 {
+                let next = s.position_ms + step_ms
+                s.position_ms = if next > s.duration_ms { s.duration_ms } else { next }
+            } else {
+                s.position_ms = if s.position_ms > step_ms { s.position_ms - step_ms } else { 0 }
+            }
+            s.status = .Paused
+            MediaEngine.pause()
+            MediaEngine.seek_ms(s.position_ms)
+            s.status_message = "Stepped to ${format_timecode(s.position_ms)}"
+        }
+        .SetVolume(v) => {
+            let vol = clamp_volume(v)
+            s.volume = vol
+            s.muted = vol == 0.0
+            MediaEngine.set_volume(vol)
+            MediaEngine.set_muted(s.muted)
+        }
+        .ToggleMute => {
+            s.muted = !s.muted
+            MediaEngine.set_muted(s.muted)
+        }
+        .CycleSpeed => {
+            s.speed = clamp_speed(cycle_speed(s.speed))
+            MediaEngine.set_speed(s.speed)
+            s.status_message = "Speed updated"
+        }
+        .ToggleShuffle => {
+            s.shuffle = !s.shuffle
+        }
+        .CycleRepeat => {
+            s.repeat = cycle_repeat(s.repeat)
+        }
+        .ToggleFullscreen => {
+            s.fullscreen = !s.fullscreen
+            // Hide menus immediately when entering fullscreen; show them when exiting.
+            s.controls_visible = !s.fullscreen
+        }
+        .TogglePlaylist => {
+            s.playlist_open = !s.playlist_open
+        }
+        .ToggleSubtitles => {
+            s.subtitles_enabled = !s.subtitles_enabled
+        }
+        .OpenSettings => {
+            if s.fullscreen {
+                s.fullscreen = false
+                s.controls_visible = true
+            }
+            if s.playlist_open && s.drawer_tab == .Look {
+                s.playlist_open = false
+            } else {
+                s.playlist_open = true
+                s.drawer_tab = .Look
+            }
+        }
+        .SetLayout(lay) => {
+            s.layout = lay
+            s.status_message = "Theme: ${layout_name(lay)}"
+        }
+        .SetAccent(acc) => {
+            s.accent = acc
+            s.status_message = "Accent: ${accent_name(acc)}"
+        }
+        .SelectTab(tab) => {
+            s.playlist_open = true
+            s.drawer_tab = tab
+        }
+        .SetEq(band, db) => {
+            let v = clamp_eq_db(db)
+            if band == 0 { s.eq.b60 = v }
+            if band == 1 { s.eq.b230 = v }
+            if band == 2 { s.eq.b910 = v }
+            if band == 3 { s.eq.b4k = v }
+            if band == 4 { s.eq.b14k = v }
+            MediaEngine.set_eq(s.eq)
+        }
+        .SetVideoParam(param, val) => {
+            let v = clamp_video_param(val)
+            if param == 0 { s.video_adjust.brightness = v }
+            if param == 1 { s.video_adjust.contrast = v }
+            if param == 2 { s.video_adjust.saturation = v }
+            MediaEngine.set_video_adjust(s.video_adjust)
+        }
+        .ResetAdjustments => {
+            s.eq = EqBands.flat()
+            s.video_adjust = VideoAdjust.neutral()
+            MediaEngine.set_eq(s.eq)
+            MediaEngine.set_video_adjust(s.video_adjust)
+            s.status_message = "EQ & video color reset"
+        }
+    }
+}
+
+/// Loads queue entry `idx` and starts it when it opens.
+priv fn play_track_at(mut s: PlayerState, idx: u64) needs { MediaEngine } {
+    if load_track_at(mut s, idx) {
+        s.status = .Playing
+        MediaEngine.play()
+    }
+}
+
+/// Leaves nothing selected or playing.
+priv fn clear_playback(mut s: PlayerState) {
+    s.current_index = .None
+    s.track_open = false
+    s.status = .Stopped
+    s.position_ms = 0
+    s.duration_ms = 0
+}
+
+/// Keeps entry `idx` selected but stopped, with `message` saying why it did not open.
+priv fn fail_track(mut s: PlayerState, idx: u64, message: str) {
+    clear_playback(mut s)
+    s.current_index = .Some(idx)
+    s.needs_fallback = true
+    s.status_message = message.clone()
+}
+
+/// Opens queue entry `idx` at its saved position without starting it. Returns whether it opened.
+priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine } {
+    if idx >= s.queue.len() { return false }
+    let t = s.queue[idx].clone()
+    s.smear.active = false
+    s.needs_fallback = false
+    s.check_audio = false
+    s.notice = ""
+    let opened_dur = MediaEngine.open(t.path) catch {
+        EngineError.OpenFailed { reason } => {
+            fail_track(mut s, idx, "Cannot play ${t.title}: $reason")
+            return false
+        }
+        EngineError.UnsupportedFormat { path } => {
+            fail_track(mut s, idx, "Unsupported format: ${file_title(path)}")
+            return false
+        }
+        EngineError.NoMediaLoaded => {
+            s.status = .Stopped
+            s.status_message = "No media loaded"
+            return false
+        }
+    }
+    s.current_index = .Some(idx)
+    s.track_open = true
+    s.check_audio = true
+    s.duration_ms = if opened_dur > 0 { opened_dur } else { t.duration_ms }
+    let saved = find_resume_ms(s.resume.view_of(), t.path)
+    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
+    if s.position_ms > 0 {
+        MediaEngine.seek_ms(s.position_ms)
+    }
+    record_recent(mut s.recent, t.path)
+    s.status_message = "Loaded ${t.title}"
+    true
+}
+
+priv fn save_current_resume(mut s: PlayerState) {
+    let .Some(idx) = s.current_index else { return }
+    if idx >= s.queue.len() { return }
+    upsert_resume(mut s.resume, s.queue[idx].path, s.position_ms, s.duration_ms)
+}

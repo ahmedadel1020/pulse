@@ -1,528 +1,34 @@
-/// Kineto — native Blood media player entry point and state reducer.
+/// Pulse entry point: opens the window and runs the event loop.
 namespace kineto
-
-@derive(Copy, Eq, Show)
-pub enum Msg {
-    Noop
-    OpenFile
-    OpenFolder
-    OpenSubtitle
-    SyncClock
-    TogglePlay
-    Stop
-    PrevTrack
-    NextTrack
-    SelectTrack(u64)
-    RemoveTrack(u64)
-    MoveTrackUp(u64)
-    ClearQueue
-    LoadSamples
-    SeekMs(u64)
-    StepFrame(i64)
-    SetVolume(f32)
-    ToggleMute
-    CycleSpeed
-    ToggleShuffle
-    CycleRepeat
-    ToggleFullscreen
-    TogglePlaylist
-    ToggleSubtitles
-    OpenSettings
-    SelectTab(DrawerTab)
-    SetEq(u8, f32)
-    SetVideoParam(u8, f32)
-    ResetAdjustments
-}
-
-pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
-    match move msg {
-        .Noop => {}
-        .OpenFile => {}
-        .OpenFolder => {}
-        .OpenSubtitle => {}
-        .SyncClock => {
-            let live_pos = MediaEngine.position_ms()
-            let live_dur = MediaEngine.duration_ms()
-            if live_dur > 0 { s.duration_ms = live_dur }
-            if s.status == .Playing && live_pos > 0 {
-                s.position_ms = live_pos
-                s.viz_phase += 1
-            }
-        }
-        .TogglePlay => {
-            if s.status == .Playing {
-                s.status = .Paused
-                MediaEngine.pause()
-                save_current_resume(mut s)
-                s.status_message = "Paused"
-            } else if s.queue.len() > 0 {
-                if s.current_index.is_none() {
-                    if !load_track_at(mut s, 0) { return }
-                }
-                s.status = .Playing
-                s.viz_phase += 1
-                MediaEngine.play()
-                s.status_message = "Playing"
-            }
-        }
-        .Stop => {
-            save_current_resume(mut s)
-            s.status = .Stopped
-            s.position_ms = 0
-            MediaEngine.stop()
-            s.status_message = "Stopped"
-        }
-        .PrevTrack => {
-            if prev_track_index(s.queue.len(), s.current_index, s.repeat) is .Some(idx) {
-                if load_track_at(mut s, idx) {
-                    s.status = .Playing
-                    MediaEngine.play()
-                }
-            }
-        }
-        .NextTrack => {
-            if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase + s.position_ms) is .Some(idx) {
-                if load_track_at(mut s, idx) {
-                    s.status = .Playing
-                    MediaEngine.play()
-                }
-            } else {
-                s.status = .Stopped
-                s.status_message = "End of queue"
-            }
-        }
-        .SelectTrack(idx) => {
-            if idx < s.queue.len() {
-                save_current_resume(mut s)
-                if load_track_at(mut s, idx) {
-                    s.status = .Playing
-                    MediaEngine.play()
-                }
-            }
-        }
-        .RemoveTrack(idx) => {
-            if idx < s.queue.len() {
-                let next: Vec<Track> = []
-                for i in 0..s.queue.len() {
-                    if i != idx {
-                        next.push(s.queue[i].clone())
-                    }
-                }
-                s.queue = move next
-                if s.queue.len() == 0 {
-                    s.current_index = .None
-                    s.status = .Stopped
-                    s.position_ms = 0
-                    s.duration_ms = 0
-                } else if s.current_index is .Some(cur) {
-                    if cur == idx {
-                        s.current_index = .Some(0)
-                    } else if cur > idx {
-                        s.current_index = .Some(cur - 1)
-                    }
-                }
-            }
-        }
-        .MoveTrackUp(idx) => {
-            if idx > 0 && idx < s.queue.len() {
-                let a = s.queue[idx - 1].clone()
-                let b = s.queue[idx].clone()
-                s.queue[idx - 1] = move b
-                s.queue[idx] = move a
-                if s.current_index == .Some(idx) {
-                    s.current_index = .Some(idx - 1)
-                } else if s.current_index == .Some(idx - 1) {
-                    s.current_index = .Some(idx)
-                }
-            }
-        }
-        .ClearQueue => {
-            save_current_resume(mut s)
-            s.queue = []
-            s.current_index = .None
-            s.status = .Stopped
-            s.position_ms = 0
-            s.duration_ms = 0
-            s.status_message = "Queue cleared"
-        }
-        .LoadSamples => {
-            s.queue = sample_tracks()
-            let _ = load_track_at(mut s, 0)
-            s.status = .Paused
-            s.status_message = "Loaded sample queue"
-        }
-        .SeekMs(ms) => {
-            let clamped = if ms > s.duration_ms { s.duration_ms } else { ms }
-            s.position_ms = clamped
-            s.viz_phase += 1
-            MediaEngine.seek_ms(clamped)
-        }
-        .StepFrame(delta) => {
-            let step_ms: u64 = 42
-            if delta >= 0 {
-                let next = s.position_ms + step_ms
-                s.position_ms = if next > s.duration_ms { s.duration_ms } else { next }
-            } else {
-                s.position_ms = if s.position_ms > step_ms { s.position_ms - step_ms } else { 0 }
-            }
-            s.status = .Paused
-            MediaEngine.pause()
-            MediaEngine.seek_ms(s.position_ms)
-            s.status_message = "Stepped to ${format_timecode(s.position_ms)}"
-        }
-        .SetVolume(v) => {
-            let vol = clamp_volume(v)
-            s.volume = vol
-            s.muted = vol == 0.0
-            MediaEngine.set_volume(vol)
-            MediaEngine.set_muted(s.muted)
-        }
-        .ToggleMute => {
-            s.muted = !s.muted
-            MediaEngine.set_muted(s.muted)
-        }
-        .CycleSpeed => {
-            s.speed = clamp_speed(cycle_speed(s.speed))
-            MediaEngine.set_speed(s.speed)
-            s.status_message = "Speed updated"
-        }
-        .ToggleShuffle => {
-            s.shuffle = !s.shuffle
-        }
-        .CycleRepeat => {
-            s.repeat = cycle_repeat(s.repeat)
-        }
-        .ToggleFullscreen => {
-            s.fullscreen = !s.fullscreen
-            // Hide menus immediately when entering fullscreen; show them when exiting.
-            s.controls_visible = !s.fullscreen
-        }
-        .TogglePlaylist => {
-            s.playlist_open = !s.playlist_open
-        }
-        .ToggleSubtitles => {
-            s.subtitles_enabled = !s.subtitles_enabled
-        }
-        .OpenSettings => {
-            if s.fullscreen {
-                s.fullscreen = false
-                s.controls_visible = true
-            }
-            if s.playlist_open && s.drawer_tab == .Adjust {
-                s.playlist_open = false
-            } else {
-                s.playlist_open = true
-                s.drawer_tab = .Adjust
-            }
-        }
-        .SelectTab(tab) => {
-            s.drawer_tab = tab
-        }
-        .SetEq(band, db) => {
-            let v = clamp_eq_db(db)
-            if band == 0 { s.eq.b60 = v }
-            if band == 1 { s.eq.b230 = v }
-            if band == 2 { s.eq.b910 = v }
-            if band == 3 { s.eq.b4k = v }
-            if band == 4 { s.eq.b14k = v }
-            MediaEngine.set_eq(s.eq)
-        }
-        .SetVideoParam(param, val) => {
-            let v = clamp_video_param(val)
-            if param == 0 { s.video_adjust.brightness = v }
-            if param == 1 { s.video_adjust.contrast = v }
-            if param == 2 { s.video_adjust.saturation = v }
-            MediaEngine.set_video_adjust(s.video_adjust)
-        }
-        .ResetAdjustments => {
-            s.eq = EqBands.flat()
-            s.video_adjust = VideoAdjust.neutral()
-            MediaEngine.set_eq(s.eq)
-            MediaEngine.set_video_adjust(s.video_adjust)
-            s.status_message = "EQ & video color reset"
-        }
-    }
-}
-
-priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine } {
-    if idx >= s.queue.len() { return false }
-    let t = s.queue[idx].clone()
-    let opened_dur = MediaEngine.open(t.path) catch {
-        EngineError.OpenFailed { reason } => {
-            s.current_index = .Some(idx)
-            s.status = .Stopped
-            s.position_ms = 0
-            s.duration_ms = 0
-            s.status_message = "Cannot play ${t.title}: $reason"
-            return false
-        }
-        EngineError.UnsupportedFormat { path } => {
-            s.current_index = .Some(idx)
-            s.status = .Stopped
-            s.position_ms = 0
-            s.duration_ms = 0
-            s.status_message = "Unsupported format: ${file_title(path)}"
-            return false
-        }
-        EngineError.NoMediaLoaded => {
-            s.status = .Stopped
-            s.status_message = "No media loaded"
-            return false
-        }
-    }
-    s.current_index = .Some(idx)
-    s.duration_ms = if opened_dur > 0 { opened_dur } else { t.duration_ms }
-    let saved = find_resume_ms(s.resume.view_of(), t.path)
-    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
-    if s.position_ms > 0 {
-        MediaEngine.seek_ms(s.position_ms)
-    }
-    record_recent(mut s.recent, t.path)
-    s.status_message = "Loaded ${t.title}"
-    true
-}
-
-priv fn save_current_resume(mut s: PlayerState) {
-    let .Some(idx) = s.current_index else { return }
-    if idx >= s.queue.len() { return }
-    upsert_resume(mut s.resume, s.queue[idx].path, s.position_ms, s.duration_ms)
-}
-
-priv fn try_load_subtitle_native(mut s: PlayerState, path: str) -> bool needs { KinetoWinSys } {
-    let .Some(text) = read_text_native(path) else { return false }
-    let cues = parse_subtitles(path, text)
-    if cues.len() == 0 { return false }
-    s.subtitle_cues = move cues
-    s.subtitles_enabled = true
-    s.status_message = "Loaded subtitles: ${file_title(path)}"
-    true
-}
-
-priv fn push_overlay_subtitle(s: PlayerState) needs { KinetoWinSys } {
-    if !s.subtitles_enabled {
-        sync_native_subtitle("")
-        return
-    }
-    if active_cue_text(s.subtitle_cues.view_of(), s.position_ms) is .Some(cue) {
-        sync_native_subtitle(cue)
-    } else {
-        sync_native_subtitle("")
-    }
-}
-
-priv fn add_and_open_media(mut s: PlayerState, path: str) needs { MediaEngine, KinetoWinSys, std.sys.Fs } {
-    let kind = classify_media(path)
-    let title = file_title(path)
-    let mkv_info = probe_mkv_summary(path)
-    let track = Track {
-        path: path.clone()
-        title: title.clone()
-        kind: media_kind_tag(kind)
-        duration_ms: 0
-    }
-    s.queue.push(move track)
-    let idx = s.queue.len() - 1
-    // Auto-load sibling .srt / .vtt subtitles first.
-    s.subtitle_cues = []
-    let candidates = sibling_subtitle_paths(path)
-    let sub_loaded = false
-    for i in 0..candidates.len() {
-        if try_load_subtitle_native(mut s, candidates[i]) {
-            sub_loaded = true
-            break
-        }
-    }
-    // If no external subtitle file was found and this is MKV/WebM, extract embedded subs via smear.
-    if !sub_loaded && is_mkv_or_webm(path) {
-        let embedded = extract_mkv_subtitles(path)
-        if embedded.len() > 0 {
-            s.subtitle_cues = move embedded
-            s.subtitles_enabled = true
-            sub_loaded = true
-        }
-    }
-    let ok = load_track_at(mut s, idx)
-    s.queue[idx].duration_ms = s.duration_ms
-    if ok {
-        s.smear = SmearSession {}
-        s.status = .Playing
-        MediaEngine.play()
-        if sub_loaded {
-            s.status_message = "Playing ${title} (subtitles loaded)"
-        } else {
-            s.status_message = "Playing ${title}"
-        }
-    } else if mkv_info is .Some(summary) {
-        let smear = open_smear_session(path)
-        if smear.active {
-            let res_txt = if smear.video_w > 0 && smear.video_h > 0 {
-                " ${smear.video_w}x${smear.video_h}"
-            } else {
-                ""
-            }
-            s.smear = move smear
-            s.status = .Playing
-            s.status_message = "smear AC-3/E-AC-3 audio ($summary)$res_txt"
-            // Keep docked video surface hidden until a decoded video frame is blitted.
-            KinetoWinSys.show_software_video(0)
-        } else {
-            s.status_message = "${s.status_message}  [$summary]"
-        }
-    }
-    push_overlay_subtitle(s)
-}
-
-priv fn hydrate_state(mut s: PlayerState) needs { std.sys.Env, std.sys.Fs, MediaEngine, KinetoWinSys } {
-    let cfg = default_state_path()
-    s.state_path = cfg.clone()
-    let saved = load_state(cfg)
-    s.volume = clamp_volume(saved.volume)
-    s.muted = saved.muted
-    s.speed = clamp_speed(saved.speed)
-    s.shuffle = saved.shuffle
-    s.repeat = parse_repeat_mode(saved.repeat)
-    s.playlist_open = saved.playlist_open
-    s.subtitles_enabled = saved.subtitles_enabled
-    s.eq = saved.eq
-    s.video_adjust = saved.video_adjust
-    if saved.queue.len() > 0 {
-        s.queue = saved.queue.clone()
-        s.current_index = .Some(0)
-        s.duration_ms = s.queue[0].duration_ms
-    }
-    if saved.recent.len() > 0 {
-        s.recent = saved.recent.clone()
-    }
-    s.resume = saved.resume.clone()
-
-    let args = std.os.args()
-    if args.len() > 0 {
-        let p = args[0].clone()
-        if std.text.ascii_lower_str(p).ends_with(".flac") {
-            let _ = probe_flac_file(p)
-        }
-        add_and_open_media(mut s, p)
-    }
-}
-
-priv fn persist_state_native(s: PlayerState) needs { KinetoWinSys } {
-    if s.state_path.is_empty() { return }
-    let json = encode_state(to_persisted(s))
-    let _ = write_text_native(s.state_path, json)
-}
-
-pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
-    match code {
-        1 => .Some(.TogglePlay)
-        2 => .Some(.NextTrack)
-        3 => .Some(.PrevTrack)
-        4 => .Some(.Stop)
-        5 => .Some(.SeekMs(s.position_ms + 5000))
-        6 => .Some(.SeekMs(if s.position_ms > 5000 { s.position_ms - 5000 } else { 0 }))
-        7 => .Some(.SetVolume(clamp_volume(s.volume + 0.05)))
-        8 => .Some(.SetVolume(clamp_volume(s.volume - 0.05)))
-        9 => .Some(.ToggleMute)
-        10 => .Some(.ToggleFullscreen)
-        11 => .Some(.ToggleSubtitles)
-        12 => .Some(.StepFrame(1))
-        13 => .Some(.StepFrame(-1))
-        14 => .Some(.CycleSpeed)
-        15 => .Some(.CycleSpeed)
-        16 => .Some(.OpenSettings)
-        _ => .None
-    }
-}
-
-fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, KinetoWinSys, MediaEngine } {
-    let is_fullscreen_enter = false
-    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetVideoParam(_, _)
-    s.last_activity_ms = KinetoWinSys.now_ms()
-    if !(msg is .ToggleFullscreen) {
-        s.controls_visible = true
-    }
-    match move msg {
-        .OpenFile => {
-            if pick_native_file(0) is .Some(path) {
-                add_and_open_media(mut s, path)
-                set_native_video_title("Pulse — ${file_title(path)}")
-                persist_state_native(s)
-            }
-        }
-        .OpenFolder => {
-            if pick_native_folder() is .Some(dir) {
-                s.status_message = "Selected folder: ${file_title(dir)}"
-                record_recent(mut s.recent, dir)
-                persist_state_native(s)
-            }
-        }
-        .OpenSubtitle => {
-            if pick_native_file(1) is .Some(path) {
-                if !try_load_subtitle_native(mut s, path) {
-                    s.status_message = "No valid cues found in ${file_title(path)}"
-                } else {
-                    push_overlay_subtitle(s)
-                }
-            }
-        }
-        other => {
-            let was_fs = s.fullscreen
-            if other is .SeekMs(ms) && s.smear.active {
-                seek_smear_stream(mut s.smear, ms, s.duration_ms)
-            }
-            if other is .Stop && s.smear.active {
-                s.smear.active = false
-                if s.smear.wasapi_ready {
-                    KinetoWinSys.wasapi_close()
-                    s.smear.wasapi_ready = false
-                }
-            }
-            apply_msg(mut s, move other)
-            is_fullscreen_enter = !was_fs && s.fullscreen
-            if s.smear.active {
-                s.smear.paused = s.status != .Playing
-            }
-            if !skip_persist {
-                if s.current_index is .Some(idx) {
-                    if idx < s.queue.len() {
-                        set_native_video_title("Pulse — ${s.queue[idx].title}")
-                    }
-                }
-                push_overlay_subtitle(s)
-                persist_state_native(s)
-            } else {
-                push_overlay_subtitle(s)
-            }
-        }
-    }
-    if is_fullscreen_enter {
-        s.controls_visible = false
-        s.last_activity_ms = 0
-        let _ = KinetoWinSys.poll_cursor_moved()
-    }
-}
 
 pub fn main() -> u8 {
     let s = initial_state()
     provide { std.sys.Host, std.tasks.PoolTasks, KinetoWinSys, MediaEngine.Windows, ui.WindowHost } {
         hydrate_state(mut s)
         defer {
-            if s.smear.wasapi_ready {
-                KinetoWinSys.wasapi_close()
-            }
+            close_smear_audio(mut s.smear)
             KinetoWinSys.mf_shutdown()
         }
 
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        r.font(ICON_FACE, if std.sys.Fs.exists("C:\\Windows\\Fonts\\SegoeIcons.ttf") ?? false { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" })
         r.set_idle_wait_ms(100)
         defer r.close()
         let opened = false
         let clean = true
+        let native_fs = false
         defer { if !clean { r.abort_turn() } }
 
         while !r.should_exit() {
             clean = false
             r.sh.clear()
-            r.sh.window(ui.app.MAIN, "Pulse", 1280.0, 760.0)
+            r.sh.window_with(ui.app.MAIN, "Pulse", ui.app.WindowSpec {
+                kind: .Standard {
+                    initial_size: ui.Size { w: 1280.0, h: 760.0 }
+                    min: .Some(ui.Size { w: 960.0, h: 560.0 })
+                    toolbar: .Unified {}
+                }
+            })
             r.reconcile_windows()
             if !opened {
                 if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
@@ -544,40 +50,31 @@ pub fn main() -> u8 {
                             dispatch_native(mut s, move kmsg)
                             r.invalidate_all()
                         }
-                        if s.fullscreen {
-                            let near_edge = KinetoWinSys.poll_cursor_moved() != 0
-                            if near_edge != s.controls_visible {
-                                s.controls_visible = near_edge
-                                r.invalidate_all()
+                        if update_controls_visible(mut s) { r.invalidate_all() }
+                        if s.status == .Playing {
+                            advance_playback(mut s)
+                            // Nothing else redraws the clock, seek bar, and level bars during playback.
+                            if s.controls_visible { r.invalidate_all() }
+                        }
+                        if s.fullscreen != native_fs {
+                            let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN))
+                            native_fs = s.fullscreen
+                        }
+                        if r.window(ui.app.MAIN) is .Some(info) {
+                            sync_chrome(s, info.w, info.h)
+                        }
+                        if poll_thumbnail(mut s) is .Some(rgba) {
+                            let image = ui.ImageId.none()
+                            if rgba.len() > 0 {
+                                let _ = r.with_window(ui.app.MAIN) { mut win =>
+                                    image = win.upload_image(rgba.view_of(), THUMB_PX, THUMB_PX)
+                                }
                             }
-                        } else if !s.controls_visible {
-                            s.controls_visible = true
+                            if std.mem.take(mut s.thumb_pending) is .Some(path) {
+                                s.thumbs.push(Thumb { path, image })
+                            }
                             r.invalidate_all()
                         }
-                        if s.status == .Playing {
-                            if s.smear.active {
-                                let progressed = step_smear_stream(mut s.smear)
-                                if progressed {
-                                    s.position_ms = s.smear.position_ms
-                                    s.viz_phase += 1
-                                } else {
-                                    s.status = .Stopped
-                                    if s.smear.wasapi_ready {
-                                        KinetoWinSys.wasapi_close()
-                                        s.smear.wasapi_ready = false
-                                    }
-                                    s.status_message = "Finished smear stream (${s.smear.audio_packets} audio pkts)"
-                                }
-                            } else {
-                                apply_msg(mut s, .SyncClock)
-                            }
-                            push_overlay_subtitle(s)
-                        }
-                        KinetoWinSys.sync_video_bounds(
-                            if s.playlist_open { 1 } else { 0 },
-                            if s.fullscreen { 1 } else { 0 },
-                            if s.controls_visible { 1 } else { 0 },
-                        )
                         r.reconcile_wakes()
                         r.begin_post_route()
                         pump = r.poll_and_begin_route()
@@ -586,7 +83,7 @@ pub fn main() -> u8 {
                         let leased = r.take_slot(slot)
                         if move leased is .Some(lw) {
                             defer r.restore_slot(slot, move lw)
-                            render_shell(s, mut lw.session.scene.draft)
+                            render_shell(mut lw.session.scene.draft, s)
                         }
                         pump = r.after_draw()
                     }

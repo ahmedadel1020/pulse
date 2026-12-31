@@ -1,0 +1,26 @@
+/// Restores the saved session at startup and writes it back after changes.
+namespace kineto
+
+priv fn hydrate_state(mut s: PlayerState) needs { std.sys.Env, std.sys.Fs, MediaEngine, KinetoWinSys, std.sys.Clock } {
+    let cfg = default_state_path()
+    s.state_path = cfg.clone()
+    apply_persisted(mut s, load_state(cfg))
+    MediaEngine.set_volume(s.volume)
+    MediaEngine.set_muted(s.muted)
+    MediaEngine.set_speed(s.speed)
+
+    let args = std.os.args()
+    if args.len() > 0 {
+        let p = args[0].clone()
+        if std.text.ascii_lower_str(p).ends_with(".flac") {
+            let _ = probe_flac_file(p)
+        }
+        add_and_open_media(mut s, p)
+    }
+}
+
+priv fn persist_state_native(s: PlayerState) needs { KinetoWinSys } {
+    if s.state_path.is_empty() { return }
+    let json = encode_state(to_persisted(s))
+    let _ = write_text_native(s.state_path, json)
+}
