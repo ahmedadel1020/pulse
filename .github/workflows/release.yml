@@ -1,10 +1,16 @@
 name: Release
 
-# A `v*` tag builds, tests, and publishes a release. A manual run does everything except publish.
+# Merging a new `version` in package.blood to main builds, tests, tags, and publishes a release.
+# Pushing a `v*` tag does the same. A manual run does everything except publish.
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+    # Applies to main only; GitHub ignores path filters for tags.
+    paths:
+      - package.blood
   workflow_dispatch:
 
 permissions:
@@ -32,7 +38,15 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match package.blood version $version"
           }
+          $publish = $env:GITHUB_REF -like 'refs/tags/*'
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
+            $tag = git ls-remote --tags origin "refs/tags/v$version"
+            if ($LASTEXITCODE) { throw "Could not list tags" }
+            $publish = -not $tag
+          }
           "VERSION=$version" >> $env:GITHUB_ENV
+          "PUBLISH=$("$publish".ToLower())" >> $env:GITHUB_ENV
+          "Version $version, publish: $publish"
 
       - name: Install Blood
         run: |
@@ -124,9 +138,12 @@ jobs:
             dist/screenshot.png
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PUBLISH == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Pulse v${{ env.VERSION }}
           fail_on_unmatched_files: true
           files: |
             dist/pulse-*-setup.exe

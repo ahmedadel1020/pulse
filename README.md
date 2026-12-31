@@ -99,10 +99,9 @@ The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default;
 
 ### Publish a release
 
-1. Set `version` in `package.blood` and commit.
-2. Push a matching tag, such as `v0.2.0`.
+Raise `version` in `package.blood` and merge it to `main`.
 
-The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse before publishing the installer, zip, and checksums. Run it manually from the Actions tab to do the same without publishing.
+The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
 
 ## Project Layout
 
