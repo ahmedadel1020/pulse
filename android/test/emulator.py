@@ -51,6 +51,18 @@ def tap(label):
     shell(f"input tap {find(label)}")
 
 
+def pause():
+    """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
+    for _ in range(5):
+        shell("input tap 300 900; sleep 0.7; input tap " + play)
+        time.sleep(1)
+        xml = screen()
+        if 'content-desc="Play"' in xml:
+            return xml
+    shot("missing")
+    raise SystemExit("The video does not pause")
+
+
 def expect(what, ok):
     print(("ok: " if ok else "FAILED: ") + what, flush=True)
     if not ok:
@@ -105,11 +117,8 @@ print(shell(f"am start -W -a android.intent.action.VIEW -d content://media/exter
             f"-t video/x-matroska --grant-read-uri-permission -n {PKG}/.MainActivity"))
 time.sleep(8)
 shot("2-playing")
-# The first tap brings the controls up, the second pauses. They stay up while paused.
-shell("input tap 300 900; sleep 0.7; input tap " + play)
-time.sleep(1)
+xml = pause()
 shot("2-paused")
-xml = screen()
 clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
 expect(f"the video plays ({clock and clock.group(0)})", clock and int(clock.group(2)) >= 2)
 tap("Subtitles")
@@ -148,9 +157,7 @@ time.sleep(4)
 shot("6-picker")
 tap("pulse-test.mkv")
 time.sleep(4)
-shell("input tap 300 900; sleep 0.7; input tap " + play)
-time.sleep(1)
-clock = re.search(r'text="00:(\d+) / 00:50"', screen())
+clock = re.search(r'text="00:(\d+) / 00:50"', pause())
 expect(f"it continues where it was left ({clock and clock.group(0)})", clock and int(clock.group(1)) >= 10)
 shell("input keyevent KEYCODE_HOME")
 time.sleep(2)
