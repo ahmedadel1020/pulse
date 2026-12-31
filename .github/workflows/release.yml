@@ -238,7 +238,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: python3 android/test/emulator.py test-apk/0.0.1.apk test-apk/0.0.2.apk test.mkv dist/screens
+          script: python3 android/test/emulator.py test-apk/0.0.1.apk test-apk/0.0.2.apk test.mkv dist/screens $(ls dist/*-android.apk 2>/dev/null)
 
       - name: Upload build
         if: always()

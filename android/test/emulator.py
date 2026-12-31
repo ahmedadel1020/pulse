@@ -1,10 +1,12 @@
 """Tries the app on a running emulator: plays a video with subtitles, opens both panels, and updates itself.
 
-Usage: emulator.py OLD.apk NEW.apk VIDEO SHOTS. OLD must look for releases at http://10.0.2.2:8123/releases.
+Usage: emulator.py OLD.apk NEW.apk VIDEO SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
+SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
 """
 import hashlib, http.server, os, re, subprocess, sys, threading, time
 
-old, new, video, shots = sys.argv[1:]
+old, new, video, shots = sys.argv[1:5]
+signed = sys.argv[5:]
 PKG = "io.github.ahmedadel1020.pulse"
 NEW_VERSION = "0.0.2"
 os.makedirs(shots, exist_ok=True)
@@ -113,8 +115,9 @@ shell("content call --uri content://media --method scan_volume --arg external_pr
 row = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
 media_id = re.search(r"_id=(\d+), _display_name=pulse-test", row)
 expect("the test video is on the phone", media_id)
-print(shell(f"am start -W -a android.intent.action.VIEW -d content://media/external/video/media/{media_id.group(1)} "
-            f"-t video/x-matroska --grant-read-uri-permission -n {PKG}/.MainActivity"))
+OPEN = (f"am start -W -a android.intent.action.VIEW -d content://media/external/video/media/{media_id.group(1)} "
+            f"-t video/x-matroska --grant-read-uri-permission -n {PKG}/.MainActivity")
+print(shell(OPEN))
 time.sleep(8)
 shot("2-playing")
 xml = pause()
@@ -167,3 +170,15 @@ time.sleep(3)
 shot("7-reopened")
 again = re.search(r'text="00:(\d+) / 00:50"', screen())
 expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
+
+if signed:
+    adb("uninstall", PKG)  # The test versions are signed with another key.
+    adb("install", signed[0])
+    shell(OPEN)
+    time.sleep(8)
+    clock = re.search(r'text="00:(\d+) / 00:50"', pause())
+    expect(f"the signed app plays the video ({clock and clock.group(0)})", clock and int(clock.group(1)) >= 2)
+    tap("Subtitles")
+    time.sleep(1)
+    shot("8-signed")
+    expect("the signed app lists the subtitles", "Arabic" in screen())
