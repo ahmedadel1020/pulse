@@ -265,8 +265,13 @@ jobs:
       - name: Checksums
         run: |
           cd dist
+          if [ ! -f "pulse-v$VERSION-android.apk" ]; then
+            echo "::error::No signed Android app. Set the secrets ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
           # The updaters look for these names.
-          sha256sum "pulse-v$VERSION-setup.exe" "pulse-v$VERSION-windows-x86_64.zip" "pulse-v$VERSION-android.apk" | tee SHA256SUMS.txt
+          sha256sum "pulse-v$VERSION-setup.exe" "pulse-v$VERSION-windows-x86_64.zip" "pulse-v$VERSION-android.apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
