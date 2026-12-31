@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x86_64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\clang.exe")) {
+            winget install --id LLVM.LLVM --exact --source winget --accept-package-agreements --accept-source-agreements
+          }
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/dev/tools/install/install.ps1" -OutFile install.ps1
+          pwsh -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.28
+          echo "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Check, test, and build pulse.exe
+        shell: pwsh
+        run: |
+          blood check
+          blood test
+          blood build kineto.main -o pulse.exe
+
+      - name: Package release archive and checksums
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { 'v0.1.0' }
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          Copy-Item pulse.exe dist/stage/pulse.exe
+          Copy-Item README.md dist/stage/README.md
+          $zip = "dist/pulse-$tag-windows-x86_64.zip"
+          Compress-Archive -Path dist/stage/* -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  pulse-$tag-windows-x86_64.zip" | Out-File -FilePath dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/pulse-*-windows-x86_64.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

@@ -2,6 +2,12 @@
 
 A modern pure-black & crimson red native desktop media player written in **[Blood](https://github.com/anomalyco/blood)** for Windows 10/11 (x86-64).
 
+## Download
+
+Grab the latest prebuilt Windows binary (`pulse-vX.Y.Z-windows-x86_64.zip`) and `SHA256SUMS.txt` from the **GitHub Releases** page, unzip, and run `pulse.exe`.
+
+> For 4K 10-bit HEVC `.mkv` hardware playback via Media Foundation, install the **HEVC Video Extensions** from the Microsoft Store.
+
 ## Features
 
 - **Native Pure Black & Crimson Red UI** — Built with Blood's GPU `ui` + `ui.kit` stack (Direct3D 12 / DirectWrite), hairline dark borders, rounded control deck, and zero background console window (`/SUBSYSTEM:WINDOWS`).
