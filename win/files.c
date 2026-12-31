@@ -98,6 +98,19 @@ int32_t kineto_write_text_file(const uint8_t *path_ptr, size_t path_len, const u
     wchar_t wpath[2048];
     if (!kw_utf8_to_wide(path_ptr, path_len, wpath, 2048)) return -1;
     HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PATH_NOT_FOUND) {
+        // The first save: the folder does not exist yet.
+        wchar_t dir[2048];
+        wcscpy(dir, wpath);
+        wchar_t *slash = wcsrchr(dir, L'\\');
+        wchar_t *forward = wcsrchr(dir, L'/');
+        if (!slash || (forward && forward > slash)) slash = forward;
+        if (slash) {
+            *slash = L'\0';
+            CreateDirectoryW(dir, NULL);
+            h = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        }
+    }
     if (h == INVALID_HANDLE_VALUE) return -2;
     DWORD written = 0;
     BOOL ok = TRUE;

@@ -79,6 +79,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .RemoveTrack(idx) => {
             if idx < s.queue.len() {
+                if s.current_index == .Some(idx) { save_current_resume(mut s) }
                 let next: Vec<Track> = []
                 for i in 0..s.queue.len() {
                     if i != idx {
@@ -87,11 +88,15 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
                 }
                 s.queue = move next
                 if s.queue.len() == 0 {
+                    MediaEngine.stop()
+                    s.smear.active = false
                     clear_playback(mut s)
                 } else if s.current_index is .Some(cur) {
                     if cur == idx {
-                        s.current_index = .Some(0)
-                        s.track_open = false
+                        MediaEngine.stop()
+                        s.smear.active = false
+                        clear_subtitles(mut s)
+                        select_unopened(mut s, 0)
                     } else if cur > idx {
                         s.current_index = .Some(cur - 1)
                     }
@@ -114,14 +119,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .ClearQueue => {
             save_current_resume(mut s)
             s.queue = []
+            MediaEngine.stop()
+            s.smear.active = false
             clear_playback(mut s)
             s.status_message = "Queue cleared"
-        }
-        .LoadSamples => {
-            s.queue = sample_tracks()
-            let _ = load_track_at(mut s, 0)
-            s.status = .Paused
-            s.status_message = "Loaded sample queue"
         }
         .SeekMs(ms) => {
             // Without a known length every target would become the start.
@@ -312,7 +313,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
 }
 
 priv fn save_current_resume(mut s: PlayerState) {
-    let .Some(idx) = s.current_index else { return }
-    if idx >= s.queue.len() { return }
-    upsert_resume(mut s.resume, s.queue[idx].path, s.position_ms, s.duration_ms)
+    let resume = s.resume.clone()
+    note_position(mut resume, s)
+    s.resume = move resume
 }

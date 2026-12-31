@@ -203,11 +203,3 @@ pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
     }
     if shown.len() == 0 { .None } else { .Some(std.text.join(shown, "\n")) }
 }
-
-pub fn sample_subtitle_cues() -> Vec<SubtitleCue> {
-    [
-        SubtitleCue { start_ms: 0, end_ms: 6000, text: "Kineto — native Blood 0.0.28 media player shell" }
-        SubtitleCue { start_ms: 6000, end_ms: 14000, text: "Milestone 2 plugs in Windows Media Foundation + WASAPI" }
-        SubtitleCue { start_ms: 14000, end_ms: 25000, text: "Use the Queue, EQ & Color, and Recent tabs on the right" }
-    ]
-}

@@ -69,7 +69,7 @@ pub struct PlayerState {
     pub video_adjust: VideoAdjust = VideoAdjust {}
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
-    pub status_message: str = "Ready — open a local file or load the sample queue"
+    pub status_message: str = "Open a file to start watching"
     pub viz_phase: u64 = 0
     pub state_path: str = ""
     pub last_activity_ms: u64 = 0
@@ -89,38 +89,14 @@ pub struct PlayerState {
     /// Short message shown over the video until `notice_until_ms` of the system clock.
     pub notice: str = ""
     pub notice_until_ms: u64 = 0
+    /// When the position was last saved during playback, on the system clock.
+    pub autosaved_ms: u64 = 0
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
 }
 
 pub fn initial_state() -> PlayerState {
-    let tracks = sample_tracks()
-    let recent: Vec<str> = []
-    recent.push(tracks[0].path.clone())
-    PlayerState {
-        status: .Paused
-        queue: move tracks
-        current_index: .Some(0)
-        position_ms: 2500
-        duration_ms: 215000
-        volume: 0.85
-        muted: false
-        speed: 1.0
-        shuffle: false
-        repeat: .Off
-        fullscreen: false
-        controls_visible: true
-        playlist_open: true
-        drawer_tab: .Queue
-        subtitles_enabled: true
-        subtitle_cues: sample_subtitle_cues()
-        eq: EqBands.flat()
-        video_adjust: VideoAdjust.neutral()
-        recent: move recent
-        resume: []
-        status_message: "Open a file to start watching"
-        viz_phase: 0
-    }
+    PlayerState { status_message: "Open a file to start watching" }
 }
 
 /// The selected queue entry, if any.
@@ -185,6 +161,25 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitle_delay_ms = 0
 }
 
+/// Selects queue entry `idx` at its saved position. It opens when it is played.
+pub fn select_unopened(mut s: PlayerState, idx: u64) {
+    let track = s.queue[idx].clone()
+    s.current_index = .Some(idx)
+    s.track_open = false
+    s.status = .Paused
+    s.duration_ms = track.duration_ms
+    let saved = find_resume_ms(s.resume.view_of(), track.path)
+    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
+    s.status_message = if s.position_ms > 0 { "Press Play to continue at ${format_timecode(s.position_ms)}" } else { "Press Play to start" }
+}
+
+/// Notes where the current file is. A stopped one keeps the position noted before it was stopped.
+pub fn note_position(mut resume: Vec<ResumeEntry>, s: PlayerState) {
+    if s.status == .Stopped { return }
+    let .Some(track) = current_track(s) else { return }
+    upsert_resume(mut resume, track.path, s.position_ms, s.duration_ms)
+}
+
 @derive(std.Json)
 pub struct PersistedState {
     pub volume: f32 = 0.85
@@ -204,7 +199,15 @@ pub struct PersistedState {
     pub resume: Vec<ResumeEntry> = []
 }
 
+/// What to save. Of the queue, only the file opened last is kept for the next start.
 pub fn to_persisted(s: PlayerState) -> PersistedState {
+    let queue: Vec<Track> = []
+    if current_track(s) is .Some(track) {
+        if s.duration_ms > 0 { track.duration_ms = s.duration_ms }
+        queue.push(move track)
+    }
+    let resume = s.resume.clone()
+    note_position(mut resume, s)
     PersistedState {
         volume: s.volume
         muted: s.muted
@@ -218,13 +221,13 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         accent: accent_tag(s.accent)
         eq: s.eq
         video_adjust: s.video_adjust
-        queue: s.queue.clone()
+        queue: move queue
         recent: s.recent.clone()
-        resume: s.resume.clone()
+        resume: move resume
     }
 }
 
-/// Restores saved settings into `s`. An empty saved queue or history keeps what `s` already has.
+/// Restores saved settings into `s`. The file opened last is selected but not started.
 pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.volume = clamp_volume(saved.volume)
     s.muted = saved.muted
@@ -238,17 +241,12 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.accent = parse_accent(saved.accent)
     s.eq = saved.eq
     s.video_adjust = saved.video_adjust
-    if saved.queue.len() > 0 {
-        s.queue = saved.queue.clone()
-        s.current_index = .Some(0)
-        s.duration_ms = s.queue[0].duration_ms
-        let resume_ms = find_resume_ms(saved.resume.view_of(), s.queue[0].path)
-        s.position_ms = if resume_ms < s.duration_ms { resume_ms } else { 0 }
-    }
-    if saved.recent.len() > 0 {
-        s.recent = saved.recent.clone()
-    }
+    s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
+    if saved.queue.len() > 0 {
+        s.queue = [saved.queue[0].clone()]
+        select_unopened(mut s, 0)
+    }
 }
 
 pub const FULLSCREEN_HIDE_AFTER_MS: u64 = 500

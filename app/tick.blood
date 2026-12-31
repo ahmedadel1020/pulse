@@ -33,6 +33,12 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
         }
     }
     push_overlay_subtitle(s)
+    // Windows may shut down without closing the app first.
+    let now = KinetoWinSys.now_ms()
+    if now >= s.autosaved_ms + 15000 {
+        s.autosaved_ms = now
+        persist_state_native(s)
+    }
 }
 
 /// Goes on to the next track without bringing up the controls in fullscreen.

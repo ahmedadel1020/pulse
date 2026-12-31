@@ -1,16 +1,20 @@
 /// Opens a media file: queues it, starts it, and falls back to the `smear` player.
 namespace kineto
 
-/// Adds `path` to the queue and starts playing it.
+/// Adds `path` to the queue, unless it is there, and starts playing it.
 priv fn add_and_open_media(mut s: PlayerState, path: str) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    save_current_resume(mut s)
     let title = file_title(path)
-    s.queue.push(Track {
-        path: path.clone()
-        title: title.clone()
-        kind: media_kind_tag(classify_media(path))
-        duration_ms: 0
-    })
-    let idx = s.queue.len() - 1
+    let idx: u64 = 0
+    while idx < s.queue.len() && s.queue[idx].path != path { idx += 1 }
+    if idx == s.queue.len() {
+        s.queue.push(Track {
+            path: path.clone()
+            title: title.clone()
+            kind: media_kind_tag(classify_media(path))
+            duration_ms: 0
+        })
+    }
     let has_subtitles = load_subtitles_for(mut s, path)
     let opened = load_track_at(mut s, idx)
     s.queue[idx].duration_ms = s.duration_ms

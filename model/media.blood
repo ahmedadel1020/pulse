@@ -112,26 +112,3 @@ pub fn sibling_subtitle_paths(path: str) -> Vec<str> {
         "${stem}.ssa"
     ]
 }
-
-pub fn sample_tracks() -> Vec<Track> {
-    [
-        Track {
-            path: "C:\\Media\\Demo\\night_drive.mp4"
-            title: "night_drive.mp4"
-            kind: "video"
-            duration_ms: 215000
-        }
-        Track {
-            path: "C:\\Media\\Demo\\ambient_pulse.flac"
-            title: "ambient_pulse.flac"
-            kind: "audio"
-            duration_ms: 184000
-        }
-        Track {
-            path: "C:\\Media\\Demo\\studio_session.mkv"
-            title: "studio_session.mkv"
-            kind: "video"
-            duration_ms: 342000
-        }
-    ]
-}
