@@ -10,7 +10,7 @@ A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your vi
 
 **If Windows shows "Windows protected your PC":** the installer isn't code-signed yet, so SmartScreen doesn't recognize it. If you downloaded it from the release page above, choose **More info → Run anyway**. To verify the file first, compare the output of `Get-FileHash .\pulse-vX.Y.Z-setup.exe` with `SHA256SUMS.txt` on the release page.
 
-**No install:** download `pulse-vX.Y.Z-windows-x86_64.zip` instead, unzip it, and run `pulse.exe`.
+**No install:** download `pulse-vX.Y.Z-windows-x86_64.zip` instead, unzip it, and run `pulse.exe`. Keep `vcruntime140.dll` in the same folder.
 
 **4K / HEVC video:** if an HEVC (H.265) file won't play smoothly, install **HEVC Video Extensions** from the Microsoft Store.
 
@@ -89,7 +89,7 @@ You can also open a file directly from the command line:
 
 ### Build the installer
 
-With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed and `pulse.exe` built:
+With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
 ISCC.exe /DAppVersion=0.2.0 installer\pulse.iss

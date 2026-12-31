@@ -667,3 +667,10 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+================================================================================
+Microsoft Visual C++ Runtime (vcruntime140.dll)
+================================================================================
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+Redistributed under the Microsoft Visual Studio license terms for Distributable Code.

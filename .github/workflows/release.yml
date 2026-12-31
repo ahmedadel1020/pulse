@@ -52,13 +52,21 @@ jobs:
       - name: Build pulse.exe
         run: blood build kineto.main -o pulse.exe --release
 
-      - name: Check that pulse.exe needs only DLLs that ship with Windows
+      - name: Add the Visual C++ runtime
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dll = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dll) { throw "vcruntime140.dll not found under $vs" }
+          Copy-Item $dll .
+          "$($dll.FullName) $($dll.VersionInfo.FileVersion)"
+
+      - name: Check that every other DLL ships with Windows
         run: |
           $deps = & "C:\Program Files\LLVM\bin\llvm-readobj.exe" --coff-imports pulse.exe |
             Select-String '^\s+Name: (.+\.(dll|drv))$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
           if (-not $deps) { throw "Could not read imports" }
           $deps
-          $bad = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|LLVM|clang|libomp)' -or
+          $bad = $deps | Where-Object { $_ -match '^(vcruntime(?!140\.dll$)|msvcp|LLVM|clang|libomp)' -or
             ($_ -notmatch '^(api|ext)-ms-' -and -not (Test-Path "$env:SystemRoot\System32\$_")) }
           if ($bad) { throw "Not part of Windows: $($bad -join ', ')" }
 
@@ -85,6 +93,9 @@ jobs:
           if ($p.HasExited) { throw "Pulse exited on launch with code $($p.ExitCode)" }
           "Running, window title: '$($p.MainWindowTitle)'"
           if ($p.MainWindowHandle -eq 0) { throw "Pulse did not open a window" }
+          $crt = ($p.Modules | Where-Object ModuleName -eq 'vcruntime140.dll').FileName
+          "Runtime: $crt"
+          if ($crt -ne "$env:LOCALAPPDATA\Programs\Pulse\vcruntime140.dll") { throw "Pulse did not load its own vcruntime140.dll" }
           $p.Kill(); $p.WaitForExit()
 
           Start-Process "$env:LOCALAPPDATA\Programs\Pulse\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
@@ -94,7 +105,7 @@ jobs:
       - name: Package portable zip and checksums
         run: |
           New-Item -ItemType Directory -Force dist/stage | Out-Null
-          Copy-Item pulse.exe, README.md, installer/THIRD-PARTY-NOTICES.txt dist/stage
+          Copy-Item pulse.exe, vcruntime140.dll, README.md, installer/THIRD-PARTY-NOTICES.txt dist/stage
           Compress-Archive dist/stage/* "dist/pulse-v$env:VERSION-windows-x86_64.zip" -Force
           Get-ChildItem dist/*.exe, dist/*.zip | ForEach-Object {
             "$((Get-FileHash $_).Hash.ToLowerInvariant())  $($_.Name)"
