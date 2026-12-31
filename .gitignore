@@ -8,3 +8,4 @@ dist/
 state.json
 pulse-state.json
 kineto-state.json
+vcruntime140.dll

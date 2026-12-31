@@ -1,12 +1,30 @@
 # Pulse
 
-A modern pure-black native desktop media player written in **[Blood](https://github.com/anomalyco/blood)** for Windows 10/11 (x86-64).
+A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your video and music files with hardware acceleration, subtitles, three themes, and a playlist.
 
-## Download
+## Install
 
-Grab the latest prebuilt Windows binary (`pulse-vX.Y.Z-windows-x86_64.zip`) and `SHA256SUMS.txt` from the **GitHub Releases** page, unzip, and run `pulse.exe`.
+1. Open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-setup.exe`.
+2. Run it. It installs for your account only, so it needs no administrator rights.
+3. Open **Pulse** from the Start menu.
 
-> For 4K 10-bit HEVC `.mkv` hardware playback via Media Foundation, install the **HEVC Video Extensions** from the Microsoft Store.
+**If Windows shows "Windows protected your PC":** the installer isn't code-signed yet, so SmartScreen doesn't recognize it. If you downloaded it from the release page above, choose **More info → Run anyway**. To verify the file first, compare the output of `Get-FileHash .\pulse-vX.Y.Z-setup.exe` with `SHA256SUMS.txt` on the release page.
+
+**No install:** download `pulse-vX.Y.Z-windows-x86_64.zip` instead, unzip it, and run `pulse.exe`. Keep `vcruntime140.dll` in the same folder.
+
+**4K / HEVC video:** if an HEVC (H.265) file won't play smoothly, install **HEVC Video Extensions** from the Microsoft Store.
+
+**Uninstall:** go to Settings → Apps → Installed apps → Pulse. Your settings stay in `%APPDATA%\Pulse`; delete that folder to remove them too.
+
+## Play something
+
+Open a file from inside Pulse, or right-click it in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
+
+Pulse opens these file types; what plays also depends on the codecs installed in Windows:
+
+- **Video:** `.mp4` `.mkv` `.avi` `.wmv` `.mov` `.webm`
+- **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
+- **Subtitles:** `.srt` and `.vtt` files, plus subtitles embedded in MKV/WebM
 
 ## Features
 
@@ -48,15 +66,13 @@ Grab the latest prebuilt Windows binary (`pulse-vX.Y.Z-windows-x86_64.zip`) and 
 | `,` / `.` | Frame step back / forward |
 | `[` / `]` | Cycle playback speed (`0.25x–4x`) |
 
-## Prerequisites (Windows 10/11 x86-64)
+## Build from source
+
+You only need this to work on Pulse itself. On Windows 10/11 x86-64, install:
 
 - **Blood `0.0.28`** (`blood.exe`)
 - **LLVM 16+** (`clang.exe`, `lld-link.exe`)
 - **Visual Studio Build Tools** (MSVC C++ workload + Windows 10/11 SDK)
-
-> For 4K 10-bit HEVC `.mkv` playback through Media Foundation, install the **HEVC Video Extensions** from the Microsoft Store.
-
-## Build & Test
 
 ```powershell
 blood check
@@ -71,6 +87,22 @@ You can also open a file directly from the command line:
 .\pulse.exe "C:\path\to\movie.mp4"
 ```
 
+### Build the installer
+
+With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
+
+```powershell
+ISCC.exe /DAppVersion=0.2.0 installer\pulse.iss
+```
+
+The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.
+
+### Publish a release
+
+Raise `version` in `package.blood` and merge it to `main`.
+
+The [Release workflow](.github/workflows/release.yml) then tests, builds, and test-installs Pulse, creates the matching tag, and publishes the installer, zip, and checksums. If that version already has a tag, it builds without publishing. Run it manually from the Actions tab to do the same without publishing.
+
 ## Project Layout
 
 | Path | Purpose |
@@ -83,6 +115,7 @@ You can also open a file directly from the command line:
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
 | `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, input, files, thumbnails |
+| `installer/` | Inno Setup script, app icon, and third-party license notices |
 | `*_tests.blood` | Unit tests, next to the code they cover |
 | `vendor/` | Vendored pure-Blood `mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc` from `smear` |
 
