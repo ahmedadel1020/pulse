@@ -33,10 +33,12 @@ test "floating bars are cut out of the video, centered, above the subtitles" {
 test "fullscreen hides every cut-out until controls are revealed" {
     let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
     for l in layouts {
-        let hidden = chrome_layout(ChromeInput { layout: l, drawer_open: true, fullscreen: true, controls_visible: false, caption_hover: true, w: 1920.0, h: 1080.0 })
+        let hidden = chrome_layout(ChromeInput { layout: l, fullscreen: true, controls_visible: false, caption_hover: true, w: 1920.0, h: 1080.0 })
         assert hidden.holes.len() == 0
         assert hidden.right == 0.0 && hidden.top == 0.0 && hidden.title_h == 0.0
-        assert chrome_layout(ChromeInput { layout: l, drawer_open: true, fullscreen: true, w: 1920.0, h: 1080.0 }).holes.len() == 10
+        assert chrome_layout(ChromeInput { layout: l, fullscreen: true, w: 1920.0, h: 1080.0 }).holes.len() == 10
+        // An open panel takes its room from the video there, too.
+        assert chrome_layout(ChromeInput { layout: l, drawer_open: true, fullscreen: true, w: 1920.0, h: 1080.0 }).right == panel_width(l, true)
     }
 }
 

@@ -3,7 +3,7 @@ namespace kineto
 
 priv fn render_minimal(mut v: ui.View<Msg>, s: PlayerState) {
     let root = v.style(ui.Style { bg: .Some(rgb(0x000000u32)) })
-    let panel = panel_width(s.layout, s.playlist_open, s.fullscreen)
+    let panel = panel_width(s.layout, panel_shown(s))
     let inset = if s.fullscreen { 0.0 } else { RIM_INSET }
     let stage_w = v.width() - inset * 2.0 - panel
     v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>

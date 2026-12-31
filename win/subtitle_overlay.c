@@ -1,6 +1,27 @@
 // The click-through subtitle strip drawn above the video.
 #include "kineto_internal.h"
 
+// The GDI+ header is for C++ only, so declare the few functions of its C interface used here.
+typedef struct GpGraphics GpGraphics;
+typedef struct GpPath GpPath;
+typedef struct GpPen GpPen;
+typedef struct GpBrush GpBrush;
+typedef struct { float x, y; } GpPointF;
+typedef struct { UINT32 version; void *debug; BOOL no_thread; BOOL no_codecs; } GpStartupInput;
+int WINAPI GdiplusStartup(ULONG_PTR *token, const GpStartupInput *input, void *output);
+int WINAPI GdipCreateFromHDC(HDC dc, GpGraphics **out);
+int WINAPI GdipDeleteGraphics(GpGraphics *g);
+int WINAPI GdipSetSmoothingMode(GpGraphics *g, int mode);
+int WINAPI GdipCreatePath2(const GpPointF *points, const BYTE *types, INT count, int fill_mode, GpPath **out);
+int WINAPI GdipDeletePath(GpPath *path);
+int WINAPI GdipCreatePen1(DWORD argb, float width, int unit, GpPen **out);
+int WINAPI GdipSetPenLineJoin(GpPen *pen, int join);
+int WINAPI GdipDeletePen(GpPen *pen);
+int WINAPI GdipCreateSolidFill(DWORD argb, GpBrush **out);
+int WINAPI GdipDeleteBrush(GpBrush *brush);
+int WINAPI GdipDrawPath(GpGraphics *g, GpPen *pen, GpPath *path);
+int WINAPI GdipFillPath(GpGraphics *g, GpBrush *brush, GpPath *path);
+
 static const wchar_t *k_sub_class = L"KinetoSubtitleOverlay";
 
 static void hide_subtitle(void) {
@@ -8,17 +29,26 @@ static void hide_subtitle(void) {
     kw_ctx.sub_rect_valid = 0;
 }
 
-// Space around the text for its outline.
+// Space beside the text for its outline.
 #define SUB_PAD_X 12
-#define SUB_PAD_Y 6
 
-// The subtitle font for a video `video_h` pixels tall. The caller deletes it.
+// Space above and below the text. Dots and tails of Arabic letters reach past the height that Windows
+// reports for a line, so this grows with the letters.
+static int subtitle_pad_y(int px) {
+    return px / 4 + 4;
+}
+
+// Text is laid out this many times larger than it is drawn, for exact letter shapes.
+#define SUB_SCALE 8
+
+// The subtitle font for a video `video_h` pixels tall, SUB_SCALE times larger than `out_px`. The caller
+// deletes it.
 static HFONT create_subtitle_font(int video_h, int *out_px) {
     int px = MulDiv(kw_ctx.sub_size > 0 ? kw_ctx.sub_size : 28, video_h, 720);
     if (px < 12) px = 12;
     *out_px = px;
     return CreateFontW(
-        -px, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -px * SUB_SCALE, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
         kw_ctx.sub_font[0] ? kw_ctx.sub_font : L"Segoe UI"
@@ -41,7 +71,7 @@ static UINT subtitle_draw_flags(void) {
 // Height of the strip that holds the whole text in a video of the given height.
 static int measure_subtitle(int strip_w, int video_h) {
     int px = 0;
-    RECT tr = { 0, 0, strip_w - SUB_PAD_X * 2, 0 };
+    RECT tr = { 0, 0, (strip_w - SUB_PAD_X * 2) * SUB_SCALE, 0 };
     HDC dc = GetDC(NULL);
     HFONT font = create_subtitle_font(video_h, &px);
     HGDIOBJ old = SelectObject(dc, font);
@@ -49,7 +79,76 @@ static int measure_subtitle(int strip_w, int video_h) {
     SelectObject(dc, old);
     DeleteObject(font);
     ReleaseDC(NULL, dc);
-    return tr.bottom + SUB_PAD_Y * 2;
+    return tr.bottom / SUB_SCALE + subtitle_pad_y(px) * 2;
+}
+
+// The outlines of the text laid out in a strip `strip_w` pixels wide. Drawing text directly would cut off
+// the parts of Arabic letters that reach below the line. The caller deletes the path.
+static GpPath *create_subtitle_path(int strip_w, int video_h, int *out_px) {
+    GpPath *path = NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    if (!dc) return NULL;
+    HFONT font = create_subtitle_font(video_h, out_px);
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT tr = { 0, 0, (strip_w - SUB_PAD_X * 2) * SUB_SCALE, 0x100000 };
+    SetBkMode(dc, TRANSPARENT);
+    BeginPath(dc);
+    DrawTextW(dc, kw_ctx.sub_text, -1, &tr, subtitle_draw_flags());
+    EndPath(dc);
+    int count = GetPath(dc, NULL, NULL, 0);
+    if (count > 0) {
+        POINT *from = (POINT *)malloc((size_t)count * sizeof(POINT));
+        GpPointF *to = (GpPointF *)malloc((size_t)count * sizeof(GpPointF));
+        BYTE *types = (BYTE *)malloc((size_t)count);
+        if (from && to && types && GetPath(dc, from, types, count) == count) {
+            float top = (float)subtitle_pad_y(*out_px);
+            for (int i = 0; i < count; i++) {
+                to[i].x = (float)from[i].x / SUB_SCALE + SUB_PAD_X;
+                to[i].y = (float)from[i].y / SUB_SCALE + top;
+                int kind = types[i] & ~PT_CLOSEFIGURE;
+                BYTE close = (types[i] & PT_CLOSEFIGURE) ? 0x80 : 0;
+                // GDI+ numbers a start 0, a line 1, and a curve 3.
+                types[i] = (BYTE)((kind == PT_MOVETO ? 0 : kind == PT_LINETO ? 1 : 3) | close);
+            }
+            GdipCreatePath2(to, types, count, 1, &path);
+        }
+        free(from);
+        free(to);
+        free(types);
+    }
+    SelectObject(dc, old);
+    DeleteObject(font);
+    DeleteDC(dc);
+    return path;
+}
+
+// Draws white text with a black outline.
+static void draw_subtitle(HDC dc, int strip_w, int video_h) {
+    static ULONG_PTR gdiplus = 0;
+    if (!gdiplus) {
+        GpStartupInput input = { 1, NULL, FALSE, FALSE };
+        if (GdiplusStartup(&gdiplus, &input, NULL) != 0) return;
+    }
+    int px = 0;
+    GpPath *path = create_subtitle_path(strip_w, video_h, &px);
+    if (!path) return;
+    GpGraphics *g = NULL;
+    GpPen *pen = NULL;
+    GpBrush *brush = NULL;
+    // The outline grows with the letters. Half of the line lies under them.
+    float outline = (float)px / 16.0f;
+    if (outline < 1.5f) outline = 1.5f;
+    if (GdipCreateFromHDC(dc, &g) == 0 && GdipCreatePen1(0xFF000000, outline * 2.0f, 2, &pen) == 0 &&
+        GdipCreateSolidFill(0xFFFFFFFF, &brush) == 0) {
+        GdipSetSmoothingMode(g, 4);
+        GdipSetPenLineJoin(pen, 2);
+        GdipDrawPath(g, pen, path);
+        GdipFillPath(g, brush, path);
+    }
+    if (brush) GdipDeleteBrush(brush);
+    if (pen) GdipDeletePen(pen);
+    if (g) GdipDeleteGraphics(g);
+    GdipDeletePath(path);
 }
 
 void kw_update_subtitle_overlay_bounds(int force_repaint) {
@@ -126,33 +225,9 @@ static LRESULT CALLBACK kineto_sub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARA
             FillRect(draw_dc, &rc, bg);
             DeleteObject(bg);
             if (kw_ctx.sub_text[0] != L'\0') {
-                SetBkMode(draw_dc, TRANSPARENT);
                 RECT vrc = {0};
                 GetClientRect(kw_ctx.video_hwnd, &vrc);
-                int px = 0;
-                HFONT font = create_subtitle_font(vrc.bottom, &px);
-                UINT flags = subtitle_draw_flags();
-                HFONT old_font = font ? (HFONT)SelectObject(draw_dc, font) : NULL;
-                RECT tr = rc;
-                InflateRect(&tr, -SUB_PAD_X, -SUB_PAD_Y);
-                SetTextColor(draw_dc, RGB(0, 0, 0));
-                const int dx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
-                const int dy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
-                // The outline grows with the letters.
-                int outline = px / 20;
-                if (outline < 1) outline = 1;
-                if (outline > SUB_PAD_Y) outline = SUB_PAD_Y;
-                for (int r = 1; r <= outline; r++) {
-                    for (int i = 0; i < 8; i++) {
-                        RECT sr = tr;
-                        OffsetRect(&sr, dx[i] * r, dy[i] * r);
-                        DrawTextW(draw_dc, kw_ctx.sub_text, -1, &sr, flags);
-                    }
-                }
-                SetTextColor(draw_dc, RGB(255, 255, 255));
-                DrawTextW(draw_dc, kw_ctx.sub_text, -1, &tr, flags);
-                if (old_font) SelectObject(draw_dc, old_font);
-                if (font) DeleteObject(font);
+                draw_subtitle(draw_dc, w, vrc.bottom);
             }
 
             if (mem_dc && bmp) {

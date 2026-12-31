@@ -42,10 +42,10 @@ priv fn finish_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
     s.controls_visible = visible
 }
 
-/// In fullscreen, shows controls only while the pointer is near the top or bottom edge.
+/// In fullscreen, shows controls only while the pointer is near the top or bottom edge, or the side panel is open.
 /// Returns whether visibility changed.
 priv fn update_controls_visible(mut s: PlayerState) -> bool needs { KinetoWinSys } {
-    let visible = !s.fullscreen || KinetoWinSys.poll_cursor_moved() != 0
+    let visible = !s.fullscreen || s.fullscreen_panel || KinetoWinSys.poll_cursor_moved() != 0
     let changed = visible != s.controls_visible
     s.controls_visible = visible
     changed

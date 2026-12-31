@@ -47,6 +47,7 @@ Package {
                 "shell32"
                 "user32"
                 "gdi32"
+                "gdiplus"
                 "uuid"
             ]
         }

@@ -46,7 +46,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed
             apply_msg(mut s, move other)
             settle_fallback(mut s)
-            if s.playlist_open && s.drawer_tab == .Subtitles { ensure_subtitles_listed(mut s) }
+            if panel_shown(s) && s.drawer_tab == .Subtitles { ensure_subtitles_listed(mut s) }
             if s.smear.active && (moved || (restarted && s.smear.companion)) {
                 resync_smear(mut s.smear, s.position_ms)
             }

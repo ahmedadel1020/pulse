@@ -172,11 +172,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .ToggleFullscreen => {
             s.fullscreen = !s.fullscreen
+            s.fullscreen_panel = false
             // Hide menus immediately when entering fullscreen; show them when exiting.
             s.controls_visible = !s.fullscreen
         }
         .TogglePlaylist => {
-            s.playlist_open = !s.playlist_open
+            show_panel(mut s, !panel_shown(s))
         }
         .ToggleSubtitles => {
             s.subtitles_enabled = !s.subtitles_enabled
@@ -213,7 +214,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.status_message = "Accent: ${accent_name(acc)}"
         }
         .SelectTab(tab) => {
-            s.playlist_open = true
+            show_panel(mut s, true)
             s.drawer_tab = tab
         }
         .SetEq(band, db) => {
@@ -242,12 +243,9 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
     }
 }
 
-/// Opens the side panel on `tab`, or closes it when it already shows it. Fullscreen has no panel, so it ends.
+/// Opens the side panel on `tab`, or closes it when it already shows it.
 priv fn toggle_panel_tab(mut s: PlayerState, tab: DrawerTab) {
-    let was_fullscreen = s.fullscreen
-    s.fullscreen = false
-    if was_fullscreen { s.controls_visible = true }
-    s.playlist_open = was_fullscreen || !s.playlist_open || s.drawer_tab != tab
+    show_panel(mut s, !panel_shown(s) || s.drawer_tab != tab)
     s.drawer_tab = tab
 }
 

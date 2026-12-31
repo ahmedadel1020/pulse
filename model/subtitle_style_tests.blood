@@ -41,16 +41,23 @@ test "delay moves subtitles later and earlier" {
     }
 }
 
-test "the subtitles button opens, closes, and leaves fullscreen" {
+test "the subtitles button opens and closes the panel without leaving fullscreen" {
     provide { MediaEngine.Memory } {
         let s = initial_state()
         apply_msg(mut s, Msg.OpenSubtitles)
-        assert s.playlist_open && s.drawer_tab == .Subtitles
+        assert panel_shown(s) && s.drawer_tab == .Subtitles
         apply_msg(mut s, Msg.OpenSubtitles)
-        assert !s.playlist_open
-        s.fullscreen = true
-        s.playlist_open = true
+        assert !panel_shown(s)
+        apply_msg(mut s, Msg.ToggleFullscreen)
         apply_msg(mut s, Msg.OpenSubtitles)
-        assert !s.fullscreen && s.playlist_open && s.drawer_tab == .Subtitles
+        assert s.fullscreen && panel_shown(s)
+        apply_msg(mut s, Msg.OpenSettings)
+        assert s.fullscreen && panel_shown(s) && s.drawer_tab == .Look
+        apply_msg(mut s, Msg.TogglePlaylist)
+        assert s.fullscreen && !panel_shown(s)
+        // The panel of the window is as it was before.
+        apply_msg(mut s, Msg.OpenSubtitles)
+        apply_msg(mut s, Msg.ToggleFullscreen)
+        assert !panel_shown(s)
     }
 }

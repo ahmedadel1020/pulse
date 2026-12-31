@@ -74,9 +74,9 @@ pub struct Chrome {
     pub title_rects: Vec<f32>
 }
 
-/// Width of the open side panel, or 0. Fullscreen never shows it.
-pub fn panel_width(layout: UiLayout, drawer_open: bool, fullscreen: bool) -> f32 {
-    if !drawer_open || fullscreen { return 0.0 }
+/// Width of the open side panel, or 0.
+pub fn panel_width(layout: UiLayout, drawer_open: bool) -> f32 {
+    if !drawer_open { return 0.0 }
     if layout == .Studio { STUDIO_PANEL_W } else { PANEL_W }
 }
 
@@ -84,7 +84,7 @@ pub fn panel_width(layout: UiLayout, drawer_open: bool, fullscreen: bool) -> f32
 /// floating chrome is cut out of it.
 pub fn chrome_layout(input: ChromeInput) -> Chrome {
     let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, w, h } = input
-    let panel = panel_width(layout, drawer_open, fullscreen)
+    let panel = panel_width(layout, drawer_open)
     let c = Chrome {
         left: 0.0, top: 0.0, right: panel, bottom: 0.0, radius: 0.0, subtitle_lift: 18.0
         holes: [], title_h: if fullscreen { 0.0 } else { TITLE_H }, title_rects: []

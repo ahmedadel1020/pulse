@@ -39,6 +39,8 @@ pub struct PlayerState {
     pub fullscreen: bool = false
     pub controls_visible: bool = true
     pub playlist_open: bool = true
+    /// The side panel in fullscreen. Starts closed each time and leaves `playlist_open` alone.
+    pub fullscreen_panel: bool = false
     pub drawer_tab: DrawerTab = .Queue
     pub layout: UiLayout = .Obsidian
     pub accent: AccentColor = .Crimson
@@ -120,6 +122,13 @@ pub fn initial_state() -> PlayerState {
 pub fn current_track(s: PlayerState) -> Option<Track> {
     let .Some(idx) = s.current_index else { return .None }
     s.queue.get_cloned(idx)
+}
+
+/// Whether the side panel is on screen.
+pub fn panel_shown(s: PlayerState) -> bool { if s.fullscreen { s.fullscreen_panel } else { s.playlist_open } }
+
+pub fn show_panel(mut s: PlayerState, show: bool) {
+    if s.fullscreen { s.fullscreen_panel = show } else { s.playlist_open = show }
 }
 
 /// The subtitle lines to show now, with the delay applied.
