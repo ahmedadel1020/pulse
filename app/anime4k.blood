@@ -1,11 +1,11 @@
-/// Applies the Anime4K setting to the open video and tells when it cannot work.
+/// Applies Anime4K and changed colors to the open video, and tells when they cannot work.
 namespace kineto
 
 priv fn sync_native_anime4k(s: PlayerState) needs { KinetoWinSys } {
     KinetoWinSys.set_anime4k(anime4k_code(s.anime4k, s.anime4k_mode), if s.anime4k_high { 1 } else { 0 })
 }
 
-/// Whether the current track shows video that Anime4K may draw.
+/// Whether the current track shows video that Pulse's own renderer may draw.
 priv fn has_open_video(s: PlayerState) -> bool {
     if !s.track_open || (s.smear.active && !s.smear.companion) { return false }
     let .Some(track) = current_track(s) else { return false }
@@ -28,13 +28,27 @@ priv fn reopen_video(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
     if status == .Playing { MediaEngine.play() }
 }
 
-/// Switches the open video over after the setting changed from `was_on`.
-priv fn apply_anime4k(mut s: PlayerState, was_on: bool) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+/// Shows a new Anime4K setting in the open video.
+priv fn apply_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     sync_native_anime4k(s)
     let speed = if s.anime4k_high { "High" } else { "Fast" }
     show_notice(mut s, if s.anime4k { "Anime4K on: ${anime4k_mode_name(s.anime4k_mode)}, $speed" } else { "Anime4K off" })
     s.notice_until_ms = KinetoWinSys.now_ms() + 2500
-    if was_on != s.anime4k && has_open_video(s) { reopen_video(mut s) }
+    use_own_renderer(mut s)
+    check_anime4k_opened(mut s)
+}
+
+/// Lets Pulse draw the open video in place of Windows when its settings now need that.
+priv fn use_own_renderer(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if has_open_video(s) && KinetoWinSys.mf_needs_own_renderer() != 0 { reopen_video(mut s) }
+}
+
+/// Shows new colors in the open video.
+priv fn apply_colors(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    use_own_renderer(mut s)
+    if s.video_adjust != VideoAdjust.neutral() && has_open_video(s) && KinetoWinSys.anime4k_state() == 0 {
+        show_notice(mut s, "Colors cannot be changed in this video")
+    }
 }
 
 /// Call after a file was opened: says so when Anime4K is on but Windows draws this video.
@@ -46,16 +60,17 @@ priv fn check_anime4k_opened(mut s: PlayerState) needs { KinetoWinSys } {
 
 /// Reacts when the graphics card cannot keep up or has failed.
 priv fn watch_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
-    if !s.anime4k || !has_open_video(s) { return }
+    if !has_open_video(s) { return }
     let state = KinetoWinSys.anime4k_state()
-    if state == 2 && !s.anime4k_slow_told {
+    if state == 2 && s.anime4k && !s.anime4k_slow_told {
         s.anime4k_slow_told = true
         show_notice(mut s, if s.anime4k_high { "Anime4K is too slow here. Choose Fast in Color" } else { "Anime4K is too slow for this video" })
     }
     if state == -1 {
+        let was_on = s.anime4k
         s.anime4k = false
         sync_native_anime4k(s)
         reopen_video(mut s)
-        show_notice(mut s, "Anime4K was turned off: the graphics card failed")
+        show_notice(mut s, if was_on { "Anime4K was turned off: the graphics card failed" } else { "Colors were not changed: the graphics card failed" })
     }
 }

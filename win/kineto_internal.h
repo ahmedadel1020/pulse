@@ -54,8 +54,10 @@ typedef struct KinetoWinCtx {
     // See kineto_mf_missing_audio.
     int missing_audio;
     int fullscreen;
-    // The next session draws video as Windows does, whatever the Anime4K setting.
+    // The next session draws video as Windows does, whatever the settings.
     int plain_video;
+    // See kineto_mf_needs_own_renderer.
+    int tried_own_renderer;
     // Points from each host client edge to the video surface, computed by `chrome_layout`.
     int inset_left;
     int inset_top;
@@ -114,9 +116,6 @@ typedef struct KinetoWinCtx {
 
     // Global media key edge tracking (works even when the EVR video window has focus).
     uint8_t prev_key_state[17];
-    float brightness;
-    float contrast;
-    float saturation;
     int hotkeys_init;
 } KinetoWinCtx;
 

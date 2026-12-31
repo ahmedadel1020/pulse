@@ -1,4 +1,5 @@
-// Anime4K: draws the video through neural upscaling shaders instead of the renderer of Windows.
+// Pulse's own video renderer, in place of the one of Windows: for Anime4K, which upscales with neural
+// networks, and for changed colors, because graphics drivers may ignore those in the renderer of Windows.
 //
 // Media Foundation still decodes the file and keeps time. It hands each frame to `on_frame` when it is due,
 // on a thread of its own. The newest one waits in `g.frame` until the render thread, which owns all
@@ -72,7 +73,9 @@ static struct {
     LONGLONG from_time;   // Frames that end before this one lead up to a jump and are not shown.
     int still;            // Show one frame and ignore the rest: a jump while paused.
     int still_done;
+    float adjust[3];      // Brightness, contrast, and saturation.
     int broken;           // Direct3D gave up.
+    int given_up;         // It did, and the settings that need it have not been chosen again.
 
     // Used only by the thread that delivers frames, and before it starts.
     IMFTransform *decoder;
@@ -98,6 +101,7 @@ static struct {
     int name_count;
     struct { const uint32_t *code; ID3D11PixelShader *shader; } shaders[160];
     int shader_count;
+    float drawn_adjust[3];
     int prepared; // Bits of the presets that have been drawn on this device.
 } g;
 
@@ -378,10 +382,16 @@ static int render(const FrameFormat *f, int mode, int high, ID3D11RenderTargetVi
     float luma = f->full_range ? 1.0f : 255.0f / 219.0f;
     float color = f->full_range ? 1.0f : 255.0f / 224.0f;
     int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
+    // As video cards do it: brightness adds up to 100 steps of 8-bit luma.
+    float contrast = g.drawn_adjust[1];
+    float add = (g.drawn_adjust[0] - 1.0f) * 100.0f / 255.0f * luma;
+    float dark = f->full_range ? 0.0f : -16.0f / 219.0f;
+    luma *= contrast;
+    color *= contrast * g.drawn_adjust[2];
     FrameConstants k = {
         { (float)f->width / (float)(cw * 2), (float)f->height / (float)(ch * 2) },
         { 0.25f / (float)cw, 0.0f },
-        { luma, f->full_range ? 0.0f : -16.0f / 219.0f, color, -128.0f / 255.0f * color },
+        { luma, dark * contrast + add, color, -128.0f / 255.0f * color },
         { 2.0f * (1.0f - kr), -2.0f * kb * (1.0f - kb) / kg, -2.0f * kr * (1.0f - kr) / kg, 2.0f * (1.0f - kb) },
         { 0 }, { (float)out_w, (float)out_h },
     };
@@ -478,6 +488,7 @@ static DWORD WINAPI render_main(LPVOID arg) {
         WaitForSingleObject(g.wake, INFINITE);
         EnterCriticalSection(&g.lock);
         int quit = g.quit, mode = g.mode, high = g.high;
+        memcpy(g.drawn_adjust, g.adjust, sizeof(g.adjust));
         int fresh = g.frame_is_new;
         if (fresh) {
             // Swap the buffers, so that the next frame can arrive while this one is drawn.
@@ -507,7 +518,7 @@ static DWORD WINAPI render_main(LPVOID arg) {
             release_device();
             if (++failures == 3) {
                 EnterCriticalSection(&g.lock);
-                g.broken = 1;
+                g.broken = g.given_up = 1;
                 LeaveCriticalSection(&g.lock);
                 break;
             }
@@ -657,8 +668,12 @@ static LRESULT CALLBACK surface_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     }
 }
 
+static int adjusted(void) {
+    return g.adjust[0] != 1.0f || g.adjust[1] != 1.0f || g.adjust[2] != 1.0f;
+}
+
 int kw_a4k_wanted(void) {
-    return g.mode != 0;
+    return g.lock_ready && !g.given_up && (g.mode != 0 || adjusted());
 }
 
 // Creates the sink for a video stream in place of the renderer of Windows, or returns NULL.
@@ -802,6 +817,28 @@ void kw_a4k_end_still(void) {
     LeaveCriticalSection(&g.lock);
 }
 
+static void make_lock(void) {
+    if (g.lock_ready) return;
+    InitializeCriticalSection(&g.lock);
+    g.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g.adjust[0] = g.adjust[1] = g.adjust[2] = 1.0f;
+    g.lock_ready = 1;
+}
+
+// Sets the colors of the picture. Each goes from 0 to 2, and 1 leaves it as it is. They show at once when
+// this renderer draws the open video; see kineto_mf_needs_own_renderer.
+void kineto_set_video_adjust(float brightness, float contrast, float saturation) {
+    make_lock();
+    EnterCriticalSection(&g.lock);
+    g.adjust[0] = brightness;
+    g.adjust[1] = contrast;
+    g.adjust[2] = saturation;
+    if (!adjusted()) g.given_up = 0;
+    LeaveCriticalSection(&g.lock);
+    // Draws a paused picture again.
+    SetEvent(g.wake);
+}
+
 void kw_a4k_shutdown(void) {
     kw_a4k_stop();
     release_device();
@@ -812,15 +849,12 @@ void kw_a4k_resize(int w, int h) {
     if (g.hwnd) SetEvent(g.wake);
 }
 
-// `mode` is 0 for off, or 1 to 3 for the modes A to C. Turning it on or off takes effect in the next file
-// that is opened; other changes show at once.
+// `mode` is 0 for off, or 1 to 3 for the modes A to C. Changes show at once when this renderer draws the
+// open video; see kineto_mf_needs_own_renderer.
 void kineto_set_anime4k(int32_t mode, int32_t high) {
-    if (!g.lock_ready) {
-        InitializeCriticalSection(&g.lock);
-        g.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        g.lock_ready = 1;
-    }
+    make_lock();
     EnterCriticalSection(&g.lock);
+    if (mode > 0) g.given_up = 0;
     g.mode = mode < 0 || mode > 3 ? 0 : mode;
     g.high = high ? 1 : 0;
     g.arrived = g.skipped = 0;
@@ -828,7 +862,7 @@ void kineto_set_anime4k(int32_t mode, int32_t high) {
     SetEvent(g.wake);
 }
 
-// 0 when the open video is drawn without Anime4K, 1 with it, 2 when the graphics card is too slow for it,
+// 0 when Windows draws the open video, 1 when this renderer does, 2 when the graphics card is too slow for it,
 // and -1 when Direct3D has failed.
 int32_t kineto_anime4k_state(void) {
     if (!g.thread) return 0;

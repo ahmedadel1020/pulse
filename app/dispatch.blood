@@ -41,14 +41,15 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         }
         other => {
             let was_fs = s.fullscreen
-            let was_anime4k = s.anime4k
             let sets_anime4k = other is .ToggleAnime4K || other is .SetAnime4KMode(_) || other is .SetAnime4KHigh(_)
+            let sets_colors = other is .SetVideoParam(_, _) || other is .ResetAdjustments
             let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed
             apply_msg(mut s, move other)
             settle_fallback(mut s)
-            if sets_anime4k { apply_anime4k(mut s, was_anime4k) }
+            if sets_anime4k { apply_anime4k(mut s) }
+            if sets_colors { apply_colors(mut s) }
             if panel_shown(s) && s.drawer_tab == .Subtitles { ensure_subtitles_listed(mut s) }
             if s.smear.active && (moved || (restarted && s.smear.companion)) {
                 resync_smear(mut s.smear, s.position_ms)

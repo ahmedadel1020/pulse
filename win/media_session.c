@@ -453,6 +453,7 @@ int32_t kineto_mf_open(
     }
 
     release_session();
+    kw_ctx.tried_own_renderer = kw_a4k_wanted();
 
     int has_video = 0;
     int32_t rc = open_best(wpath, &patch, &has_video);
@@ -636,15 +637,10 @@ void kineto_mf_set_speed(float speed) {
     }
 }
 
-// Store video color adjustment parameters (brightness/contrast/saturation in 0..2).
-// Applied live to the EVR video display when the active pipeline supports ProcAmp.
-void kineto_set_video_adjust(float brightness, float contrast, float saturation) {
-    kw_ctx.brightness = brightness;
-    kw_ctx.contrast = contrast;
-    kw_ctx.saturation = saturation;
-    if (kw_ctx.video_display) {
-        IMFVideoDisplayControl_RepaintVideo(kw_ctx.video_display);
-    }
+// Whether the open video should be opened again, because its settings now need Pulse's own renderer.
+// Not when that was tried and this video does not work with it.
+int32_t kineto_mf_needs_own_renderer(void) {
+    return kw_ctx.has_session && kw_ctx.has_video && kw_a4k_wanted() && !kw_a4k_running() && !kw_ctx.tried_own_renderer;
 }
 
 uint64_t kineto_mf_position_ms(void) {
