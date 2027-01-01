@@ -151,6 +151,8 @@ class Releases(http.server.BaseHTTPRequestHandler):
             "/releases/subs/voice": open(f"{files}/voice.srt").read(),
             "/releases/subs/broken": "<html>",
             "/releases/subs/fr": lines("Ligne en ligne"),
+            "/releases/titles/meta/series/tt7.json": '{"meta":{"id":"tt7","imdbRating":"7.5","genres":["Drama"],"description":"A show about pages.","cast":["Ann Actor"],"director":null}}',
+            "/releases/titles/meta/movie/tt8.json": '{"meta":{"id":"tt8","imdbRating":"8.1","genres":["Action","Drama"],"description":"A film about tests.","cast":["Ann Actor","Bob Player"],"director":["Dee Rector"]}}',
             "/releases/addon/manifest.json": '{"name":"Test add-on","resources":["subtitles"]}',
             "/releases/addon/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"3","lang":"spa","url":"%saddon/es"}]}' % here,
             "/releases/addon/es": lines("Del complemento"),
@@ -1240,6 +1242,13 @@ def show_pages():
     time.sleep(5)
     shot("28-posters")
     check(f"posters come after asking ({subtitle_service[before:]}, {logged('PulsePoster')})", logged("PulsePoster") == ["tt7 Page Show"] and 'text="Posters: on"' in screen())
+    tap("Page Show")
+    time.sleep(3)
+    xml = screen()
+    shot("28-about")
+    check("a show says what it is about", all(f'text="{t}"' in xml for t in ("★ 7.5  ·  Drama", "A show about pages.", "With Ann Actor")) and "Directed by" not in xml)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
 
 
 def film_pages():
@@ -1253,10 +1262,11 @@ def film_pages():
     check("films of the same name are told apart", xml.count('text="Test Film"') == 2 and 'text="2021"' in xml and 'text="1999"' in xml and 'text="Page Show"' not in xml)
     check(f"each has the poster of its year ({logged('PulsePoster')})", sorted(logged("PulsePoster")) == ["tt8 Test Film", "tt9 Test Film"])
     shell("input tap " + find("2021", xml))
-    time.sleep(2)
+    time.sleep(3)
     xml = screen()
     shot("29-film")
     check("a film has its page", all(f'text="{t}"' in xml for t in ("Test Film", "Play", "Mark as watched", "Test.Film.2021.1080p.mkv")) and "Search your" not in xml)
+    check("it says what the film is about", all(f'text="{t}"' in xml for t in ("★ 8.1  ·  Action, Drama", "A film about tests.", "With Ann Actor, Bob Player", "Directed by Dee Rector")))
     shell("input tap " + find("Play", xml))
     time.sleep(4)
     at = to_the_end()

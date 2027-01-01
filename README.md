@@ -79,7 +79,7 @@ Episodes are grouped by show, and films have a page of their own, where you can 
 
 - **Windows:** open **Library** in the side panel. Pulse looks in the folders of the files you have played; **Add a folder** adds others, with the folders inside them. Click the check mark of an episode to change whether it was watched. The start screen shows what you have not finished, too; **×** in the Library takes a file off that list.
 - **Android:** choose **Shows** or **Films** on the main screen. Hold an episode to change whether it was watched, or hold a video under **Continue watching** to take it off the list.
-- **Posters** are off at first. When you turn them on, Pulse sends the names of your shows and films, and nothing else, to Cinemeta, a public service that Pulse does not run. It keeps the posters on your device.
+- **Posters and details** are off at first. When you turn them on, Pulse sends the names of your shows and films, and nothing else, to Cinemeta, a public service that Pulse does not run. The page of a film or show then also says what it is about, how it is rated, and who is in it. Pulse keeps all of that on your device.
 
 Films are found by a year or release words in the name, such as `Dune.2021.mkv`, or because they are at least 40 minutes long. Shows are found by file names such as `Silo.S01E03.mkv`, or by the folder when the file is only named `S01E03`.
 

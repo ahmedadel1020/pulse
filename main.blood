@@ -95,6 +95,7 @@ pub fn main() -> u8 {
                             r.invalidate_all()
                         }
                         if watch_shows(mut s) { r.invalidate_all() }
+                        if watch_details(mut s) { r.invalidate_all() }
                         if watch_posters(mut s) is .Some(loaded) {
                             let (show, rgba) = move loaded
                             let image = ui.ImageId.none()

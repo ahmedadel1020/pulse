@@ -1,0 +1,27 @@
+namespace kineto
+
+test "the details of a title are read" {
+    let text = "{\"meta\":{\"id\":\"tt2\",\"name\":\"Dune\",\"imdbRating\":\"8.0\",\"genres\":[\"Action\",\"Adventure\",\"Drama\",\"Sci-Fi\"],\"description\":\" A desert. \",\"cast\":[\"A B\",\"C D\"],\"director\":[\"E F\"]}}"
+    let .Some(info) = read_title_info(text, "tt2") else { assert false; return }
+    assert info == TitleInfo { id: "tt2", rating: "8.0", genres: "Action, Adventure, Drama", about: "A desert.", cast: "A B, C D", director: "E F" }
+    assert rating_line(info) == "★ 8.0  ·  Action, Adventure, Drama"
+    // Another title, or no answer at all.
+    assert read_title_info(text, "tt3").is_none()
+    assert read_title_info("<html>", "tt2").is_none()
+    assert info_query("tt2", false).ends_with("/meta/movie/tt2.json")
+    assert info_query("tt2", true).ends_with("/meta/series/tt2.json")
+}
+
+test "missing and odd details are left out" {
+    let .Some(info) = read_title_info("{\"meta\":{\"id\":\"tt2\",\"imdbRating\":null,\"genre\":[\"Crime\"],\"description\":5,\"cast\":null,\"director\":\"E F\"}}", "tt2") else { assert false; return }
+    assert info == TitleInfo { id: "tt2", genres: "Crime" }
+    assert rating_line(info) == "Crime"
+    let .Some(none) = read_title_info("{\"meta\":{\"id\":\"tt2\",\"imdbRating\":\"N/A\"}}", "tt2") else { assert false; return }
+    assert says_nothing(none)
+}
+
+test "long descriptions end after a word" {
+    assert shorten("one two three", 20) == "one two three"
+    assert shorten("one two three", 9) == "one two…"
+    assert shorten("ééééé", 3) == "é…"
+}
