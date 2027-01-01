@@ -127,6 +127,14 @@ pub extern service KinetoWinSys {
     /// Starts the downloaded installer, if there is one. Pulse must exit right after this.
     fn update_install(relaunch: i32) -> i32 = "kineto_update_install"
     fn update_open_page() = "kineto_update_open_page"
+    /// Opens an https address in the browser.
+    fn open_page(url: [u8]) = "kineto_open_page"
+    /// Another number whenever something was copied, in any program.
+    fn copied_number() -> u32 = "kineto_copied_number"
+    /// The copied text as UTF-8. Returns its length, 0 when it is no text, and -1 while it cannot be read yet.
+    fn copied_text(mut out_buf: [u8]) -> i32 = "kineto_copied_text"
+    /// Shows the window above those of other programs.
+    fn come_forward() = "kineto_come_forward"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"
 }

@@ -56,6 +56,11 @@ class Store(context: Context) {
             (0 until all.length()).map { all.getJSONObject(it) }.map { SubtitleAddon(it.getString("name"), it.getString("url")) }
         } catch (_: JSONException) { emptyList() }
         set(v) = prefs.edit().putString("subtitle_addons", JSONArray(v.map { JSONObject().put("name", it.name).put("url", it.url) }).toString()).apply()
+    /** The name of the service whose setup page is open in the browser. Android may close Pulse meanwhile. After
+     * half an hour it counts as given up. */
+    var connecting: String
+        get() = if (System.currentTimeMillis() - prefs.getLong("connecting_at", 0) in 0..30 * 60_000L) prefs.getString("connecting", "")!! else ""
+        set(v) = prefs.edit().putString("connecting", v).putLong("connecting_at", System.currentTimeMillis()).apply()
     /** Of the audio track chosen last. Other files start with this language when they have it. */
     var audioLanguage: String
         get() = prefs.getString("audio_language", "")!!

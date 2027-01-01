@@ -89,7 +89,9 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 
 - **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
 - **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
-- **SubSource, SubDL, and others:** set up their Stremio add-on on its own page, copy the link that ends in `manifest.json`, and paste it under **Add SubSource, SubDL, or another add-on**. The link may hold your personal key, so Pulse keeps it only on your device.
+- **SubSource and SubDL:** open **Settings**, and click one under **Online subtitles**. Its setup page opens in your browser. Enter your free key from that service there, and choose your languages. At the end, press **Copy**, and Pulse connects by itself. On Android, **Install** works too.
+- **Other Stremio add-ons for subtitles:** choose **Add another Stremio add-on** in the same place, and paste the link that ends in `manifest.json`.
+- **Your key:** the link holds it, so Pulse keeps the link only on your device and never shows it. Pulse looks at what you copy only while you connect a service, and for half an hour at most.
 - **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent for subtitles. Turn off **Search when a video opens** to search only when you press the button.
 
 ## Features

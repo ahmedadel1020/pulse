@@ -25,6 +25,7 @@ priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             }
         }
     }
+    services_card(mut v, s, inner)
     v.col("set_playback", card_box(mut v, 8.0)) { mut v =>
         card_title(mut v, "Playback")
         v.row("frames", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>

@@ -57,3 +57,19 @@ test "an add-on is known by the address that its page gives" {
     assert read_manifest("{\"name\":\"Films\",\"resources\":[\"stream\"]}") == .None
     assert read_manifest("<html>") == .None
 }
+
+test "a copied link counts only when it is a finished one of the service" {
+    assert copied_addon("https://subsource.strem.top/abc=/manifest.json\n", 0) == .Some("https://subsource.strem.top/abc=")
+    assert copied_addon("stremio://stremio.subdl.com/e1.abc/manifest.json", 1) == .Some("https://stremio.subdl.com/e1.abc")
+    assert copied_addon("https://subsource.strem.top/manifest.json", 0) == .None
+    assert copied_addon("https://subsource.strem.top/abc=/manifest.json", 1) == .None
+    assert copied_addon("https://evil.example/subdl.com/manifest.json", 1) == .None
+    assert copied_addon("https://notsubdl.com/abc/manifest.json", 1) == .None
+    assert copied_addon("https://evil.example?.subdl.com/manifest.json", 1) == .None
+    assert copied_addon("http://stremio.subdl.com/abc/manifest.json", 1) == .None
+    assert copied_addon("my secret key", 0) == .None
+}
+
+test "each site has a setup page of its own" {
+    for i in 0..SUBTITLE_SITES.len() { assert site_of(SUBTITLE_SITES[i].setup) == .Some(i) }
+}

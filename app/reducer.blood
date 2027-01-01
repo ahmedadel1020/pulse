@@ -38,7 +38,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .MatchLine(start) => match_line(mut s, start)
         .SelectAudio(_) => {}
         .PlayPlaylist(_) | .AskLink | .AskPlaylistName | .SubmitEntry => {}
-        .FindOnline | .PickOnline(_) | .PickTitle(_) | .AskSubtitleTitle | .AskAddon => {}
+        .FindOnline | .PickOnline(_) | .PickTitle(_) | .AskSubtitleTitle | .AskAddon | .ConnectSite(_) | .CancelConnect | .PasteAddon => {}
         .CloseEntry => { s.entry = .None }
         .EditEntry(edit) => {
             if std.mem.take(mut s.entry) is .Some(entry) {

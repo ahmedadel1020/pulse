@@ -197,6 +197,7 @@ pub struct PlayerState {
     pub sleep_at_ms: u64 = 0
     pub sleep_left_min: u64 = 0
     /// Pointer over the seek bar, and the time there.
+    pub connecting: Option<Connecting> = .None
     pub seek_hover: Option<SeekHover> = .None
     pub seek_picture: SeekPicture = SeekPicture {}
     pub thumbs: Vec<Thumb> = []
@@ -266,10 +267,20 @@ pub fn close_menu(mut s: PlayerState) {
     show_panel(mut s, back)
 }
 
+/// The user is on the setup page of entry `site` of `SUBTITLE_SITES`, and Pulse waits for the link.
+@derive(Copy)
+pub struct Connecting {
+    pub site: u64
+    /// `copied_number` when it was last looked at.
+    pub copied: u32
+    /// When it counts as given up.
+    pub until_ms: u64
+}
+
 pub const MENU_CLOSE_AFTER_MS: u64 = 5000
 
 pub fn should_close_menu(s: PlayerState, now_ms: u64) -> bool {
-    panel_shown(s) && is_menu_tab(s.drawer_tab) && !(s.drawer_tab == .Subtitles && s.match_from.is_some()) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
+    panel_shown(s) && is_menu_tab(s.drawer_tab) && !(s.drawer_tab == .Subtitles && s.match_from.is_some()) && !(s.drawer_tab == .Look && s.connecting.is_some()) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
 }
 
 /// The subtitle lines to show now, with the delay applied.

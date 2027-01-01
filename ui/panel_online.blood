@@ -17,14 +17,7 @@ priv fn online_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
             online_results(mut v, s, inner)
         }
         switch_row(mut v, "onl_auto", "Search when a video opens", s.online_auto, s.accent, Msg.ToggleOnlineAuto)
-        for i in 0..s.subtitle_addons.len() {
-            let name = s.subtitle_addons[i].name
-            v.row("onl_add_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                put_text(mut v, "name", fit_text(mut v, name, 12.5, ui.FACE_REGULAR, inner - 40.0), INK_SOFT, 12.5)
-                icon_button(mut v, "rm", ICON_REMOVE, "Remove $name", 26.0, 10.0, INK_SOFT, Msg.DropAddon(i))
-            }
-        }
-        chip_button(mut v, "onl_add", "Add SubSource, SubDL, or another add-on…", false, s.accent, inner, Msg.AskAddon)
+        chip_button(mut v, "onl_add", if s.subtitle_addons.len() > 0 { "Change SubSource or SubDL…" } else { "Connect SubSource or SubDL…" }, false, s.accent, inner, Msg.SelectTab(.Look))
         hint(mut v, "onl_privacy", "Sends only the title, and not for your own short videos.")
     }
 }

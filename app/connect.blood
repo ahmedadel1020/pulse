@@ -1,0 +1,45 @@
+/// Connects SubSource and SubDL: the user sets one up in the browser, and Pulse takes the link that they copy there.
+namespace kineto
+
+const CONNECT_FOR_MS: u64 = 1800000
+
+priv fn connect_site(mut s: PlayerState, site: u64) needs { KinetoWinSys } {
+    if site >= SUBTITLE_SITES.len() { return }
+    s.connecting = .Some(Connecting { site, copied: KinetoWinSys.copied_number(), until_ms: KinetoWinSys.now_ms() + CONNECT_FOR_MS })
+    let page = std.bytes.of_str(SUBTITLE_SITES[site].setup)
+    KinetoWinSys.open_page(page.view_of())
+}
+
+/// What was copied last, or nothing when it is no text. Nothing at all while another program uses it.
+priv fn copied_text() -> Option<str> needs { KinetoWinSys } {
+    let buf: Vec<u8> = Vec.filled(16384, 0u8)
+    let n = KinetoWinSys.copied_text(mut buf.items.slice_mut(0, 16384))
+    if n < 0 { return .None }
+    .Some(std.text.from_utf8(buf.slice(0, n.to_u64())) catch { _ => "" })
+}
+
+/// Looks at what is copied only while the user sets up a service, and keeps only the link of that service.
+priv fn watch_connect(mut s: PlayerState) -> bool needs { KinetoWinSys } {
+    let .Some(c) = s.connecting else { return false }
+    if KinetoWinSys.now_ms() > c.until_ms {
+        s.connecting = .None
+        return true
+    }
+    let number = KinetoWinSys.copied_number()
+    if number == c.copied || s.online.step != .Idle { return false }
+    let .Some(text) = copied_text() else { return false }
+    s.connecting = .Some(Connecting { site: c.site, copied: number, until_ms: c.until_ms })
+    let .Some(url) = copied_addon(text, c.site) else { return false }
+    add_addon(mut s, url)
+    KinetoWinSys.come_forward()
+    true
+}
+
+/// The button, for when Pulse did not notice the link.
+priv fn paste_addon(mut s: PlayerState) needs { KinetoWinSys } {
+    if clean_addon(copied_text() ?? "") is .Some(url) {
+        add_addon(mut s, url)
+        return
+    }
+    ask(mut s, .Addon)
+}

@@ -58,6 +58,7 @@ pub fn main() -> u8 {
                         if open_dropped(mut s) { r.invalidate_all() }
                         if watch_update(mut s) { r.invalidate_all() }
                         if watch_link(mut s) { r.invalidate_all() }
+                        if watch_connect(mut s) { r.invalidate_all() }
                         if watch_online(mut s) { r.invalidate_all() }
                         if watch_next_up(mut s) { r.invalidate_all() }
                         if watch_sleep(mut s) { r.invalidate_all() }

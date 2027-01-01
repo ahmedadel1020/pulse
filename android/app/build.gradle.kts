@@ -20,6 +20,7 @@ android {
         buildConfigField("String", "RELEASES", "\"https://github.com/ahmedadel1020/pulse/releases\"")
         buildConfigField("String", "TITLES", "\"https://v3-cinemeta.strem.io\"")
         buildConfigField("String", "SUBTITLES", "\"https://opensubtitles-v3.strem.io\"")
+        buildConfigField("String", "SUBSOURCE", "\"https://subsource.strem.top/configure\"")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
@@ -43,6 +44,7 @@ android {
                 buildConfigField("String", "RELEASES", "\"$it\"")
                 buildConfigField("String", "TITLES", "\"$it/titles\"")
                 buildConfigField("String", "SUBTITLES", "\"$it/subs\"")
+                buildConfigField("String", "SUBSOURCE", "\"$it/setup\"")
             }
         }
     }

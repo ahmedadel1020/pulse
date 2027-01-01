@@ -3,6 +3,7 @@ package io.github.ahmedadel1020.pulse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +88,18 @@ class OnlineSubtitlesTest {
         assertEquals("SubDL", readManifest("""{"name":"SubDL","resources":[{"name":"subtitles","types":["movie"]}]}"""))
         assertNull(readManifest("""{"name":"Films","resources":["stream"]}"""))
         assertNull(readManifest("<html>"))
+    }
+
+    @Test fun aCopiedLinkCountsOnlyWhenItIsAFinishedOneOfTheService() {
+        val subdl = SUBTITLE_SITES[1]
+        assertEquals("https://stremio.subdl.com/e1.abc", copiedAddon("stremio://stremio.subdl.com/e1.abc/manifest.json\n", subdl))
+        assertEquals("https://stremio.subdl.com/e1.abc", copiedAddon("https://stremio.subdl.com/e1.abc/manifest.json", subdl))
+        for (other in listOf("https://stremio.subdl.com/manifest.json", "https://evil.example/subdl.com/manifest.json", "https://notsubdl.com/abc/manifest.json",
+            "https://evil.example?.subdl.com/manifest.json", "http://stremio.subdl.com/abc/manifest.json", "my secret key", "")) assertNull(other, copiedAddon(other, subdl))
+        val site = SUBTITLE_SITES[0]
+        val scheme = site.setup.substringBefore("://")
+        assertEquals("$scheme://${site.host}/a/b", copiedAddon("stremio://${site.host}/a/b/manifest.json", site))
+        assertNull(copiedAddon("$scheme://${site.host}/a/b/manifest.json", subdl))
+        for (each in SUBTITLE_SITES) assertSame(each, siteOf(each.setup))
     }
 }

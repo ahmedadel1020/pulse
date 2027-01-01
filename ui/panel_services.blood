@@ -1,0 +1,62 @@
+/// The card that connects SubSource and SubDL, in the settings tab.
+namespace kineto
+
+priv fn services_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
+    v.col("set_services", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Online subtitles")
+        hint(mut v, "srv_about", "OpenSubtitles works without an account. Connect one of these to find more.")
+        v.row("srv_tiles", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..SUBTITLE_SITES.len() { service_tile(mut v, s, i, (inner - 8.0) / 2.0) }
+        }
+        if s.connecting is .Some(c) { connect_steps(mut v, s, SUBTITLE_SITES[c.site].name, c.site, inner) }
+        for i in 0..s.subtitle_addons.len() {
+            let name = s.subtitle_addons[i].name
+            v.row("srv_add_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                put_text(mut v, "name", fit_text(mut v, name, 12.5, ui.FACE_REGULAR, inner - 40.0), INK_SOFT, 12.5)
+                icon_button(mut v, "rm", ICON_REMOVE, "Remove $name", 26.0, 10.0, INK_SOFT, Msg.DropAddon(i))
+            }
+        }
+        if s.connecting.is_none() { text_button(mut v, "srv_other", "Add another Stremio add-on…", s.accent, inner, Msg.AskAddon) }
+    }
+}
+
+priv fn is_connected(s: PlayerState, site: u64) -> bool {
+    for a in s.subtitle_addons { if site_of(a.url) == .Some(site) { return true } }
+    false
+}
+
+priv fn service_tile(mut v: ui.View<Msg>, s: PlayerState, site: u64, w: f32) {
+    let name = SUBTITLE_SITES[site].name
+    let waiting = false
+    if s.connecting is .Some(c) { waiting = c.site == site }
+    let connected = is_connected(s, site)
+    let tile = v.style(ui.Style {
+        bg: .Some(rgb(CONTROL))
+        hover_bg: .Some(rgb(CONTROL_HOVER))
+        border_w: 1.5
+        border: .Some(if waiting { rgb(accent_hex(s.accent)) } else { rgb(CONTROL) })
+        radius: 10.0
+    })
+    v.col("srv_$site", ui.Box { style: tile, w: .Fixed { pt: w }, h: .Fixed { pt: 104.0 }, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(Msg.ConnectSite(site))
+        v.describe_label(if connected { "$name, connected. Change its settings" } else { "Connect $name" })
+        let badge = v.style(ui.Style { bg: .Some(rgb(SUBTITLE_SITES[site].color)), radius: 9.0 })
+        v.col("badge", ui.Box { style: badge, w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            put_text(mut v, "letters", SUBTITLE_SITES[site].badge, 0xffffffu32, 14.0, ui.FACE_SEMIBOLD)
+        }
+        put_text(mut v, "name", name, INK, 12.5, ui.FACE_MEDIUM)
+        put_text(mut v, "state", if waiting { "Waiting for the link" } else if connected { "Connected" } else { "Connect" }, if connected && !waiting { 0x4ade80u32 } else { INK_MUTED }, 11.0)
+    }
+}
+
+priv fn connect_steps(mut v: ui.View<Msg>, s: PlayerState, name: str, site: u64, inner: f32) {
+    hint(mut v, "srv_step1", "1. On the page in your browser, enter your free key from $name and choose your languages.")
+    hint(mut v, "srv_step2", "2. At the end, press Copy there. Pulse takes the link and comes back by itself.")
+    if s.online.step == .Addon { hint(mut v, "srv_busy", "Checking the link…") }
+    v.row("srv_do", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        chip_button(mut v, "srv_paste", "Paste link", true, s.accent, (inner - 8.0) / 2.0, Msg.PasteAddon)
+        chip_button(mut v, "srv_again", "Open page again", false, s.accent, (inner - 8.0) / 2.0, Msg.ConnectSite(site))
+    }
+    text_button(mut v, "srv_cancel", "Cancel", s.accent, inner, Msg.CancelConnect)
+}

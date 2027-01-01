@@ -295,6 +295,8 @@ priv fn add_addon(mut s: PlayerState, url: str) needs { KinetoWinSys } {
 priv fn on_manifest(mut s: PlayerState, answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
     s.online.step = .Idle
     let url = std.mem.take(mut s.online.addon)
+    // The user comes back from the browser, and should see what became of it.
+    s.panel_touched_ms = KinetoWinSys.now_ms()
     let .Some(text) = answer else {
         show_notice(mut s, "The add-on did not answer. Check its link")
         return
@@ -303,16 +305,21 @@ priv fn on_manifest(mut s: PlayerState, answer: Option<str>) needs { KinetoWinSy
         show_notice(mut s, "This link is not an add-on for subtitles")
         return
     }
+    let site = site_of(url)
+    let shown = name.clone()
+    if site is .Some(i) {
+        shown = SUBTITLE_SITES[i].name.clone()
+        if s.connecting is .Some(c) { if c.site == i { s.connecting = .None } }
+    }
+    show_notice(mut s, "$shown is connected")
     for i in 0..s.subtitle_addons.len() {
         // New settings or a new key for the same one.
-        if s.subtitle_addons[i].name == name {
-            s.subtitle_addons[i].url = url.clone()
-            show_notice(mut s, "Updated $name")
+        if s.subtitle_addons[i].name == name || (site.is_some() && site_of(s.subtitle_addons[i].url) == site) {
+            s.subtitle_addons[i] = SubtitleAddon { name, url }
             persist_state_native(s)
             return
         }
     }
-    show_notice(mut s, "Added $name")
     s.subtitle_addons.push(SubtitleAddon { name, url })
     persist_state_native(s)
 }

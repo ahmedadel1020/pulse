@@ -6,6 +6,8 @@ import android.annotation.TargetApi
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -205,8 +207,10 @@ class MainActivity : Activity() {
     private var wasSmall = false
     /** Subtitles were chosen for the open file, by the user or by [chooseSubtitles]. */
     private var subtitlesChosen = false
+    /** The copied link that was tried last, so that one that fails is not tried again and again. */
+    private var triedAddon = ""
     private val online: OnlineSearch by lazy {
-        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() }, ::tell, ::showOnline)
+        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::showOnline)
     }
     /** Subtitles from the internet that show instead of those in the file. */
     private var onlineShown: OnlineSubtitle? = null
@@ -312,10 +316,13 @@ class MainActivity : Activity() {
         styleSubtitles()
         sizePicture()
         contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, newVideos)
-        if (!openFrom(intent)) {
+        val addon = intent?.scheme == "stremio"
+        if (addon || !openFrom(intent)) {
             restoreLast()
             showHome(true)
         }
+        // Otherwise Android starts Pulse again with what it was started with before.
+        if (addon && state == null) takeAddon(intent)
         Updater.onChange = ::showUpdate
         if (store.autoUpdate) Updater.check(this, byUser = false)
     }
@@ -323,7 +330,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         lock(false)
-        openFrom(intent)
+        if (!takeAddon(intent)) openFrom(intent)
     }
 
     override fun onStart() {
@@ -2009,7 +2016,7 @@ class MainActivity : Activity() {
     private fun closeLater() {
         ui.removeCallbacks(closePanel)
         // The line that the user waits for may be a while away.
-        if (matchFrom == null) ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
+        if (matchFrom == null && !(shownPanel == Panel.SETTINGS && store.connecting.isNotEmpty())) ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
     }
 
     private fun sizePanel() {
@@ -2194,12 +2201,7 @@ class MainActivity : Activity() {
             store.onlineAuto = !store.onlineAuto
             fillPanel()
         }
-        for (addon in store.subtitleAddons) panelBody.addView(row().apply {
-            addView(text(addon.name, 14f, INK).apply { gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, LinearLayout.LayoutParams(0, dp(40), 1f))
-            addView(chip("✕", false) { store.subtitleAddons = store.subtitleAddons.filter { it.name != addon.name }; fillPanel() }
-                .apply { contentDescription = "Remove ${addon.name}" }, LinearLayout.LayoutParams(dp(44), dp(40)))
-        }, line(40, 6))
-        choice("Add SubSource, SubDL, or another", false) { askAddon() }
+        choice(if (store.subtitleAddons.isEmpty()) "Connect SubSource or SubDL" else "Change SubSource or SubDL", false) { showPanel(Panel.SETTINGS) }
         panelBody.addView(text("Sends only the title, and not for your own short videos", 12f, MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
     }
 
@@ -2230,6 +2232,103 @@ class MainActivity : Activity() {
             findOnline(if (guess.episode == 0) guess.copy(season = old.season, episode = old.episode) else guess)
             null
         }
+    }
+
+    private fun fillServices() {
+        heading("Online subtitles")
+        val waiting = SUBTITLE_SITES.firstOrNull { it.name == store.connecting }
+        panelBody.addView(row().apply {
+            for (site in SUBTITLE_SITES) addView(serviceTile(site, site === waiting), LinearLayout.LayoutParams(0, dp(108), 1f).apply { marginEnd = dp(6) })
+        })
+        fun say(words: String) = panelBody.addView(text(words, 12f, MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (waiting == null) say("OpenSubtitles works without an account. Connect one of these to find more.") else {
+            say("1. On the page in your browser, enter your free key from ${waiting.name} and choose your languages.")
+            say("2. At the end, press Install there and choose Pulse. Or press Copy, and come back here.")
+            panelBody.addView(row().apply {
+                addView(chip("Paste link", true) { pasteAddon() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+                addView(chip("Cancel", false) { store.connecting = ""; fillPanel(); closeLater() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            }, line(40, 8))
+        }
+        for (addon in store.subtitleAddons) panelBody.addView(row().apply {
+            addView(text(addon.name, 14f, INK).apply { gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(chip("✕", false) { store.subtitleAddons = store.subtitleAddons.filter { it.name != addon.name }; fillPanel() }
+                .apply { contentDescription = "Remove ${addon.name}" }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }, line(40, 6))
+        if (waiting == null) choice("Add another Stremio add-on", false) { askAddon() }
+    }
+
+    private fun serviceTile(site: SubtitleSite, waiting: Boolean) = column().apply {
+        val connected = store.subtitleAddons.any { siteOf(it.url) === site }
+        gravity = Gravity.CENTER
+        background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), round(0xFF161618.toInt(), 11).apply { setStroke(dp(if (waiting) 2 else 1), if (waiting) accent else 0xFF2A2A2E.toInt()) }, null)
+        contentDescription = if (connected) "${site.name}, connected" else "Connect ${site.name}"
+        addView(text(site.badge, 15f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            background = round(site.color, 10)
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        addView(text(site.name, 14f, INK).apply { setPadding(0, dp(6), 0, 0) })
+        addView(text(if (waiting) "Waiting for the link" else if (connected) "Connected" else "Connect", 12f, if (connected && !waiting) 0xFF4ADE80.toInt() else MUTED))
+        setOnClickListener { connect(site) }
+    }
+
+    /** Opens the setup page. The link comes back through [takeAddon] or [takeCopiedAddon]. */
+    private fun connect(site: SubtitleSite) {
+        store.connecting = site.name
+        away = true
+        prepareSmall()
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site.setup)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            store.connecting = ""
+            tell("There is no browser to open ${site.name} with")
+        }
+        fillPanel()
+    }
+
+    /** The Install button of a setup page brings its link here. Any page can do that, so others are asked about. */
+    private fun takeAddon(intent: Intent?): Boolean {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW && it.scheme == "stremio" }?.dataString ?: return false
+        val site = SUBTITLE_SITES.firstOrNull { it.name == store.connecting }
+        val expected = site?.let { copiedAddon(link, it) }
+        val url = expected ?: cleanAddon(link)
+        if (expected != null) {
+            showPanel(Panel.SETTINGS)
+            online.addAddon(expected)
+        } else if (url == null) tell("Pulse takes only add-ons for subtitles") else {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Add this add-on for subtitles?")
+                .setMessage("It comes from ${Uri.parse(url).host}. Pulse will send it the titles that you search subtitles for.")
+                .setPositiveButton("Add") { _, _ -> online.addAddon(url) }.setNegativeButton("Cancel", null).show()
+        }
+        return true
+    }
+
+    private fun copiedText(): String {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        if (clipboard.primaryClipDescription?.hasMimeType("text/*") != true) return ""
+        return clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+    }
+
+    /** Looks at what was copied only while the user sets up a service, and keeps only the link of that service. */
+    private fun takeCopiedAddon() {
+        val site = SUBTITLE_SITES.firstOrNull { it.name == store.connecting } ?: return
+        val url = copiedAddon(copiedText(), site) ?: return
+        if (url == triedAddon) return
+        triedAddon = url
+        showPanel(Panel.SETTINGS)
+        online.addAddon(url)
+    }
+
+    private fun pasteAddon() {
+        val typed = copiedText()
+        val url = SUBTITLE_SITES.firstOrNull { it.name == store.connecting }?.let { copiedAddon(typed, it) } ?: cleanAddon(typed)
+        if (url != null) online.addAddon(url) else askAddon()
+    }
+
+    /** Android hands over what was copied only to the app that is in front. */
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (focused) takeCopiedAddon()
     }
 
     private fun askAddon() = ask("Add a Stremio add-on", "https://…/manifest.json", "", "Add") { typed ->
@@ -2427,6 +2526,7 @@ class MainActivity : Activity() {
             fillPanel()
         }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
         panelBody.addView(row)
+        fillServices()
         heading("Picture size")
         oneOf(PictureSize.entries.map { it.label }, store.pictureSize.ordinal) { choosePicture(PictureSize.entries[it]) }
         panelBody.addView(chip("Save this picture", false) { savePicture() }, line(40, 8))

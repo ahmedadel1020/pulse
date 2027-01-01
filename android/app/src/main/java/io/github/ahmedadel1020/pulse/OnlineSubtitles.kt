@@ -50,6 +50,27 @@ fun cleanAddon(typed: String): String? {
     return link.substringBefore("/manifest.json", "").ifEmpty { null }
 }
 
+/** A service that gives a link of their own to each user, on its page [setup]. [badge] stands for its picture. */
+class SubtitleSite(val name: String, val badge: String, val color: Int, val setup: String, val host: String)
+
+val SUBTITLE_SITES = listOf(
+    SubtitleSite("SubSource", "SS", 0xFF1F7AE0.toInt(), BuildConfig.SUBSOURCE, hostOf(BuildConfig.SUBSOURCE)),
+    SubtitleSite("SubDL", "DL", 0xFF5B45E0.toInt(), "https://stremio.subdl.com/configure", "subdl.com"),
+)
+
+private fun hostOf(url: String) = url.substringAfter("://", "").takeWhile { it !in "/?#" }
+
+/** The entry of [SUBTITLE_SITES] that an address belongs to. */
+fun siteOf(url: String) = hostOf(url).let { host -> SUBTITLE_SITES.firstOrNull { host == it.host || host.endsWith(".${it.host}") } }
+
+/** The address of the add-on in a text that was copied, if it is a finished link of [site]. */
+fun copiedAddon(text: String, site: SubtitleSite): String? {
+    val scheme = site.setup.substringBefore("://") + "://"
+    val url = cleanAddon(text.trim().replace(Regex("^stremio://"), scheme)) ?: return null
+    // Without the user's settings in it, the service does not answer.
+    return url.takeIf { it.startsWith(scheme) && siteOf(it) === site && '/' in it.removePrefix(scheme) }
+}
+
 /** The name of an add-on from its manifest, or null when it has no subtitles. */
 fun readManifest(text: String): String? = try {
     val doc = JSONObject(text)
@@ -233,16 +254,18 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
     }
 
     fun addAddon(url: String) {
+        val site = siteOf(url)
         thread(isDaemon = true) {
             val answer = fetch("$url/manifest.json")
             main.post {
                 val name = answer?.let { readManifest(it.decodeToString()) }
                 if (name != null) {
                     // The same one again has new settings or a new key.
-                    store.subtitleAddons = store.subtitleAddons.filter { it.name != name } + SubtitleAddon(name, url)
-                    changed()
+                    store.subtitleAddons = store.subtitleAddons.filter { it.name != name && (site == null || siteOf(it.url) !== site) } + SubtitleAddon(name, url)
+                    if (site?.name == store.connecting) store.connecting = ""
                 }
-                tell(if (name != null) "Added $name" else if (answer == null) "The add-on did not answer. Check its link" else "This link is not an add-on for subtitles")
+                changed()
+                tell(if (name != null) "${site?.name ?: name} is connected" else if (answer == null) "The add-on did not answer. Check its link" else "This link is not an add-on for subtitles")
             }
         }
     }

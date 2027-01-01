@@ -82,6 +82,11 @@ pub enum Msg {
     /// Open the box for the title of the video, or for the link of an add-on.
     AskSubtitleTitle
     AskAddon
+    /// Open the setup page of an entry of `SUBTITLE_SITES`, and wait for its link.
+    ConnectSite(u64)
+    CancelConnect
+    /// Add the add-on whose link was copied, or ask for it.
+    PasteAddon
     /// The card that says which episode starts soon.
     PlayNextUp
     CancelNextUp

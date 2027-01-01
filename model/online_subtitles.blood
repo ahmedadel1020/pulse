@@ -15,6 +15,21 @@ pub const LANGUAGES: Vec<str> = [
     "Serbian", "Indonesian", "Malay", "Thai", "Vietnamese"
 ]
 
+/// A service that gives a link of their own to each user, on its setup page.
+pub struct SubtitleSite {
+    pub name: str
+    /// Stands for its picture.
+    pub badge: str
+    pub color: u32
+    pub setup: str
+    pub host: str
+}
+
+pub const SUBTITLE_SITES: Vec<SubtitleSite> = [
+    SubtitleSite { name: "SubSource", badge: "SS", color: 0x1f7ae0u32, setup: "https://subsource.strem.top/configure", host: "subsource.strem.top" }
+    SubtitleSite { name: "SubDL", badge: "DL", color: 0x5b45e0u32, setup: "https://stremio.subdl.com/configure", host: "subdl.com" }
+]
+
 /// A Stremio add-on that the user added. The address may hold a personal key, so it is never shown.
 @derive(Eq, Show, std.Json)
 pub struct SubtitleAddon {
@@ -147,6 +162,28 @@ pub fn clean_addon(typed: str) -> Option<str> {
     let end = link.find("/manifest.json") ?? 0
     if end == 0 { return .None }
     .Some(link[0..end].clone())
+}
+
+/// The entry of `SUBTITLE_SITES` that an address belongs to.
+pub fn site_of(url: str) -> Option<u64> {
+    let start = (url.find("://") ?? 0) + 3
+    let end = start
+    while end < url.len() && url.byte(end) != 47u8 && url.byte(end) != 63u8 && url.byte(end) != 35u8 { end += 1 }
+    if end <= start { return .None }
+    let host = url[start..end].clone()
+    for i in 0..SUBTITLE_SITES.len() {
+        if host == SUBTITLE_SITES[i].host || host.ends_with(".${SUBTITLE_SITES[i].host}") { return .Some(i) }
+    }
+    .None
+}
+
+/// The address of the add-on in a text that was copied, if it is a finished link of `site`. Other texts are
+/// none of Pulse's business.
+pub fn copied_addon(text: str, site: u64) -> Option<str> {
+    let .Some(url) = clean_addon(text) else { return .None }
+    if !url.starts_with("https://") || site_of(url) != .Some(site) { return .None }
+    // Without the user's settings in it, the service does not answer.
+    if url[8..url.len()].contains("/") { .Some(url) } else { .None }
 }
 
 /// The name of an add-on from its manifest, or nothing when it has no subtitles.
