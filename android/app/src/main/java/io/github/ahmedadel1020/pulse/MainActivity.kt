@@ -940,12 +940,16 @@ class MainActivity : Activity() {
             setText(value)
             selectAll()
         }
+        // Android's own way to show an error covers the buttons.
+        val wrong = text("", 13f, 0xFFF59E0B.toInt()).apply { visibility = View.GONE; setPadding(dp(4), dp(4), dp(4), 0) }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
-            .setView(FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field) })
+            .setView(column().apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field); addView(wrong) })
             .setPositiveButton(yes, null).setNegativeButton("Cancel", null).create()
         fun done() {
             val problem = act(field.text.toString())
-            if (problem == null) dialog.dismiss() else field.error = problem
+            if (problem == null) return dialog.dismiss()
+            wrong.text = problem
+            wrong.visibility = View.VISIBLE
         }
         field.setOnEditorActionListener { _, _, _ -> done(); true }
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
