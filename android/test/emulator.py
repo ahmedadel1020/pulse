@@ -444,6 +444,9 @@ time.sleep(1)
 xml = screen()
 shot("13-subtitle-colors")
 check("a background color shows at once", "Background strength: 60%" in xml)
+# Below the edge of the screen or under Android's own buttons.
+shell("input swipe 800 1700 800 1000 300; sleep 0.5")
+xml = screen()
 bar = re.search(r'content-desc="Background strength"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
 if bar:
     left, top, right, bottom = map(int, bar.groups())
