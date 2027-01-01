@@ -56,9 +56,10 @@ def tap(label):
 
 def pause():
     """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
-    for attempt in range(6):
-        # When the controls were up, the first tap hid them and the second brought them back. Then one will do.
-        shell(("input tap 300 900; sleep 0.7; " if attempt % 2 == 0 else "") + "input tap " + play)
+    for attempt in range(5):
+        if attempt:
+            time.sleep(4)  # Until the controls are hidden again, so that the first tap shows them.
+        shell("input tap 300 900; sleep 0.7; input tap " + play)
         time.sleep(1)
         xml = screen()
         if 'content-desc="Play"' in xml:
@@ -529,6 +530,7 @@ def repeated_part():
     tap("Play")
     time.sleep(17)
     jumps = [int(j.split()[1]) / 1000 for j in logged("PulseLoop")]
+    check(f"the controls stay hidden meanwhile ({len(jumps)} jumps)", 'content-desc="Pause"' not in screen())
     for _ in range(4):
         pause()
         places.append(seconds())

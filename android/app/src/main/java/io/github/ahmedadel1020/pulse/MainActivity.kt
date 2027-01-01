@@ -67,6 +67,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -136,7 +137,7 @@ class MainActivity : Activity() {
     private var jumpedAt = 0L
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
-    private val hide = Runnable { if (player.isPlaying && shownPanel == null) showControls(false) }
+    private val hide = Runnable { if (runs() && shownPanel == null) showControls(false) }
     private val closePanel = Runnable { showPanel(null) }
     private val hideUnlock = Runnable { unlock.visibility = View.GONE }
     private val hideNotice = Runnable { notice.visibility = View.GONE }
@@ -208,7 +209,7 @@ class MainActivity : Activity() {
         } else player.pause()
         savePosition()
         // Installing closes Pulse, so it waits until the user has left.
-        if (store.autoUpdate && !away && !player.isPlaying && !isChangingConfigurations && Build.VERSION.SDK_INT >= 31) Updater.install(this)
+        if (store.autoUpdate && !away && !runs() && !isChangingConfigurations && Build.VERSION.SDK_INT >= 31) Updater.install(this)
     }
 
     override fun onDestroy() {
@@ -238,7 +239,7 @@ class MainActivity : Activity() {
     private fun canBeSmall() = Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     /** Call when Pulse is no longer visible. */
-    private fun goesOnWithoutPicture() = player.isPlaying && !away && !wasSmall && when (store.whenLeaving) {
+    private fun goesOnWithoutPicture() = runs() && !away && !wasSmall && when (store.whenLeaving) {
         WhenLeaving.SOUND -> true
         WhenLeaving.SMALL -> !hasVideo() || !canBeSmall()
         WhenLeaving.PAUSE -> false
@@ -260,7 +261,7 @@ class MainActivity : Activity() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !show).build()
     }
 
-    private fun wantsSmall() = store.whenLeaving == WhenLeaving.SMALL && player.isPlaying && hasVideo() && !away && canBeSmall()
+    private fun wantsSmall() = store.whenLeaving == WhenLeaving.SMALL && runs() && hasVideo() && !away && canBeSmall()
 
     /** Tells Android 12 and later in advance whether leaving leads to the small window. */
     private fun prepareSmall() {
@@ -501,12 +502,11 @@ class MainActivity : Activity() {
     }
 
     private val events = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(now: Boolean, reason: Int) = showRunning()
+
+        override fun onPlaybackSuppressionReasonChanged(reason: Int) = showRunning()
+
         override fun onIsPlayingChanged(playing: Boolean) {
-            playButton.setImageResource(if (playing) R.drawable.pause else R.drawable.play)
-            playButton.contentDescription = if (playing) "Pause" else "Play"
-            video.keepScreenOn = playing
-            ui.removeCallbacks(hide)
-            if (playing) ui.postDelayed(hide, HIDE_AFTER_MS) else showControls(true)
             if (playing) PulseService.start(this@MainActivity, player)
             prepareSmall()
         }
@@ -528,6 +528,7 @@ class MainActivity : Activity() {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            showRunning()
             val from = loopFrom
             if (state != Player.STATE_ENDED) return
             if (loopTo != null && from != null) loopBack(from) else closeAtEnd()
@@ -588,7 +589,7 @@ class MainActivity : Activity() {
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (player.currentMediaItem == null) return true
-                if (player.isPlaying) { player.pause(); tell("Paused") } else { resumePlaying(); tell("Playing") }
+                if (runs()) { player.pause(); tell("Paused") } else { resumePlaying(); tell("Playing") }
                 return true
             }
             override fun onScroll(from: MotionEvent?, to: MotionEvent, dx: Float, dy: Float): Boolean {
@@ -688,7 +689,7 @@ class MainActivity : Activity() {
             })
         }
         clock = text("", 13f, INK)
-        playButton = icon(R.drawable.play, "Play") { if (player.isPlaying) player.pause() else resumePlaying() }
+        playButton = icon(R.drawable.play, "Play") { if (runs()) player.pause() else resumePlaying() }
         val bottom = column().apply {
             background = shade(GradientDrawable.Orientation.BOTTOM_TOP)
             setPadding(dp(8), dp(20), dp(8), dp(8))
@@ -754,6 +755,22 @@ class MainActivity : Activity() {
             panelBody.setPadding(dp(18), dp(18) + edge[1], dp(18) + edge[2], dp(18) + edge[3])
             insets
         }
+    }
+
+    /** Whether it plays as far as the user is concerned: also while it loads, as after each jump. */
+    private fun runs() = !Util.shouldShowPlayButton(player)
+
+    private var shownRunning = false
+
+    private fun showRunning() {
+        val runs = runs()
+        if (runs == shownRunning) return
+        shownRunning = runs
+        playButton.setImageResource(if (runs) R.drawable.pause else R.drawable.play)
+        playButton.contentDescription = if (runs) "Pause" else "Play"
+        video.keepScreenOn = runs
+        prepareSmall()
+        showControls(true)
     }
 
     private fun resumePlaying() {
@@ -931,7 +948,7 @@ class MainActivity : Activity() {
         val show = wanted && !locked && !small
         controls.visibility = if (show) View.VISIBLE else View.GONE
         ui.removeCallbacks(hide)
-        if (show && player.isPlaying) ui.postDelayed(hide, HIDE_AFTER_MS)
+        if (show && runs()) ui.postDelayed(hide, HIDE_AFTER_MS)
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.apply {
