@@ -56,8 +56,9 @@ def tap(label):
 
 def pause():
     """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
-    for _ in range(5):
-        shell("input tap 300 900; sleep 0.7; input tap " + play)
+    for attempt in range(6):
+        # When the controls were up, the first tap hid them and the second brought them back. Then one will do.
+        shell(("input tap 300 900; sleep 0.7; " if attempt % 2 == 0 else "") + "input tap " + play)
         time.sleep(1)
         xml = screen()
         if 'content-desc="Play"' in xml:

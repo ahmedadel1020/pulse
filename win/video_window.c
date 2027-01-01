@@ -274,6 +274,10 @@ static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
             kw_size_video(LOWORD(lp), HIWORD(lp));
             kw_update_subtitle_overlay_bounds(0);
             return 0;
+        case WM_ERASEBKGND:
+            // Black would flash before the picture is drawn again, and that has its own black bars.
+            if (kw_ctx.video_display) return 1;
+            break;
         case WM_PAINT:
             if (kw_ctx.video_display) {
                 PAINTSTRUCT ps;
