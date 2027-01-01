@@ -138,6 +138,8 @@ class Releases(http.server.BaseHTTPRequestHandler):
         body = {
             "/releases/titles/catalog/series/top/search=Silo.json": '{"metas":[{"id":"tt1","name":"Silo","releaseInfo":"2023-"}]}',
             "/releases/titles/catalog/series/top/search=Page%20Show.json": '{"metas":[{"id":"tt7","name":"Page Show","poster":"%stitles/poster"}]}' % here,
+            "/releases/titles/catalog/movie/top/search=Test%20Film.json": '{"metas":[{"id":"tt8","name":"Test Film","releaseInfo":"2021","poster":"%stitles/poster"},'
+                '{"id":"tt9","name":"Test Film","releaseInfo":"1999","poster":"%stitles/poster"}]}' % (here, here),
             "/releases/subs/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"1","lang":"fre","url":"%ssubs/broken","subtitleFileName":"Silo.S01E03.WEB.1080p.srt"},'
                 '{"id":"2","lang":"fre","url":"%ssubs/fr","subtitleFileName":"Silo.S01E03.BluRay.srt"}]}' % (here, here),
             "/releases/subs/broken": "<html>",
@@ -1148,7 +1150,70 @@ def show_pages():
     check(f"posters come after asking ({subtitle_service[before:]}, {logged('PulsePoster')})", logged("PulsePoster") == ["tt7 Page Show"] and 'text="Posters: on"' in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages):
+def film_pages():
+    add_videos("Test.Film.2021.1080p.mkv", "Test.Film.1999.mkv")
+    start_again()
+    shell("logcat -c")
+    tap("Films")
+    time.sleep(5)
+    xml = screen()
+    shot("29-films")
+    check("films of the same name are told apart", xml.count('text="Test Film"') == 2 and 'text="2021"' in xml and 'text="1999"' in xml and 'text="Page Show"' not in xml)
+    check(f"each has the poster of its year ({logged('PulsePoster')})", sorted(logged("PulsePoster")) == ["tt8 Test Film", "tt9 Test Film"])
+    shell("input tap " + find("2021", xml))
+    time.sleep(2)
+    xml = screen()
+    shot("29-film")
+    check("a film has its page", all(f'text="{t}"' in xml for t in ("Test Film", "Play", "Mark as watched", "Test.Film.2021.1080p.mkv")) and "Search your" not in xml)
+    shell("input tap " + find("Play", xml))
+    time.sleep(4)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("29-left")
+    check(f"the page goes on where it was left (from {at})", f'text="Continue at 00:{at:02}"' in xml)
+    shell("input tap " + find("Start over", xml))
+    time.sleep(3)
+    pause()
+    check(f"it can start over ({seconds()})", seconds() < 15)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    tap("1999")
+    time.sleep(1.5)
+    tap("Play")
+    time.sleep(3)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("29-unfinished")
+    left = "Go on with Test Film (2021)"
+    check("what was not finished is listed", 'text="Continue watching"' in xml and f'content-desc="{left}"' in xml)
+    shell("input tap " + find(left, xml))
+    time.sleep(3)
+    pause()
+    check(f"it goes on there ({seconds()}, from {at})", at <= seconds() <= at + 12)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    tap("2021")
+    time.sleep(1.5)
+    tap("Mark as watched")
+    time.sleep(1.5)
+    xml = screen()
+    check("a film can be marked as watched", 'text="Mark as not watched"' in xml and 'text="Watch again"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    xml = screen()
+    shot("29-watched")
+    check("it is no longer unfinished", 'text="Watched"' in xml and left not in xml)
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages, film_pages):
     try:
         part()
     except (SystemExit, IndexError, AttributeError, TypeError) as e:

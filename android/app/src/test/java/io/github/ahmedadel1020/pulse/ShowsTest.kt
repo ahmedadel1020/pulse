@@ -33,12 +33,14 @@ class ShowsTest {
 
     @Test fun posterOnlyFromAShowWithTheSameName() {
         val at = BuildConfig.TITLES
+        val silo = TitleGuess("Silo", 0, 1, 1)
+        val dark = TitleGuess("Dark", 2017, 1, 1)
         val text = """{"metas":[{"id":"tt1","name":"Silos","poster":"$at/1"},{"id":"tt2","name":"The Silo","poster":"$at/2"}]}"""
-        assertEquals("tt2", readPoster(text, "silo")?.id)
-        assertEquals("$at/2", readPoster(text, "silo")?.url)
-        assertEquals("", readPoster(text, "dark")?.id)
-        assertEquals("", readPoster("""{"metas":[{"id":"tt1/../x","name":"Dark","poster":"$at/1"}]}""", "dark")?.id)
-        assertEquals("", readPoster("""{"metas":[{"id":"tt1","name":"Dark","poster":"file:///1"}]}""", "dark")?.id)
-        assertNull(readPoster("<html>", "dark"))
+        assertEquals("tt2", readPoster(text, silo)?.id)
+        assertEquals("$at/2", readPoster(text, silo)?.url)
+        assertEquals("", readPoster(text, dark)?.id)
+        assertEquals("", readPoster("""{"metas":[{"id":"tt1/../x","name":"Dark","poster":"$at/1"}]}""", dark)?.id)
+        assertEquals("", readPoster("""{"metas":[{"id":"tt1","name":"Dark","poster":"file:///1"}]}""", dark)?.id)
+        assertNull(readPoster("<html>", dark))
     }
 }

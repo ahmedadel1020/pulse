@@ -39,6 +39,9 @@ class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: Strin
     val guess get() = guessTitle(name, folders)
 }
 
+/** What the main screen lists. */
+enum class HomeTab(val title: String) { VIDEOS("Videos"), SHOWS("Shows"), FILMS("Films") }
+
 /** SOME are the videos that the user picked when Android asked. */
 enum class Access { NONE, SOME, ALL }
 

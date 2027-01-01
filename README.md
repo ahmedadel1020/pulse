@@ -73,15 +73,15 @@ When a file such as `Silo.S01E03.mkv` ends and nothing else is in the queue, Pul
 
 While the intro of an episode plays, **Skip intro** goes to where the episode starts. On Windows, `K` does the same. Pulse knows the place from files that name their chapters, such as "Opening". For other files, mark it once: open **Queue**, press **Start here** beside **Intro of** the show where the intro starts, and **End here** where it ends. All episodes of that show then have the button. This works on Windows and Android.
 
-### Shows
+### Shows, films, and what you have not finished
 
-Episodes are grouped by show, with the ones you have watched marked. An episode counts as watched once you have played nine tenths of it.
+Episodes are grouped by show, and films have a page of their own, where you can go on, start over, or mark the film as watched. An episode or a film counts as watched once you have played nine tenths of it. **Continue watching** lists everything you began and did not finish, the last one first.
 
-- **Windows:** open **Shows** in the side panel. Pulse looks in the folders of the episodes you have played; **Add a folder** adds others, with the folders inside them. Click the check mark of an episode to change whether it was watched.
-- **Android:** choose **Shows** on the main screen. Hold an episode to change whether it was watched.
-- **Posters** are off at first. When you turn them on, Pulse sends the names of your shows, and nothing else, to Cinemeta, a public service that Pulse does not run. It keeps the posters on your device.
+- **Windows:** open **Library** in the side panel. Pulse looks in the folders of the files you have played; **Add a folder** adds others, with the folders inside them. Click the check mark of an episode to change whether it was watched. The start screen shows what you have not finished, too; **×** in the Library takes a file off that list.
+- **Android:** choose **Shows** or **Films** on the main screen. Hold an episode to change whether it was watched, or hold a video under **Continue watching** to take it off the list.
+- **Posters** are off at first. When you turn them on, Pulse sends the names of your shows and films, and nothing else, to Cinemeta, a public service that Pulse does not run. It keeps the posters on your device.
 
-Shows are found by file names such as `Silo.S01E03.mkv`, or by the folder when the file is only named `S01E03`.
+Films are found by a year or release words in the name, such as `Dune.2021.mkv`, or because they are at least 40 minutes long. Shows are found by file names such as `Silo.S01E03.mkv`, or by the folder when the file is only named `S01E03`.
 
 ## Online subtitles
 
@@ -118,7 +118,7 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 - **Two Languages at Once** — Add **Second subtitles** in the same panel, such as English below and Arabic above. Each has a delay of its own. Other files with both languages then show both. Also on Android.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the color, background, font, size, position, weight, and edge. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Shows**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Library**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls

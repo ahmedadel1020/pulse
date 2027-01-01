@@ -57,6 +57,7 @@ import android.widget.AbsListView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -140,12 +141,17 @@ class MainActivity : Activity() {
     private lateinit var notes: LinearLayout
     private lateinit var grid: GridView
     private lateinit var adapter: CardAdapter
-    /** Switches between the videos and the shows, and turns the posters on. */
+    /** Switches between the videos, the shows, and the films, and turns the posters on. */
     private lateinit var tabs: LinearLayout
-    /** The shows among the videos, and the key of the one whose page is open, or empty. */
+    /** The shows and films among the videos. */
     private var shows = emptyList<TvShow<PhoneVideo>>()
-    private var showsTab = false
-    private var openShow = ""
+    private var films = emptyList<Film<PhoneVideo>>()
+    private var tab = HomeTab.VIDEOS
+    /** The key of the show or film whose page is open, or empty. */
+    private var openPage = ""
+    /** What was begun and not finished, to scroll sideways. */
+    private lateinit var unfinished: LinearLayout
+    private lateinit var unfinishedRow: View
     private val posters by lazy { Posters(applicationContext, store) { if (atHome && !isDestroyed) fillHome() } }
     private lateinit var search: EditText
     private lateinit var searchRow: LinearLayout
@@ -160,7 +166,7 @@ class MainActivity : Activity() {
     private var introFile = ""
     /** From [showKey], so empty for a film. */
     private var introShow = ""
-    /** From [episodeKey]. Empty once it is marked as watched. */
+    /** From [watchKey]. Empty once it is marked as watched. */
     private var unwatched = ""
     private var introFromFile = false
     /** The start, while the end is not marked yet. */
@@ -435,7 +441,7 @@ class MainActivity : Activity() {
             introFromFile = false
             val guess = guess(item)
             introShow = showKey(guess)
-            unwatched = episodeKey(guess)
+            unwatched = if (isLink(item.mediaId)) episodeKey(guess) else watchKey(title(item), guess, player.duration)
             intro = if (introShow.isEmpty()) null else store.intro(introShow)
             val length = player.duration
             val uri = uri(item)
@@ -574,12 +580,13 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         sizePanel()
+        if (atHome) fillHome()
     }
 
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
         // Finishing would release the player, and sound may go on.
-        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome && page() != null) closeShow() else if (atHome && search.text.isNotEmpty()) search.setText("") else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome && onPage()) closePage() else if (atHome && search.text.isNotEmpty()) search.setText("") else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
     }
 
     // Opening files
@@ -1332,6 +1339,14 @@ class MainActivity : Activity() {
             setOnItemLongClickListener { _, _, i, _ -> this@MainActivity.adapter.getItem(i).hold?.invoke() != null }
         }
         tabs = row()
+        unfinished = row().apply { gravity = Gravity.TOP }
+        unfinishedRow = column().apply {
+            addView(text("Continue watching", 14f, INK).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(unfinished)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
         val body = column().apply {
             // Otherwise the search would be ready for typing from the start.
             isFocusableInTouchMode = true
@@ -1342,6 +1357,7 @@ class MainActivity : Activity() {
                 addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
             }, line(52, 0))
             addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            addView(unfinishedRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             addView(tabs, line(36, 12))
             addView(searchRow, line(44, 12))
             addView(notes, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -1385,16 +1401,19 @@ class MainActivity : Activity() {
         if (Library.access(this) == Access.NONE) {
             videos = null
             shows = emptyList()
+            films = emptyList()
         }
         fillHome()
         if (Library.access(this) == Access.NONE) return
         thread {
             val found = try { Library.read(applicationContext) } catch (e: Exception) { Log.w("PulseVideos", e); emptyList() }
             val grouped = groupShows(found) { it.guess }
+            val single = groupFilms(found, { it.name }, { it.guess }, { it.length })
             if (BuildConfig.DEBUG) Log.d("PulseVideos", "found ${found.size}")
             ui.post {
                 videos = found
                 shows = grouped
+                films = single
                 if (atHome && !isDestroyed) fillHome()
             }
         }
@@ -1405,24 +1424,28 @@ class MainActivity : Activity() {
         val found = videos
         val typed = search.text.toString()
         val positions = store.positions()
-        val page = page()
         notes.removeAllViews()
-        fillTabs(page == null)
-        searchRow.visibility = if (found.isNullOrEmpty() || page != null) View.GONE else View.VISIBLE
-        if (page != null) return fillShow(page, positions)
-        val asShows = showsTab && shows.isNotEmpty()
-        search.hint = if (asShows) "Search your shows" else "Search your videos"
-        val cards = if (asShows) {
-            posters.want(shows)
+        fillTabs(!onPage())
+        fillUnfinished(found.orEmpty(), positions, !onPage() && typed.isBlank())
+        searchRow.visibility = if (found.isNullOrEmpty() || onPage()) View.GONE else View.VISIBLE
+        show()?.let { return fillShow(it, positions) }
+        film()?.let { return fillFilm(it, positions) }
+        val shown = shownTab()
+        search.hint = "Search your ${shown.title.lowercase()}"
+        val cards = if (shown == HomeTab.SHOWS) {
+            posters.want(shows.map { it.key to TitleGuess(it.title, 0, 1, 1) })
             shows.filter { nameFits(it.title, typed) }.map(::showCard)
+        } else if (shown == HomeTab.FILMS) {
+            posters.want(films.map { it.key to it.guess })
+            films.filter { nameFits("${it.title} ${it.year}", typed) }.map { filmCard(it, positions) }
         } else found.orEmpty().filter { nameFits("${it.name} ${it.folder}", typed) }.map { videoCard(it, it.name, it.folder, positions) }
-        grid.columnWidth = dp(if (asShows) 104 else 140)
+        grid.columnWidth = dp(if (shown == HomeTab.VIDEOS) 140 else 104)
         adapter.show(cards, accent)
         fun button(label: String, main: Boolean, act: () -> Unit) =
             notes.addView(chip(label, main, act), LinearLayout.LayoutParams(dp(200), dp(44)).apply { topMargin = dp(10) })
         fun say(words: String) = notes.addView(text(words, 15f, INK).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(72); bottomMargin = dp(8) })
-        if (!found.isNullOrEmpty() && cards.isEmpty()) say("No ${if (asShows) "show" else "video"} is called “${typed.trim()}”")
+        if (!found.isNullOrEmpty() && cards.isEmpty()) say("No ${shown.title.lowercase().removeSuffix("s")} is called “${typed.trim()}”")
         when (Library.access(this)) {
             Access.NONE -> {
                 say("Allow Pulse to show the videos on this phone here")
@@ -1451,10 +1474,68 @@ class MainActivity : Activity() {
     private fun showCard(show: TvShow<PhoneVideo>): Card {
         val (key, picture) = showPicture(show)
         return Card(show.title, showLine(show, store.watched), key, picture, tall = true) {
-            leaveSearch()
-            openShow = show.key
-            fillHome()
-            grid.setSelection(0)
+            openPage(show.key)
+        }
+    }
+
+    private fun openPage(key: String) {
+        leaveSearch()
+        openPage = key
+        fillHome()
+        grid.setSelection(0)
+    }
+
+    private fun filmCard(film: Film<PhoneVideo>, positions: Map<String, Long>): Card {
+        val (key, picture) = filmPicture(film)
+        val seen = film.key in store.watched
+        val at = if (seen || film.file.length <= 0) 0f else ((positions[film.file.id] ?: 0L).toFloat() / film.file.length).coerceIn(0f, 1f)
+        return Card(film.title, if (seen) "Watched" else if (film.year > 0) "${film.year}" else "", key, picture, seen = at, tall = true, dim = seen) { openPage(film.key) }
+    }
+
+    /** The poster, or else a picture of the film itself. */
+    private fun filmPicture(film: Film<PhoneVideo>): Pair<String, () -> Bitmap?> {
+        val poster = posters.file(film.key)
+        return if (poster != null) Pair("poster ${poster.name}") { Posters.picture(poster) } else Pair("video ${film.file.number}") { Library.picture(this, film.file) }
+    }
+
+    /** What was begun last comes first. The file that is open has its own card. Screens that are not tall have no room for it. */
+    private fun fillUnfinished(found: List<PhoneVideo>, positions: Map<String, Long>, visible: Boolean) {
+        unfinished.removeAllViews()
+        val open = player.currentMediaItem?.mediaId
+        val watched = store.watched
+        val byId = found.associateBy { it.id }
+        val left = if (!visible || resources.configuration.screenHeightDp < 560) emptyList() else positions.keys.reversed().mapNotNull { byId[it] }
+            .filter { it.id != open && isUnfinished(positions[it.id] ?: 0L, it.length) && watchKey(it.name, it.guess, it.length).let { key -> key.isEmpty() || key !in watched } }
+        unfinishedRow.visibility = if (left.isEmpty()) View.GONE else View.VISIBLE
+        for (video in left.take(20)) unfinished.addView(unfinishedCard(video, positions[video.id] ?: 0L), LinearLayout.LayoutParams(dp(136), WRAP_CONTENT).apply { marginEnd = dp(12) })
+    }
+
+    private fun unfinishedCard(video: PhoneVideo, at: Long) = column().apply {
+        val name = if (watchKey(video.name, video.guess, video.length).isEmpty()) video.name else "${video.guess}"
+        val picture = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        addView(FrameLayout(context).apply {
+            background = round(0xFF1C1C20.toInt(), 10)
+            clipToOutline = true
+            addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(row().apply {
+                setBackgroundColor(0x80000000.toInt())
+                addView(View(context).apply { setBackgroundColor(accent) }, LinearLayout.LayoutParams(0, MATCH_PARENT, at.toFloat()))
+                addView(View(context), LinearLayout.LayoutParams(0, MATCH_PARENT, (video.length - at).toFloat()))
+            }, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.BOTTOM))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(76)))
+        addView(text(name, 12f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(2), dp(5), dp(2), 0) })
+        addView(text("${time(video.length - at)} left", 11f, MUTED).apply { setPadding(dp(2), 0, dp(2), 0) })
+        adapter.picture("video ${video.number}", { Library.picture(this@MainActivity, video) }) { picture.setImageBitmap(it) }
+        contentDescription = "Go on with $name"
+        setOnClickListener { open(listOf(item(video.uri, video.id, video.name)), play = true) }
+        setOnLongClickListener {
+            AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(name)
+                .setMessage("Take it off this list? The video stays on your phone, and starts from its beginning the next time.")
+                .setPositiveButton("Take off") { _, _ -> store.setPosition(video.id, 0); fillHome() }
+                .setNegativeButton("Cancel", null)
+                .show()
+            true
         }
     }
 
@@ -1465,27 +1546,33 @@ class MainActivity : Activity() {
     }
 
     /** The show whose page is open. */
-    private fun page() = shows.firstOrNull { showsTab && it.key == openShow }
+    private fun show() = shows.firstOrNull { shownTab() == HomeTab.SHOWS && it.key == openPage }
+    private fun film() = films.firstOrNull { shownTab() == HomeTab.FILMS && it.key == openPage }
+    private fun onPage() = show() != null || film() != null
 
-    private fun closeShow() {
-        openShow = ""
+    /** The chosen tab, unless nothing is left in it. */
+    private fun shownTab() = if (tab == HomeTab.SHOWS && shows.isEmpty() || tab == HomeTab.FILMS && films.isEmpty()) HomeTab.VIDEOS else tab
+
+    private fun closePage() {
+        openPage = ""
         fillHome()
         grid.setSelection(0)
     }
 
     private fun fillTabs(visible: Boolean) {
-        tabs.visibility = if (visible && shows.isNotEmpty()) View.VISIBLE else View.GONE
+        tabs.visibility = if (visible && (shows.isNotEmpty() || films.isNotEmpty())) View.VISIBLE else View.GONE
         tabs.removeAllViews()
-        fun tab(label: String, asShows: Boolean) = tabs.addView(chip(label, showsTab == asShows) {
-            showsTab = asShows
-            fillHome()
-            grid.setSelection(0)
-        }, LinearLayout.LayoutParams(dp(88), MATCH_PARENT).apply { marginEnd = dp(8) })
-        tab("Videos", false)
-        tab("Shows", true)
-        if (!showsTab) return
+        for (one in HomeTab.entries) {
+            if (one == HomeTab.SHOWS && shows.isEmpty() || one == HomeTab.FILMS && films.isEmpty()) continue
+            tabs.addView(chip(one.title, shownTab() == one) {
+                tab = one
+                fillHome()
+                grid.setSelection(0)
+            }, LinearLayout.LayoutParams(dp(64), MATCH_PARENT).apply { marginEnd = dp(6) })
+        }
+        if (shownTab() == HomeTab.VIDEOS) return
         tabs.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-        tabs.addView(chip(if (store.showPosters) "Posters: on" else "Posters: off", false) { togglePosters() }, LinearLayout.LayoutParams(dp(110), MATCH_PARENT))
+        tabs.addView(chip(if (store.showPosters) "Posters: on" else "Posters: off", false) { togglePosters() }, LinearLayout.LayoutParams(dp(104), MATCH_PARENT))
     }
 
     private fun togglePosters() {
@@ -1495,7 +1582,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Show posters?")
-            .setMessage("Pulse sends the names of your shows to Cinemeta, a public service that Pulse does not run, and keeps the posters on this phone.")
+            .setMessage("Pulse sends the names of your shows and films to Cinemeta, a public service that Pulse does not run, and keeps the posters on this phone.")
             .setPositiveButton("Show posters") { _, _ -> store.showPosters = true; fillHome() }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1516,7 +1603,7 @@ class MainActivity : Activity() {
         }
         adapter.picture(key, picture) { poster.setImageBitmap(it) }
         notes.addView(row().apply {
-            addView(icon(R.drawable.back, "All shows") { closeShow() })
+            addView(icon(R.drawable.back, "All shows") { closePage() })
             addView(poster, LinearLayout.LayoutParams(dp(72), dp(108)).apply { marginStart = dp(4); marginEnd = dp(14) })
             addView(column().apply {
                 addView(text(show.title, 18f, INK).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
@@ -1536,6 +1623,42 @@ class MainActivity : Activity() {
         }, accent)
     }
 
+    /** The page of a film, all in [notes]. */
+    private fun fillFilm(film: Film<PhoneVideo>, positions: Map<String, Long>) {
+        val video = film.file
+        val seen = film.key in store.watched
+        val at = if (seen) 0L else positions[video.id] ?: 0L
+        fun play(fromStart: Boolean) {
+            open(listOf(item(video.uri, video.id, video.name)), play = true)
+            if (fromStart) player.seekTo(0)
+        }
+        val (key, picture) = filmPicture(film)
+        val poster = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = round(0xFF1C1C20.toInt(), 8)
+            clipToOutline = true
+        }
+        adapter.picture(key, picture) { poster.setImageBitmap(it) }
+        notes.addView(row().apply {
+            addView(icon(R.drawable.back, "All films") { closePage() })
+            addView(poster, LinearLayout.LayoutParams(dp(110), dp(165)).apply { marginStart = dp(4); marginEnd = dp(14) })
+            addView(column().apply {
+                addView(text(film.title, 18f, INK).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
+                addView(text(filmLine(film.year, video.length), 12f, MUTED))
+                fun button(label: String, main: Boolean, act: () -> Unit) =
+                    addView(chip(label, main, act), LinearLayout.LayoutParams(dp(170), dp(40)).apply { topMargin = dp(10) })
+                button(if (at > 0) "Continue at ${time(at)}" else if (seen) "Watch again" else "Play", true) { play(fromStart = at == 0L) }
+                if (at > 0) button("Start over", false) { play(fromStart = true) }
+                button(if (seen) "Mark as not watched" else "Mark as watched", false) {
+                    store.watched = if (seen) store.watched - film.key else store.watched + film.key
+                    fillHome()
+                }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        notes.addView(text(video.name, 12f, MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16); marginStart = dp(12) })
+        adapter.show(emptyList(), accent)
+    }
+
     /** Hides the keyboard. */
     private fun leaveSearch() {
         if (!search.hasFocus()) return
@@ -1546,7 +1669,7 @@ class MainActivity : Activity() {
     /** The file that is open behind the main screen, which is the one from the last time after a start. */
     private fun showLast() {
         val item = player.currentMediaItem
-        lastCard.visibility = if (item == null || page() != null) View.GONE else View.VISIBLE
+        lastCard.visibility = if (item == null || onPage()) View.GONE else View.VISIBLE
         if (item == null) return
         val name = item.mediaMetadata.title.toString()
         val label = if (runs()) "Playing" else if (player.currentPosition > 0) "Continue" else "Play again"

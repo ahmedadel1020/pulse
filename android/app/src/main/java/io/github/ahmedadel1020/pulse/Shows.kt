@@ -8,6 +8,7 @@ import android.os.Looper
 import android.util.Log
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /** [key] is from [episodeKey]. */
 class Episode<T>(val file: T, val season: Int, val number: Int, val key: String) {
@@ -48,14 +49,19 @@ fun <T> showLine(show: TvShow<T>, watched: Set<String>): String {
     return if (seen == 0) all else if (seen == show.episodes.size) "$all, all watched" else "$all, $seen watched"
 }
 
-/** The poster of the first result with the same name. Null when this is no answer of the service. */
-fun readPoster(text: String, show: String): ShowPoster? {
+/** The poster of the first result with the same name, and for a film of the same year. Null when this is no answer of the service. */
+fun readPoster(text: String, title: TitleGuess): ShowPoster? {
     if (!text.contains("\"metas\"")) return null
     // Pictures come as safely as the titles do.
     val safe = BuildConfig.TITLES.substringBefore("://") + "://"
-    return objects(text, "metas").map { it.optString("name") to ShowPoster(it.optString("id"), it.optString("poster")) }
+    val name = simple(title.title)
+    val found = objects(text, "metas").filter { simple(it.optString("name")) == name }
+        .map { (it.optString("releaseInfo").take(4).toIntOrNull() ?: 0) to ShowPoster(it.optString("id"), it.optString("poster")) }
         // The id becomes the name of a file.
-        .firstOrNull { (name, p) -> simple(name) == show && p.id.matches(Regex("tt\\d{1,18}")) && p.url.startsWith(safe) }?.second ?: ShowPoster("", "")
+        .filter { (_, p) -> p.id.matches(Regex("tt\\d{1,18}")) && p.url.startsWith(safe) }
+    val best = if (title.episode > 0 || title.year == 0) found.firstOrNull()
+        else found.firstOrNull { it.first == title.year } ?: found.firstOrNull { abs(it.first - title.year) == 1 }
+    return best?.second ?: ShowPoster("", "")
 }
 
 /** Gets posters and keeps them on the phone. Call it on the main thread. */
@@ -68,22 +74,23 @@ class Posters(context: Context, private val store: Store, private val changed: (
 
     fun file(show: String): File? = if (!store.showPosters) null else store.poster(show)?.id?.takeIf { it.isNotEmpty() }?.let { File(folder, it) }?.takeIf { it.exists() }
 
-    fun want(shows: List<TvShow<PhoneVideo>>) {
+    /** Takes the keys of shows or films, with their titles. */
+    fun want(titles: List<Pair<String, TitleGuess>>) {
         if (!store.showPosters) return
-        for (show in shows) {
-            val known = store.poster(show.key)
-            if (known?.id == "" || file(show.key) != null || !asked.add(show.key)) continue
-            worker.execute { get(show.key, show.title, known) }
+        for ((key, title) in titles) {
+            val known = store.poster(key)
+            if (known?.id == "" || file(key) != null || !asked.add(key)) continue
+            worker.execute { get(key, title, known) }
         }
     }
 
-    private fun get(show: String, title: String, known: ShowPoster?) {
+    private fun get(show: String, title: TitleGuess, known: ShowPoster?) {
         // Turned off meanwhile.
         if (!store.showPosters) {
             main.post { asked.remove(show) }
             return
         }
-        val poster = known ?: fetch(titleQuery(TitleGuess(title, 0, 1, 1)))?.let { readPoster(it.decodeToString(), show) } ?: return
+        val poster = known ?: fetch(titleQuery(title))?.let { readPoster(it.decodeToString(), title) } ?: return
         if (known == null) main.post { store.setPoster(show, poster) }
         if (poster.id.isEmpty()) return
         val picture = fetch(poster.url) ?: return
@@ -94,7 +101,7 @@ class Posters(context: Context, private val store: Store, private val changed: (
             part.writeBytes(picture)
             if (!part.renameTo(File(folder, poster.id))) return
         } catch (e: Exception) { Log.w("PulsePoster", e); return }
-        if (BuildConfig.DEBUG) Log.d("PulsePoster", "${poster.id} $title")
+        if (BuildConfig.DEBUG) Log.d("PulsePoster", "${poster.id} ${title.title}")
         main.post(changed)
     }
 

@@ -148,7 +148,7 @@ class Store(context: Context) {
     var watched: Set<String>
         get() = prefs.getStringSet("watched", emptySet())!!.toSet()
         set(v) = prefs.edit().putStringSet("watched", v).apply()
-    /** Get posters from the internet, which tells the service the names of the shows. */
+    /** Get posters from the internet, which tells the service the names of the shows and films. */
     var showPosters: Boolean
         get() = prefs.getBoolean("show_posters", false)
         set(v) = prefs.edit().putBoolean("show_posters", v).apply()
