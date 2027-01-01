@@ -50,10 +50,29 @@ class Store(context: Context) {
     var subtitleColor: Int
         get() = prefs.getInt("subtitle_color", 0)
         set(v) = prefs.edit().putInt("subtitle_color", v).apply()
-    /** Percent of black behind the text. */
+    /** How much of the picture the color behind the text covers, in percent. */
     var subtitleBackground: Int
         get() = prefs.getInt("subtitle_background", 0)
         set(v) = prefs.edit().putInt("subtitle_background", v).apply()
+    /** An entry of SUBTITLE_BACK_COLORS. */
+    var subtitleBackColor: Int
+        get() = prefs.getInt("subtitle_back_color", 0)
+        set(v) = prefs.edit().putInt("subtitle_back_color", v).apply()
+    /** An entry of SUBTITLE_FONTS. */
+    var subtitleFont: Int
+        get() = prefs.getInt("subtitle_font", 0)
+        set(v) = prefs.edit().putInt("subtitle_font", v).apply()
+    var subtitleBold: Boolean
+        get() = prefs.getBoolean("subtitle_bold", false)
+        set(v) = prefs.edit().putBoolean("subtitle_bold", v).apply()
+    /** An entry of SUBTITLE_EDGES. */
+    var subtitleEdge: Int
+        get() = prefs.getInt("subtitle_edge", 1)
+        set(v) = prefs.edit().putInt("subtitle_edge", v).apply()
+    /** Pulse asks for the videos on this phone by itself only once. */
+    var askedVideos: Boolean
+        get() = prefs.getBoolean("asked_videos", false)
+        set(v) = prefs.edit().putBoolean("asked_videos", v).apply()
     var pictureSize: PictureSize
         get() = PictureSize.entries.getOrElse(prefs.getInt("picture_size", 0)) { PictureSize.FIT }
         set(v) = prefs.edit().putInt("picture_size", v.ordinal).apply()
@@ -89,6 +108,8 @@ class Store(context: Context) {
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 
     fun position(id: String) = resume().optLong(id, 0)
+
+    fun positions(): Map<String, Long> = resume().let { all -> all.keys().asSequence().associateWith { all.optLong(it, 0) } }
 
     /** Zero forgets the file. The files left longest ago go first when there are many. */
     fun setPosition(id: String, ms: Long) {

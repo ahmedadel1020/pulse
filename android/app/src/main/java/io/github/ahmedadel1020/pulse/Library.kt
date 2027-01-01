@@ -1,0 +1,168 @@
+package io.github.ahmedadel1020.pulse
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.text.TextUtils
+import android.util.LruCache
+import android.util.Size
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.concurrent.Executors
+
+/** A video that Android knows of. [id] is as in MainActivity.id, so that it continues where it was left. */
+class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String)
+
+/** SOME are the videos that the user picked when Android asked. */
+enum class Access { NONE, SOME, ALL }
+
+/** The videos on this phone. */
+object Library {
+    val permissions: Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun access(context: Context): Access {
+        val given = permissions.map { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        return if (given[0]) Access.ALL else if (given.any { it }) Access.SOME else Access.NONE
+    }
+
+    /** The newest first. Takes a moment, so not for the main thread. */
+    fun read(context: Context): List<PhoneVideo> {
+        val all = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DURATION, MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+        val found = ArrayList<PhoneVideo>()
+        context.contentResolver.query(all, columns, null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use {
+            while (it.moveToNext()) {
+                val uri = ContentUris.withAppendedId(all, it.getLong(0))
+                val name = it.getString(1) ?: continue
+                val size = it.getLong(2)
+                found += PhoneVideo(uri, it.getLong(0), if (size > 0) "$name|$size" else uri.toString(), name, it.getLong(3), it.getString(4).orEmpty())
+            }
+        }
+        return found
+    }
+
+    fun picture(context: Context, video: PhoneVideo): Bitmap? = try {
+        if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(video.uri, Size(384, 216), null)
+        else @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(context.contentResolver, video.number, MediaStore.Video.Thumbnails.MINI_KIND, null)
+    } catch (_: Exception) { null }
+}
+
+/** Draws videos for a grid: a picture with the length and how far it was watched, the name, and the folder. */
+class VideoAdapter(private val context: Context, private val time: (Long) -> String) : BaseAdapter() {
+    private class Cell(val picture: ImageView, val length: TextView, val line: View, val seen: View, val rest: View, val name: TextView, val folder: TextView)
+
+    private var videos = emptyList<PhoneVideo>()
+    private var positions = emptyMap<String, Long>()
+    private var accent = 0
+    private val main = Handler(Looper.getMainLooper())
+    private val workers = Executors.newFixedThreadPool(3)
+    private val pictures = object : LruCache<Long, Bitmap>(24 shl 20) {
+        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
+    }
+
+    fun show(videos: List<PhoneVideo>, positions: Map<String, Long>, accent: Int) {
+        this.videos = videos
+        this.positions = positions
+        this.accent = accent
+        notifyDataSetChanged()
+    }
+
+    fun close() { workers.shutdownNow() }
+
+    override fun getCount() = videos.size
+    override fun getItem(i: Int) = videos[i]
+    override fun getItemId(i: Int) = videos[i].number
+
+    override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+        val view = old ?: build()
+        val cell = view.tag as Cell
+        val video = videos[i]
+        cell.name.text = video.name
+        cell.folder.text = video.folder
+        cell.length.text = time(video.length)
+        cell.length.visibility = if (video.length > 0) View.VISIBLE else View.GONE
+        val seen = if (video.length > 0) ((positions[video.id] ?: 0L).toFloat() / video.length).coerceIn(0f, 1f) else 0f
+        cell.line.visibility = if (seen > 0) View.VISIBLE else View.GONE
+        cell.seen.setBackgroundColor(accent)
+        cell.seen.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, seen)
+        cell.rest.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1 - seen)
+        cell.picture.tag = video.number
+        val known = pictures.get(video.number)
+        cell.picture.setImageBitmap(known)
+        if (known == null) workers.execute {
+            // Scrolled away meanwhile.
+            if (cell.picture.tag != video.number) return@execute
+            val picture = Library.picture(context, video) ?: return@execute
+            main.post {
+                pictures.put(video.number, picture)
+                if (cell.picture.tag == video.number) cell.picture.setImageBitmap(picture)
+            }
+        }
+        return view
+    }
+
+    private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
+    private fun round(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+    private fun text(size: Float, color: Int, lines: Int) = TextView(context).apply {
+        textSize = size
+        setTextColor(color)
+        maxLines = lines
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun build(): View {
+        val picture = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val length = text(11f, Color.WHITE, 1).apply {
+            background = round(0xB0000000.toInt(), 4)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+        }
+        val seen = View(context)
+        val rest = View(context)
+        val line = LinearLayout(context).apply {
+            setBackgroundColor(0x80000000.toInt())
+            addView(seen)
+            addView(rest)
+        }
+        val frame = object : FrameLayout(context) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) * 9 / 16, MeasureSpec.EXACTLY))
+        }.apply {
+            background = round(0xFF1C1C20.toInt(), 10)
+            clipToOutline = true
+            addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(length, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(6), dp(8)) })
+            addView(line, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.BOTTOM))
+        }
+        val name = text(13f, 0xFFF5F5F5.toInt(), 2).apply { setTypeface(typeface, Typeface.BOLD); setPadding(dp(2), dp(6), dp(2), 0) }
+        val folder = text(11f, 0xFF9A9AA0.toInt(), 1).apply { setPadding(dp(2), dp(1), dp(2), 0) }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(folder, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            tag = Cell(picture, length, line, seen, rest, name, folder)
+        }
+    }
+}

@@ -133,8 +133,12 @@ shell("settings put secure immersive_mode_confirmations confirmed")
 shell(f"am start -W -n {PKG}/.MainActivity")
 time.sleep(3)
 shot("1-home")
-expect("the empty screen offers to open a file", "Open a file to start watching" in screen())
-play = find("Play")
+xml = screen()
+expect("the first start asks for the videos", "Allow all" in xml)
+shell("input tap " + find("Allow all", xml))
+time.sleep(3)
+shot("1-allowed")
+expect("the empty screen offers to open a file", "No videos on this phone yet" in screen())
 
 adb("push", f"{files}/default.mkv", "/sdcard/Movies/pulse-test.mkv")
 for name in ("plain.mkv", "plain.mp4"):
@@ -156,10 +160,26 @@ def lines_shown():
     return [l.split("PulseCue: ", 1)[1].strip() for l in shell("logcat -d -s PulseCue").splitlines() if "PulseCue: " in l]
 
 
+def continue_last():
+    """Plays the file at the top of the main screen."""
+    shell("input tap " + find(re.search(r'content-desc="((?:Continue|Play again) [^"]*)"', screen())[1]))
+    time.sleep(1)
+
+
+shell(f"input keyevent KEYCODE_HOME; sleep 1; am start -W -n {PKG}/.MainActivity")
+time.sleep(4)
+shot("1-videos")
+xml = screen()
+expect("the main screen lists the videos", all(f'text="{n}"' in xml for n in ("pulse-test.mkv", "plain.mkv", "plain.mp4")) and 'text="00:50"' in xml)
+
 OPEN = open_video("pulse-test.mkv")
 print(shell(OPEN))
 time.sleep(8)
 shot("2-playing")
+# The controls stay up while it is paused.
+shell("cmd media_session dispatch pause")
+time.sleep(1)
+play = find("Play")
 xml = pause()
 shot("2-paused")
 clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
@@ -210,6 +230,8 @@ time.sleep(3)
 shot("7-reopened")
 again = re.search(r'text="00:(\d+) / 00:50"', screen())
 expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
+continue_last()
+pause()
 
 # Swiping and tapping on the video, which is paused now.
 def seconds():
@@ -392,18 +414,27 @@ time.sleep(6)
 tap("Subtitles")
 time.sleep(1)
 xml = screen()
-shell("input tap " + find("Yellow text", xml) + "; sleep 1; input tap " + find("Background", xml))
+shell("input tap " + find("Yellow text", xml) + "; sleep 1; input tap " + find("Navy background", xml))
 time.sleep(1)
+xml = screen()
 shot("13-subtitle-colors")
-check("the background changes", re.search(r"Background: [3-7]\d%", screen()))
+check("a background color shows at once", "Background strength: 60%" in xml)
+bar = re.search(r'content-desc="Background strength"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+if bar:
+    left, top, right, bottom = map(int, bar.groups())
+    shell(f"input tap {right - 20} {(top + bottom) // 2}")
+    time.sleep(1)
+    check("the background gets stronger", "Background strength: 100%" in screen())
 time.sleep(6)
 tap("Play")
-yellow = 0
+yellow = navy = 0
 for _ in range(4):
     time.sleep(1)
-    yellow = max(yellow, pixels()[1].count(bytes([0xFF, 0xE1, 0x4D])))
+    now = pixels()[1]
+    yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
+    navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
 shot("13-yellow")
-check(f"subtitles are yellow ({yellow} pixels)", yellow > 200)
+check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
 
 # Leaving while it plays: the small window by default.
 shell("input keyevent KEYCODE_HOME")
@@ -569,8 +600,8 @@ def playlists():
     before = len(asked)
     shell(f"am start -W -n {PKG}/.MainActivity")
     time.sleep(4)
-    check(f"the last link waits without connecting ({asked[before:]})", 'text="plain.mp4"' in screen() and len(asked) == before)
-    tap("Play")
+    check(f"the last link waits without connecting ({asked[before:]})", re.search(r'content-desc="(Continue|Play again) plain.mp4"', screen()) and len(asked) == before)
+    continue_last()
     time.sleep(5)
     xml = pause()
     check("it connects when it plays", len(asked) > before and "00:50" in xml)
@@ -679,7 +710,52 @@ def the_end():
     check(f"the small window closes at the end, too ({small}, from {at})", small and not is_open() and not pinned())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end):
+def main_screen():
+    start_again()
+    shell("logcat -c")
+    xml = screen()
+    # The card above the list has the name, too.
+    names = [m for m in re.finditer(r'text="plain.mkv"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)]
+    left, top, right, bottom = map(int, names[-1].groups())
+    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+    time.sleep(4)
+    check(f"a video in the list plays ({session()})", session() == "PLAYING" and any(lines_shown()))
+    xml = pause()
+    check("it is the one that was tapped", 'text="plain.mkv"' in xml and "/ 00:50" in xml)
+    shell("input swipe 200 900 800 900 800")
+    time.sleep(1)
+    at = seconds()
+    tap("Play")
+    time.sleep(2)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(3)
+    xml = screen()
+    shot("23-back-to-list")
+    check(f"Back pauses and shows the list ({session()})", session() != "PLAYING" and 'content-desc="Continue plain.mkv"' in xml and 'text="pulse-test.mkv"' in xml)
+    shell("input swipe 200 900 800 900 800")
+    time.sleep(1)
+    continue_last()
+    pause()
+    check(f"it continues where it was ({at} to {seconds()})", at <= seconds() <= at + 14)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    check("Back in the list leaves Pulse", PKG not in shell("dumpsys activity activities | grep -i topResumed"))
+    shell(f"am force-stop {PKG}; pm revoke {PKG} android.permission.READ_MEDIA_VIDEO; pm revoke {PKG} android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+    start_again()
+    xml = screen()
+    shot("23-not-allowed")
+    check("without permission it offers to ask", "Show my videos" in xml and 'text="plain.mkv"' not in xml)
+    tap("Show my videos")
+    time.sleep(2)
+    shot("23-asks")
+    tap("Allow all")
+    time.sleep(3)
+    check("then the videos are there", 'text="plain.mkv"' in screen())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:

@@ -16,6 +16,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
@@ -48,6 +49,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -78,16 +80,26 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.util.Locale
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val ACCENTS = listOf(0xE50914, 0xFF2E3B, 0x9B111E, 0xF43F5E, 0xF59E0B, 0x38BDF8, 0x10B981, 0xA855F7).map { it or (0xFF shl 24) }
 private const val INK = 0xFFF5F5F5.toInt()
 private const val MUTED = 0xFF9A9AA0.toInt()
-private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, "Cyan" to 0x6EE7FF, "Green" to 0x8CF08C, "Orange" to 0xFFB057, "Gray" to 0xC8C8C8)
+private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, "Cyan" to 0x6EE7FF, "Green" to 0x8CF08C, "Orange" to 0xFFB057, "Gray" to 0xC8C8C8,
+    "Pink" to 0xFF9AD5, "Red" to 0xFF5C5C, "Blue" to 0x7AA7FF, "Black" to 0x000000)
+private val SUBTITLE_BACK_COLORS = listOf("Black" to 0x000000, "Gray" to 0x3C3C42, "White" to 0xFFFFFF, "Navy" to 0x10235C, "Red" to 0x7A1018,
+    "Green" to 0x0F4A26, "Purple" to 0x43206B, "Yellow" to 0xFFE14D)
+/** With the names that Android has for them. */
+private val SUBTITLE_FONTS = listOf("Normal" to "sans-serif", "Narrow" to "sans-serif-condensed", "Serif" to "serif", "Mono" to "monospace")
+private val SUBTITLE_EDGES = listOf("None" to CaptionStyleCompat.EDGE_TYPE_NONE, "Outline" to CaptionStyleCompat.EDGE_TYPE_OUTLINE, "Shadow" to CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW)
+/** How strong a background starts when its color is chosen while there is none. */
+private const val SUBTITLE_BACK_START = 60
 private const val PICK_MEDIA = 1
 private const val PICK_SUBTITLE = 2
 private const val PICK_MORE = 3
+private const val ASK_VIDEOS = 4
 private const val HIDE_AFTER_MS = 3500L
 private const val CLOSE_PANEL_AFTER_MS = 5000L
 
@@ -103,8 +115,15 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var controls: FrameLayout
     private lateinit var title: TextView
-    private lateinit var home: LinearLayout
-    private lateinit var homeNote: TextView
+    /** The main screen: the file from the last time, and the videos on this phone. */
+    private lateinit var home: FrameLayout
+    private lateinit var lastCard: LinearLayout
+    private lateinit var lastName: TextView
+    private lateinit var lastLabel: TextView
+    private lateinit var lastTime: TextView
+    private lateinit var notes: LinearLayout
+    private lateinit var grid: GridView
+    private lateinit var adapter: VideoAdapter
     private lateinit var seek: SeekBar
     private lateinit var clock: TextView
     private lateinit var playButton: ImageButton
@@ -117,6 +136,12 @@ class MainActivity : Activity() {
     /** A file picker or Android's own page is in front, so the user is coming back. */
     private var away = false
     private var dragging = false
+    private var atHome = false
+    /** Null until they are read. */
+    private var videos: List<PhoneVideo>? = null
+    /** Another app opened the file, so Back returns there. */
+    private var fromOutside = false
+    private var askedAt = 0L
     private var inFront = false
     /** Pulse shows as Android's small window. */
     private var small = false
@@ -174,7 +199,10 @@ class MainActivity : Activity() {
         buildScreen()
         styleSubtitles()
         sizePicture()
-        if (!openFrom(intent)) restoreLast()
+        if (!openFrom(intent)) {
+            restoreLast()
+            showHome(true)
+        }
         Updater.onChange = ::showUpdate
         if (store.autoUpdate) Updater.check(this, byUser = false)
     }
@@ -196,6 +224,7 @@ class MainActivity : Activity() {
         ui.post(tick)
         showControls(true)
         if (shownPanel != null) showPanel(shownPanel)
+        if (atHome) readVideos()
     }
 
     override fun onStop() {
@@ -216,6 +245,7 @@ class MainActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         savePosition()
         PulseService.stop(this)
+        adapter.close()
         player.release()
         super.onDestroy()
     }
@@ -249,7 +279,7 @@ class MainActivity : Activity() {
         val jumped = SystemClock.elapsedRealtime() - jumpedAt < 1500
         if (!player.playWhenReady || away || jumped || dragging || swipe != Swipe.NONE) return
         // Without the focus, a question is open.
-        if (inFront && (shownPanel != null || !hasWindowFocus())) return
+        if (inFront && (atHome || shownPanel != null || !hasWindowFocus())) return
         finishAndRemoveTask()
     }
 
@@ -306,7 +336,7 @@ class MainActivity : Activity() {
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
         // Finishing would release the player, and sound may go on.
-        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else moveTaskToBack(true)
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
     }
 
     // Opening files
@@ -336,6 +366,7 @@ class MainActivity : Activity() {
     private fun openFrom(intent: Intent?): Boolean {
         val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return false
         open(listOf(item(uri)), play = true)
+        fromOutside = true
         return true
     }
 
@@ -369,6 +400,7 @@ class MainActivity : Activity() {
     /** [connect] is false for a link that should wait for the user. */
     private fun open(items: List<MediaItem>, play: Boolean, connect: Boolean = true) {
         savePosition()
+        fromOutside = false
         renderers.delaySubtitles(player, 0)
         forgetAudio()
         forgetSubtitles()
@@ -379,6 +411,7 @@ class MainActivity : Activity() {
         if (connect) player.prepare()
         player.playWhenReady = play
         showFile()
+        if (play) showHome(false)
         if (shownPanel == Panel.QUEUE) fillPanel()
     }
 
@@ -390,7 +423,11 @@ class MainActivity : Activity() {
     }
 
     /** Whether Android still lets Pulse read it after a restart. */
-    private fun lasts(uri: Uri) = isLink(uri.toString()) || contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+    private fun lasts(uri: Uri) = isLink(uri.toString()) || contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission } || isInLibrary(uri)
+
+    private fun isInLibrary(uri: Uri) = uri.authority == MediaStore.AUTHORITY && Library.access(this) != Access.NONE && try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    } catch (_: Exception) { false }
 
     private fun uri(item: MediaItem?) = item?.localConfiguration?.uri ?: Uri.EMPTY
 
@@ -508,6 +545,8 @@ class MainActivity : Activity() {
             ui.removeCallbacks(hide)
             if (playing) ui.postDelayed(hide, HIDE_AFTER_MS) else showControls(true)
             if (playing) PulseService.start(this@MainActivity, player)
+            // Started from the notification or a headset.
+            if (playing && atHome && hasVideo()) showHome(false)
             prepareSmall()
         }
 
@@ -635,16 +674,7 @@ class MainActivity : Activity() {
             true
         }
 
-        home = column().apply {
-            gravity = Gravity.CENTER
-            addView(ImageView(context).apply { setImageResource(R.drawable.icon) }, LinearLayout.LayoutParams(dp(72), dp(72)))
-            homeNote = text("Open a file to start watching", 15f, INK)
-            homeNote.gravity = Gravity.CENTER
-            addView(homeNote, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16); bottomMargin = dp(16) })
-            addView(chip("Open file", true) { pick(PICK_MEDIA) }, LinearLayout.LayoutParams(dp(160), dp(44)))
-            addView(chip("Web link", false) { askLink() }, LinearLayout.LayoutParams(dp(160), dp(44)).apply { topMargin = dp(8) })
-        }
-        root.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+        val homeBody = buildHome()
 
         controls = FrameLayout(this)
         title = text("", 16f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -750,13 +780,168 @@ class MainActivity : Activity() {
             } else @Suppress("DEPRECATION") intArrayOf(insets.stableInsetLeft, insets.stableInsetTop, insets.stableInsetRight, insets.stableInsetBottom)
             top.setPadding(dp(16) + edge[0], dp(8) + edge[1], dp(8) + edge[2], dp(20))
             bottom.setPadding(dp(8) + edge[0], dp(20), dp(8) + edge[2], dp(8) + edge[3])
+            homeBody.setPadding(dp(16) + edge[0], dp(8) + edge[1], dp(16) + edge[2], 0)
+            grid.setPadding(0, 0, 0, dp(16) + edge[3])
             notice.layoutParams = (notice.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(64) + edge[1] }
             panelBody.setPadding(dp(18), dp(18) + edge[1], dp(18) + edge[2], dp(18) + edge[3])
             insets
         }
     }
 
+    // The main screen
+
+    private fun buildHome(): LinearLayout {
+        lastName = text("", 15f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        lastLabel = text("", 12f, MUTED)
+        lastTime = text("", 12f, MUTED)
+        lastCard = row().apply {
+            background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), round(0xFF18181B.toInt(), 12), null)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            addView(ImageView(context).apply { setImageResource(R.drawable.play) }, LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
+            addView(column().apply {
+                addView(lastName)
+                addView(row().apply {
+                    addView(lastLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+                    addView(lastTime)
+                })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            setOnClickListener { resumePlaying() }
+        }
+        notes = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        adapter = VideoAdapter(this, ::time)
+        grid = GridView(this).apply {
+            numColumns = GridView.AUTO_FIT
+            columnWidth = dp(140)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            horizontalSpacing = dp(12)
+            verticalSpacing = dp(16)
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
+            adapter = this@MainActivity.adapter
+            setOnItemClickListener { _, _, i, _ ->
+                val video = this@MainActivity.adapter.getItem(i)
+                open(listOf(item(video.uri, video.id, video.name)), play = true)
+            }
+        }
+        val body = column().apply {
+            addView(row().apply {
+                addView(text("Pulse", 22f, INK).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
+                addView(icon(R.drawable.queue, "Queue") { togglePanel(Panel.QUEUE) })
+                addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
+            }, line(52, 0))
+            addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            addView(notes, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
+        }
+        home = object : FrameLayout(this) {
+            /** A touch beside an open panel only closes it, as over a video. */
+            override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+                if (shownPanel == null) return false
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) showPanel(null)
+                return true
+            }
+        }.apply {
+            setBackgroundColor(0xFF0A0A0B.toInt())
+            // Otherwise touches would reach the video behind it.
+            isClickable = true
+            visibility = View.GONE
+            addView(body, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        root.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        return body
+    }
+
+    private fun showHome(show: Boolean) {
+        if (!show && !atHome) return
+        if (show) {
+            if (hasVideo()) player.pause()
+            savePosition()
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        atHome = show
+        home.visibility = if (show) View.VISIBLE else View.GONE
+        showControls(true)
+        if (!show) return
+        readVideos()
+        if (Library.access(this) == Access.NONE && !store.askedVideos) askForVideos(byUser = false)
+    }
+
+    private fun readVideos() {
+        if (Library.access(this) == Access.NONE) videos = null
+        fillHome()
+        if (Library.access(this) == Access.NONE) return
+        thread {
+            val found = try { Library.read(applicationContext) } catch (_: Exception) { emptyList() }
+            ui.post {
+                videos = found
+                if (atHome && !isDestroyed) fillHome()
+            }
+        }
+    }
+
+    private fun fillHome() {
+        showLast()
+        val found = videos
+        adapter.show(found.orEmpty(), store.positions(), accent)
+        notes.removeAllViews()
+        fun button(label: String, main: Boolean, act: () -> Unit) =
+            notes.addView(chip(label, main, act), LinearLayout.LayoutParams(dp(200), dp(44)).apply { topMargin = dp(10) })
+        fun say(words: String) = notes.addView(text(words, 15f, INK).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(72); bottomMargin = dp(8) })
+        when (Library.access(this)) {
+            Access.NONE -> {
+                say("Allow Pulse to show the videos on this phone here")
+                button("Show my videos", true) { askForVideos(byUser = true) }
+                button("Open file", false) { pick(PICK_MEDIA) }
+            }
+            Access.SOME -> {
+                if (found != null && found.isEmpty()) say("You have not chosen any videos yet")
+                button("Choose more videos", false) { askForVideos(byUser = true) }
+            }
+            Access.ALL -> if (found != null && found.isEmpty()) {
+                say("No videos on this phone yet")
+                button("Open file", true) { pick(PICK_MEDIA) }
+                button("Web link", false) { askLink() }
+            }
+        }
+    }
+
+    /** The file that is open behind the main screen, which is the one from the last time after a start. */
+    private fun showLast() {
+        val item = player.currentMediaItem
+        lastCard.visibility = if (item == null) View.GONE else View.VISIBLE
+        if (item == null) return
+        val name = item.mediaMetadata.title.toString()
+        val label = if (player.isPlaying) "Playing" else if (player.currentPosition > 0) "Continue" else "Play again"
+        lastName.text = name
+        lastLabel.text = label
+        lastTime.text = if (player.duration > 0) times(player.currentPosition) else ""
+        lastCard.contentDescription = "$label $name"
+    }
+
+    private var askedByUser = false
+
+    private fun askForVideos(byUser: Boolean) {
+        store.askedVideos = true
+        askedByUser = byUser
+        askedAt = SystemClock.elapsedRealtime()
+        requestPermissions(Library.permissions, ASK_VIDEOS)
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request != ASK_VIDEOS) return
+        readVideos()
+        // After a second no, Android answers by itself and shows nothing. Then only its settings help.
+        if (!askedByUser || Library.access(this) != Access.NONE || SystemClock.elapsedRealtime() - askedAt > 400) return
+        away = true
+        tell("Allow videos under Permissions")
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
     private fun resumePlaying() {
+        showHome(false)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
         player.play()
@@ -908,12 +1093,13 @@ class MainActivity : Activity() {
     private fun showFile() {
         val item = player.currentMediaItem
         title.text = item?.mediaMetadata?.title ?: "Pulse"
-        home.visibility = if (item == null) View.VISIBLE else View.GONE
         item?.localConfiguration?.let { store.lastUri = it.uri.toString() }
         showTime()
+        if (atHome) fillHome()
     }
 
     private fun showTime() {
+        if (atHome) showLast()
         if (dragging) return
         val length = player.duration.coerceAtLeast(0)
         seek.progress = if (length > 0) (player.currentPosition * 1000 / length).toInt() else 0
@@ -929,18 +1115,19 @@ class MainActivity : Activity() {
 
     private fun showControls(wanted: Boolean) {
         val show = wanted && !locked && !small
-        controls.visibility = if (show) View.VISIBLE else View.GONE
+        val bars = show || atHome && !small
+        controls.visibility = if (show && !atHome) View.VISIBLE else View.GONE
         ui.removeCallbacks(hide)
         if (show && player.isPlaying) ui.postDelayed(hide, HIDE_AFTER_MS)
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (show) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
+                if (bars) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
             }
         } else @Suppress("DEPRECATION") {
             val layout = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            window.decorView.systemUiVisibility = if (show) layout else layout or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            window.decorView.systemUiVisibility = if (bars) layout else layout or View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
     }
@@ -1150,11 +1337,24 @@ class MainActivity : Activity() {
         }
         fun by(change: Long): () -> Unit = { delay(renderers.delayMs + change) }
         chips("−0.5" to by(-500), "−0.1" to by(-100), "0" to { delay(0) }, "+0.1" to by(100), "+0.5" to by(500))
+        heading("Text color")
+        swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
+        heading("Background color")
+        swatches(SUBTITLE_BACK_COLORS.map { "${it.first} background" to (it.second or (0xFF shl 24)) }, if (store.subtitleBackground > 0) store.subtitleBackColor else -1) {
+            store.subtitleBackColor = it
+            // Otherwise nothing would change on the video.
+            if (store.subtitleBackground == 0) store.subtitleBackground = SUBTITLE_BACK_START
+            styleSubtitles()
+        }
+        slider("Background strength", 0, 100, store.subtitleBackground, "%") { store.subtitleBackground = it; styleSubtitles() }
         slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
         slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
-        heading("Color")
-        swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
-        slider("Background", 0, 100, store.subtitleBackground, "%") { store.subtitleBackground = it; styleSubtitles() }
+        heading("Font")
+        oneOf(SUBTITLE_FONTS.map { it.first }, store.subtitleFont) { store.subtitleFont = it; styleSubtitles(); fillPanel() }
+        heading("Letters")
+        oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
+        heading("Edge")
+        oneOf(SUBTITLE_EDGES.map { it.first }, store.subtitleEdge) { store.subtitleEdge = it; styleSubtitles(); fillPanel() }
     }
 
     private fun sizePicture() {
@@ -1215,8 +1415,13 @@ class MainActivity : Activity() {
         val view = video.subtitleView ?: return
         view.setApplyEmbeddedStyles(false)
         view.setApplyEmbeddedFontSizes(false)
-        view.setStyle(CaptionStyleCompat(SUBTITLE_COLORS[store.subtitleColor.coerceIn(SUBTITLE_COLORS.indices)].second or (0xFF shl 24),
-            (store.subtitleBackground * 255 / 100) shl 24, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+        fun <T> List<T>.at(i: Int) = this[i.coerceIn(indices)]
+        val color = SUBTITLE_COLORS.at(store.subtitleColor).second or (0xFF shl 24)
+        val back = SUBTITLE_BACK_COLORS.at(store.subtitleBackColor).second or ((store.subtitleBackground * 255 / 100) shl 24)
+        // A black edge would not show on black letters.
+        val edge = if (color == Color.BLACK) Color.WHITE else Color.BLACK
+        val font = Typeface.create(SUBTITLE_FONTS.at(store.subtitleFont).second, if (store.subtitleBold) Typeface.BOLD else Typeface.NORMAL)
+        view.setStyle(CaptionStyleCompat(color, back, Color.TRANSPARENT, SUBTITLE_EDGES.at(store.subtitleEdge).second, edge, font))
         view.setFractionalTextSize(store.subtitleSize / 720f * 1.3f)
         view.setBottomPaddingFraction(0.06f + store.subtitlePosition / 100f)
     }
@@ -1287,7 +1492,7 @@ class MainActivity : Activity() {
         seek.progressTintList = tint
         seek.thumbTintList = tint
         playButton.background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), round(accent, 26), null)
-        home.getChildAt(2).background = round(accent, 10)
+        fillHome()
     }
 
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -1329,16 +1534,19 @@ class MainActivity : Activity() {
 
     private fun swatches(colors: List<Pair<String, Int>>, chosen: Int, act: (Int) -> Unit) = panelBody.addView(row().apply {
         colors.forEachIndexed { i, (name, color) ->
-            addView(View(context).apply {
+            val dot = View(context).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(color)
-                    // White would not show on white.
-                    if (i == chosen) setStroke(dp(3), if (color == Color.WHITE) accent else Color.WHITE)
+                    // White would not show on white, and black not on the panel.
+                    if (i == chosen) setStroke(dp(3), if (color == Color.WHITE) accent else Color.WHITE) else setStroke(dp(1), 0xFF4A4A50.toInt())
                 }
+            }
+            addView(FrameLayout(context).apply {
+                addView(dot, FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER))
                 contentDescription = name
                 setOnClickListener { act(i); fillPanel() }
-            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+            }, LinearLayout.LayoutParams(0, dp(38), 1f))
         }
     })
 
