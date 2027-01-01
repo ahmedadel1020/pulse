@@ -13,6 +13,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .SelectSubtitle(_) => {}
         .SelectAudio(_) => {}
         .PlayPlaylist(_) | .AskLink | .AskPlaylistName | .SubmitEntry => {}
+        .FindOnline | .PickOnline(_) | .PickTitle(_) | .AskSubtitleTitle | .AskAddon => {}
         .CloseEntry => { s.entry = .None }
         .EditEntry(edit) => {
             if std.mem.take(mut s.entry) is .Some(entry) {
@@ -298,6 +299,20 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.eq = eq_preset_bands(preset)
             MediaEngine.set_eq(s.eq)
             s.status_message = "Equalizer: ${eq_preset_name(preset)}"
+        }
+        .ToggleOnlineAuto => { s.online_auto = !s.online_auto }
+        .ShowLanguages(open) => {
+            s.online.languages_open = open
+            // Search again with the new choice, unless something from the last one is in use.
+            let used = false
+            for t in s.subtitle_tracks { if t.source is .Online(_) { used = true } }
+            if !open && !used && s.online.step == .Idle { s.online.path = "" }
+        }
+        .ToggleLanguage(idx) => {
+            if idx < LANGUAGES.len() { toggle_language(mut s.subtitle_languages, LANGUAGES[idx]) }
+        }
+        .DropAddon(idx) => {
+            if idx < s.subtitle_addons.len() && s.online.step == .Idle { let _ = s.subtitle_addons.remove(idx) catch { _ => return } }
         }
         .ToggleAnime4K => {
             s.anime4k = !s.anime4k

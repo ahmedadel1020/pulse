@@ -3,11 +3,16 @@ namespace kineto
 
 priv fn entry_box(mut v: ui.View<Msg>, s: PlayerState, entry: Entry) {
     let (left, top) = entry_box_at(v.width(), v.height())
-    let is_address = entry.kind == .Link
+    let (title, name, about, done) = match entry.kind {
+        .Link => ("Play a web link", "Web address", "It must lead to a video or music file, not to a page.", "Play")
+        .PlaylistName => ("Save the queue as a playlist", "Name", "A playlist with the same name is replaced.", "Save")
+        .SubtitleTitle => ("Find subtitles for", "Title", "For an episode, add it like this: Silo S1E3", "Find")
+        .Addon => ("Add a Stremio add-on", "Link of the add-on", "SubSource and SubDL give you a link that ends in manifest.json.", "Add")
+    }
     v.col("entry_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
         let box = v.style(ui.Style { bg: .Some(rgb(CARD)), border_w: 1.0, border: .Some(rgb(0x3a3a3eu32)), radius: ENTRY_RADIUS, pad: ui.Insets.all(18.0) })
         v.col("entry", ui.Box { style: box, w: .Fixed { pt: ENTRY_W }, h: .Fixed { pt: ENTRY_H }, gap: 10.0 }) { mut v =>
-            put_text(mut v, "entry_title", if is_address { "Play a web link" } else { "Save the queue as a playlist" }, INK, 15.0, ui.FACE_SEMIBOLD)
+            put_text(mut v, "entry_title", title, INK, 15.0, ui.FACE_SEMIBOLD)
             let id = v.scope_id().child("field")
             let line = v.style(ui.Style {
                 font: ui.Font.sized(13.0, ui.FACE_REGULAR)
@@ -19,15 +24,14 @@ priv fn entry_box(mut v: ui.View<Msg>, s: PlayerState, entry: Entry) {
                 pad: ui.Insets.xy(10.0, 7.0)
                 focus_for: id
             })
-            v.text_field("field", if is_address { "Web address" } else { "Name" }, entry.field, ui.FieldSpec { style: line }) { move change => Msg.EditEntry(EntryEdit { change }) }
+            v.text_field("field", name, entry.field, ui.FieldSpec { style: line }) { move change => Msg.EditEntry(EntryEdit { change }) }
             v.on_key(.Enter, ui.Mods {}, Msg.SubmitEntry)
             v.on_key(.Escape, ui.Mods {}, Msg.CloseEntry)
-            let about = if is_address { "It must lead to a video or music file, not to a page." } else { "A playlist with the same name is replaced." }
             hint(mut v, "entry_hint", if entry.problem.is_empty() { about } else { entry.problem })
             v.spacer("entry_fill", .Fixed { pt: 1.0 }, .Fill)
             v.row("entry_end", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
                 chip_button(mut v, "entry_no", "Cancel", false, s.accent, 92.0, Msg.CloseEntry)
-                chip_button(mut v, "entry_yes", if is_address { "Play" } else { "Save" }, true, s.accent, 92.0, Msg.SubmitEntry)
+                chip_button(mut v, "entry_yes", done, true, s.accent, 92.0, Msg.SubmitEntry)
             }
         }
     }

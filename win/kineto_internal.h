@@ -214,6 +214,9 @@ void kw_eq_flush(KwEqualizer *eq);
 void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames);
 IMFTransform *kw_eq_create_transform(void);
 
+// files.c
+int32_t kw_make_utf8(uint8_t *bytes, DWORD size, size_t cap);
+
 // lead_filter.c
 IMFTransform *kw_create_lead_filter(void);
 

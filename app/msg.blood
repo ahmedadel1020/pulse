@@ -57,6 +57,21 @@ pub enum Msg {
     SetSubtitleBold(bool)
     ResetSubtitleStyle
     OpenSubtitles
+    /// Look for subtitles on the internet now.
+    FindOnline
+    /// Show an entry of `OnlineSearch.found`.
+    PickOnline(u64)
+    /// Search again with an entry of `OnlineSearch.matches`.
+    PickTitle(u64)
+    ToggleOnlineAuto
+    /// Show all languages to choose from.
+    ShowLanguages(bool)
+    /// An entry of `LANGUAGES`.
+    ToggleLanguage(u64)
+    DropAddon(u64)
+    /// Open the box for the title of the video, or for the link of an add-on.
+    AskSubtitleTitle
+    AskAddon
     OpenSettings
     /// Check for an update, or install the one that is ready.
     UseUpdate

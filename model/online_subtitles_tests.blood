@@ -1,0 +1,59 @@
+/// Answers of the title and subtitle services, and the choice among them.
+namespace kineto
+
+priv fn silo() -> TitleGuess { guess_title("Silo.S01E03.Machines.2160p.ATVP.WEB-DL.HEVC-Vyndros.mkv") }
+
+test "languages are known by code and by name" {
+    assert known_language("ara") == "Arabic" && known_language("ar") == "Arabic" && known_language("arabic") == "Arabic"
+    assert known_language("pob") == "Portuguese" && known_language("zht") == "Chinese"
+    assert known_language("tlh") == "" && known_language("") == ""
+    let chosen: Vec<str> = ["Arabic"]
+    toggle_language(mut chosen, "English")
+    toggle_language(mut chosen, "Arabic")
+    assert chosen.len() == 1 && chosen[0] == "English"
+    assert valid_languages(["eng", "English", "x", "ar"]).len() == 2
+}
+
+test "the services are asked with escaped titles and episode numbers" {
+    assert title_query(guess_title("Dune Part Two 2024.mkv")) == "https://v3-cinemeta.strem.io/catalog/movie/top/search=Dune%20Part%20Two.json"
+    assert title_query(silo()).contains("/catalog/series/top/search=Silo.json")
+    assert subtitle_query("https://a.b", silo(), "tt1") == "https://a.b/subtitles/series/tt1:1:3.json"
+    assert escape_part("é/?") == "%C3%A9%2F%3F"
+}
+
+test "the title with the same name and year comes first" {
+    let text = "{\"metas\":[{\"id\":\"tt1160419\",\"name\":\"Dune\",\"releaseInfo\":\"2021\"},{\"id\":\"kitsu:1\",\"name\":\"Dune\"},{\"id\":\"tt0087182\",\"name\":\"Dune\",\"releaseInfo\":\"1984\"},{\"id\":\"tt9\",\"name\":\"Duna\"}]}"
+    let m = read_matches(text, guess_title("Dune.1984.mkv"))
+    assert m.len() == 3 && m[0].id == "tt0087182"
+    assert read_matches("no answer", silo()).len() == 0
+    let the = "{\"metas\":[{\"id\":\"tt2\",\"name\":\"Matrix Reloaded\"},{\"id\":\"tt1\",\"name\":\"The Matrix\"}]}"
+    assert read_matches(the, guess_title("Matrix.mkv"))[0].id == "tt1"
+}
+
+test "subtitles come in the preferred order with the same release first" {
+    let text = "{\"subtitles\":[{\"id\":\"1\",\"url\":\"https://x/1\",\"lang\":\"eng\",\"subtitleFileName\":\"Silo.S01E03.WEB-DL-Other.srt\"},{\"id\":\"2\",\"url\":\"https://x/2\",\"lang\":\"ara\",\"subtitleFileName\":\"Silo.S01E03.BluRay.srt\"},{\"id\":\"3\",\"url\":\"https://x/3\",\"lang\":\"ara\",\"subtitleFileName\":\"Silo.S01E03.Machines.ATVP.WEB-DL.Vyndros.srt\"},{\"id\":\"4\",\"url\":\"file:///c\",\"lang\":\"ara\"},{\"id\":\"5\",\"url\":\"https://x/5\",\"lang\":\"fre\"},{\"id\":6,\"url\":\"https://x/6\",\"lang\":\"Arabic\"}]}"
+    let all: Vec<OnlineSubtitle> = []
+    let want: Vec<str> = ["Arabic", "English"]
+    read_listing(text, "Mine", "Silo.S01E03.Machines.2160p.ATVP.WEB-DL.HEVC-Vyndros.mkv", want.view_of(), mut all)
+    assert all.len() == 4
+    let found = sort_listing(all, want.view_of(), 2)
+    assert found.len() == 3 && found[0].url == "https://x/3" && found[2].language == "English"
+    assert best_online(found.view_of()) == .Some(0)
+    assert all[3].label == "Mine"
+}
+
+test "results are named by what differs between them" {
+    assert short_release("Dune.Part.Two.2024.1080p.WEB-DL-Group.srt", "Dune: Part Two") == "1080p WEB-DL-Group"
+    assert short_release("Silo.S01E03.Machines.ATVP.srt", "Silo") == "Machines ATVP"
+    assert short_release("Silo.S01E03.srt", "Silo") == "Silo.S01E03.srt"
+}
+
+test "an add-on is known by the address that its page gives" {
+    assert clean_addon(" stremio://sub.example/abc=/manifest.json ") == .Some("https://sub.example/abc=")
+    assert clean_addon("https://sub.example/manifest.json") == .Some("https://sub.example")
+    assert clean_addon("https://sub.example/configure") == .None
+    assert read_manifest("{\"name\":\"SubSource\",\"resources\":[\"subtitles\"]}") == .Some("SubSource")
+    assert read_manifest("{\"name\":\"SubDL\",\"resources\":[{\"name\":\"subtitles\",\"types\":[\"movie\"]}]}") == .Some("SubDL")
+    assert read_manifest("{\"name\":\"Films\",\"resources\":[\"stream\"]}") == .None
+    assert read_manifest("<html>") == .None
+}

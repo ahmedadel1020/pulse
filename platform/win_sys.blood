@@ -11,6 +11,12 @@ pub extern service KinetoWinSys {
     fn link_busy() -> i32 = "kineto_link_busy"
     /// Opens a link that has just worked, and waits for it.
     fn link_prepare(url: [u8]) = "kineto_link_prepare"
+    /// Starts to get a text from the web. A new request replaces the one before.
+    fn web_start(url: [u8]) = "kineto_web_start"
+    /// 0 while the request runs, 1 when it has worked, and -1 when it has failed or there is none.
+    fn web_state() -> i32 = "kineto_web_state"
+    /// Hands over the text as UTF-8 and forgets it. Returns its length, or a negative number.
+    fn web_take(mut out_buf: [u8]) -> i32 = "kineto_web_take"
     /// Closes the open file, for when the next one is not ready yet.
     fn mf_close() = "kineto_mf_close"
     /// Keeps the picture on screen while the open file is opened again.

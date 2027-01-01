@@ -7,7 +7,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         return
     }
     let is_fullscreen_enter = false
-    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_)
+    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_) || msg is .ShowLanguages(true)
     if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .SetSubtitleBackColor(_) || msg is .SetSubtitleEdge(_) || msg is .SetSubtitleBold(_) || msg is .ResetSubtitleStyle {
         s.subtitle_preview_until_ms = KinetoWinSys.now_ms() + 2500
     }
@@ -36,6 +36,11 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .UseUpdate => use_update(mut s)
         .AskLink => ask(mut s, .Link)
         .AskPlaylistName => ask(mut s, .PlaylistName)
+        .AskSubtitleTitle => ask(mut s, .SubtitleTitle)
+        .AskAddon => ask(mut s, .Addon)
+        .FindOnline => find_online(mut s)
+        .PickOnline(idx) => pick_online(mut s, idx)
+        .PickTitle(idx) => pick_title(mut s, idx)
         .SubmitEntry => submit_entry(mut s)
         .PlayPlaylist(idx) => play_playlist(mut s, idx)
         .OpenRecent(idx) => open_recent(mut s, idx)

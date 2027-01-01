@@ -1,0 +1,76 @@
+/// The card that finds subtitles on the internet, in the subtitles tab.
+namespace kineto
+
+priv fn online_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
+    v.col("sub_online", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Online")
+        let chosen = s.subtitle_languages.len()
+        v.row("onl_lang", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let names = if chosen == 0 { "Choose your languages" } else { std.text.join(s.subtitle_languages, ", ") }
+            put_text(mut v, "names", fit_text(mut v, names, 12.5, ui.FACE_REGULAR, inner - 84.0), if chosen == 0 { INK_MUTED } else { INK_SOFT }, 12.5)
+            let open = s.online.languages_open
+            text_button(mut v, "onl_lang_open", if open { "Done" } else if chosen == 0 { "Choose" } else { "Change" }, s.accent, 72.0, Msg.ShowLanguages(!open))
+        }
+        if s.online.languages_open {
+            language_grid(mut v, s, inner)
+        } else {
+            online_results(mut v, s, inner)
+        }
+        switch_row(mut v, "onl_auto", "Search when a video opens", s.online_auto, s.accent, Msg.ToggleOnlineAuto)
+        for i in 0..s.subtitle_addons.len() {
+            let name = s.subtitle_addons[i].name
+            v.row("onl_add_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                put_text(mut v, "name", fit_text(mut v, name, 12.5, ui.FACE_REGULAR, inner - 40.0), INK_SOFT, 12.5)
+                icon_button(mut v, "rm", ICON_REMOVE, "Remove $name", 26.0, 10.0, INK_SOFT, Msg.DropAddon(i))
+            }
+        }
+        chip_button(mut v, "onl_add", "Add SubSource, SubDL, or another add-on…", false, s.accent, inner, Msg.AskAddon)
+        hint(mut v, "onl_privacy", "Sends only the title to these services.")
+    }
+}
+
+priv fn language_grid(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
+    let gap: f32 = 6.0
+    let w = (inner - gap * 2.0) / 3.0
+    hint(mut v, "onl_order", "The one you choose first is preferred.")
+    for row in 0..(LANGUAGES.len() + 2) / 3 {
+        v.row("langs_$row", ui.Box { w: .Fill, gap }) { mut v =>
+            for i in row * 3..std.num.min(row * 3 + 3, LANGUAGES.len()) {
+                chip_button(mut v, "lang_$i", LANGUAGES[i], s.subtitle_languages.contains(LANGUAGES[i]), s.accent, w, Msg.ToggleLanguage(i))
+            }
+        }
+    }
+}
+
+priv fn online_results(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
+    let o = s.online
+    let busy = o.step != .Idle
+    if o.matches.len() > 0 || !o.guess.title.is_empty() {
+        v.row("onl_title", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let shown = title_line(o.guess)
+            if o.matches.len() > 0 {
+                let m = o.matches[o.match_at]
+                shown = if o.guess.episode > 0 { "${m.name} · S${o.guess.season} E${o.guess.episode}" } else if m.year.is_empty() { m.name.clone() } else { "${m.name} (${m.year})" }
+            }
+            put_text(mut v, "name", fit_text(mut v, shown, 12.5, ui.FACE_MEDIUM, inner - 104.0), INK, 12.5, ui.FACE_MEDIUM)
+            if !busy { text_button(mut v, "onl_wrong", "Wrong title?", s.accent, 92.0, Msg.AskSubtitleTitle) }
+        }
+    }
+    if busy { hint(mut v, "onl_busy", if o.step == .File { "Downloading…" } else { "Searching…" }) }
+    for i in 0..o.found.len() {
+        let f = o.found[i]
+        if f.failed { continue }
+        let on = false
+        if s.subtitles_enabled { if s.subtitle_track is .Some(t) { if s.subtitle_tracks[t].source is .Online(known) { on = known == i } } }
+        track_row(mut v, s, "onl_$i", short_release(f.label, if o.matches.len() > 0 { o.matches[o.match_at].name } else { o.guess.title }), f.language, on, inner, Msg.PickOnline(i))
+    }
+    if !busy && !o.note.is_empty() { hint(mut v, "onl_note", o.note) }
+    // Films of the same name.
+    if !busy && o.matches.len() > 1 && o.found.len() == 0 {
+        hint(mut v, "onl_others", "Or is it one of these?")
+        for i in 0..o.matches.len() {
+            if i != o.match_at { track_row(mut v, s, "onl_m_$i", o.matches[i].name, o.matches[i].year, false, inner, Msg.PickTitle(i)) }
+        }
+    }
+    if !busy { chip_button(mut v, "onl_find", if o.found.len() > 0 { "Search again" } else { "Find subtitles" }, false, s.accent, inner, Msg.FindOnline) }
+}

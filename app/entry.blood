@@ -14,6 +14,11 @@ priv fn ask(mut s: PlayerState, kind: EntryKind) needs { KinetoWinSys } {
         entry.field.set(free_playlist_name(s.playlists.view_of()))
         entry.field.select_all()
     }
+    if kind == .SubtitleTitle {
+        if current_track(s).is_none() { return }
+        entry.field.set(if s.online.guess.title.is_empty() { guess_title(s.subtitles_for).title } else { s.online.guess.title })
+        entry.field.select_all()
+    }
     s.entry = .Some(move entry)
 }
 
@@ -25,6 +30,18 @@ priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.
             return
         }
         entry.problem = "Use an address like https://example.com/film.mp4"
+    } else if entry.kind == .Addon {
+        if clean_addon(entry.field.value) is .Some(url) {
+            add_addon(mut s, url)
+            return
+        }
+        entry.problem = "Use the link that ends in manifest.json"
+    } else if entry.kind == .SubtitleTitle {
+        if !guess_from_name(entry.field.value).title.is_empty() {
+            find_typed_title(mut s, entry.field.value)
+            return
+        }
+        entry.problem = "Type the title"
     } else {
         let name = clean_name(entry.field.value)
         if !name.is_empty() {
@@ -42,7 +59,7 @@ priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.
 
 /// Whether the box stays open after `msg`. Anything else that the user does closes it.
 priv fn keeps_entry(msg: Msg) -> bool {
-    msg is .EditEntry(_) || msg is .SubmitEntry || msg is .AskLink || msg is .AskPlaylistName || msg is .Noop || msg is .SetVolume(_) || msg is .SeekMs(_) || msg is .TrackEnded
+    msg is .EditEntry(_) || msg is .SubmitEntry || msg is .AskLink || msg is .AskPlaylistName || msg is .AskSubtitleTitle || msg is .AskAddon || msg is .Noop || msg is .SetVolume(_) || msg is .SeekMs(_) || msg is .TrackEnded
 }
 
 /// Puts a playlist in the queue and plays its first file that is still there.

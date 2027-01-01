@@ -74,6 +74,10 @@ priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.
             s.subtitle_cues = read_mp4_subtitles(path, index)
             s.subtitle_cues.len() > 0
         }
+        .Online(found) => {
+            s.subtitle_cues = online_cues(s.online.found[found].text)
+            s.subtitle_cues.len() > 0
+        }
     }
     if !ok { show_notice(mut s, "Cannot read the subtitles: $label") }
 }

@@ -1,0 +1,184 @@
+/// Works out which film or episode a file holds from its name.
+namespace kineto
+
+@derive(Eq, Show)
+pub struct TitleGuess {
+    /// Nothing when the name says nothing.
+    pub title: str = ""
+    pub year: u64 = 0
+    /// Both are zero for a film.
+    pub season: u64 = 0
+    pub episode: u64 = 0
+}
+
+/// What release names put after the title.
+const RELEASE_WORDS: Vec<str> = [
+    "2160p", "1440p", "1080p", "1080i", "720p", "576p", "540p", "480p", "360p", "4k", "8k", "uhd", "fhd"
+    "bluray", "blu", "bdrip", "brrip", "bdremux", "remux", "web", "webrip", "webdl", "hdtv", "hdrip", "dvdrip", "dvd", "hdcam", "cam"
+    "x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx", "av1", "10bit", "8bit", "hdr", "hdr10", "dv", "sdr"
+    "aac", "ac3", "eac3", "ddp5", "dd5", "dts", "flac", "atmos", "truehd"
+    "proper", "repack", "extended", "unrated", "remastered", "imax", "multi", "dual", "dubbed", "subbed", "complete", "amzn", "nf", "atvp", "dsnp", "hmax"
+]
+
+pub fn guess_title(path: str) -> TitleGuess {
+    let norm = link_path(path).replace("\\", "/")
+    let parts = norm.split("/")
+    let name = strip_extension(file_title(path))
+    let guess = read_name(name)
+    if is_link(path) || !guess.title.is_empty() { return guess_from_name(name) }
+    // "S01E02.mkv" in a folder with the name of the show, or in "Season 1" below that.
+    let up: u64 = 2
+    while up <= 3 && up < parts.len() {
+        let folder = read_name(parts[parts.len() - up])
+        if guess.season == 0 { guess.season = folder.season }
+        if !folder.title.is_empty() {
+            guess.title = folder.title.clone()
+            if guess.year == 0 { guess.year = folder.year }
+            break
+        }
+        up += 1
+    }
+    if guess.episode > 0 && guess.season == 0 { guess.season = 1 }
+    guess
+}
+
+/// The same for a name without folders. The title is empty when the name starts with the episode.
+pub fn guess_from_name(name: str) -> TitleGuess {
+    let out = read_name(name)
+    // Anime is numbered without seasons.
+    if out.episode > 0 && out.season == 0 { out.season = 1 }
+    out
+}
+
+priv fn read_name(name: str) -> TitleGuess {
+    let words = name_words(name)
+    let out = TitleGuess {}
+    let end = words.len()
+    for i in 0..words.len() {
+        let w = std.text.ascii_lower_str(words[i])
+        if read_episode(w) is .Some(found) {
+            let (season, episode) = found
+            out.season = season
+            out.episode = episode
+            // "S01 E02"
+            if episode == 0 && i + 1 < words.len() {
+                if numbered(std.text.ascii_lower_str(words[i + 1]), ["e", "ep"]) is .Some(n) { out.episode = n }
+            }
+            end = i
+            break
+        }
+        if numbered(w, ["e", "ep"]) is .Some(n) {
+            out.episode = n
+            end = i
+            break
+        }
+        if i + 1 < words.len() && (w == "season" || w == "episode" || w == "ep" || w == "-") {
+            if numbered(std.text.ascii_lower_str(words[i + 1]), [""]) is .Some(n) {
+                // "Title - 05", as anime is named, but not "Title - 2013".
+                if n > 0 && n < 1900 {
+                    if w == "season" { out.season = n } else { out.episode = n }
+                    end = std.num.min(end, i)
+                    if w != "season" { break }
+                }
+            }
+        }
+        if i > 0 && is_release_word(w) {
+            end = std.num.min(end, i)
+            break
+        }
+    }
+    // The last year, because a title may hold one too: "Blade Runner 2049 2017".
+    for i in 1..std.num.max(end, 1) {
+        if words[i].len() == 4 {
+            let n = std.num.parse_u64(words[i]) catch { _ => 0 }
+            if n >= 1900 && n < 2100 { out.year = n }
+        }
+    }
+    if out.year > 0 {
+        let last = end
+        while last > 1 && words[last - 1] != "${out.year}" { last -= 1 }
+        if last > 1 { end = last - 1 }
+    }
+    while end > 0 && words[end - 1] == "-" { end -= 1 }
+    let kept: Vec<str> = []
+    for i in 0..end { kept.push(words[i].clone()) }
+    out.title = std.text.join(kept, " ")
+    out
+}
+
+/// Words of a file name. What stands in brackets goes, except for a year.
+priv fn name_words(name: str) -> Vec<str> {
+    let plain = ""
+    let inside = ""
+    let depth: u64 = 0
+    for i in 0..name.len() {
+        if !name.is_char_boundary(i) { continue }
+        let next = i + 1
+        while next < name.len() && !name.is_char_boundary(next) { next += 1 }
+        let c = name[i..next]
+        if c == "[" || c == "(" || c == "{" {
+            depth += 1
+            inside = ""
+        } else if (c == "]" || c == ")" || c == "}") && depth > 0 {
+            depth -= 1
+            let year = std.num.parse_u64(inside.trim()) catch { _ => 0 }
+            plain.push(if year >= 1900 && year < 2100 { " $year " } else { " " })
+        } else if depth > 0 {
+            inside.push(c)
+        } else {
+            plain.push(if c == "." || c == "_" { " " } else { c })
+        }
+    }
+    let out: Vec<str> = []
+    for w in plain.split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+priv fn is_release_word(w: str) -> bool {
+    let first = w.split("-")[0].clone()
+    for known in RELEASE_WORDS { if known == first { return true } }
+    false
+}
+
+/// The number in "e05" or "05v2", after one of `starts`.
+priv fn numbered(w: str, starts: [str]) -> Option<u64> {
+    for start in starts {
+        if !w.starts_with(start) { continue }
+        let end = start.len()
+        while end < w.len() && is_digit(w.byte(end)) { end += 1 }
+        if end == start.len() || end > start.len() + 4 { continue }
+        let rest = w[end..w.len()].clone()
+        if !(rest.is_empty() || (rest.len() == 2 && rest.starts_with("v") && is_digit(rest.byte(1)))) { continue }
+        let n = std.num.parse_u64(w[start.len()..end]) catch { _ => continue }
+        return .Some(n)
+    }
+    .None
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+/// Season and episode in "s01e02", "s01e02e03", "s01e02-e03", "1x02", or "s01", which has no episode.
+priv fn read_episode(w: str) -> Option<(u64, u64)> {
+    let at: u64 = if w.starts_with("s") { 1 } else { 0 }
+    let first = at
+    while at < w.len() && is_digit(w.byte(at)) { at += 1 }
+    if at == first || at > first + 2 { return .None }
+    let season = std.num.parse_u64(w[first..at]) catch { _ => return .None }
+    if at == w.len() { return if first == 1 { .Some((season, 0)) } else { .None } }
+    let mark: u8 = if first == 1 { 101u8 } else { 120u8 }
+    if w.byte(at) != mark { return .None }
+    let start = at + 1
+    at = start
+    while at < w.len() && is_digit(w.byte(at)) { at += 1 }
+    if at == start || at > start + 4 { return .None }
+    // "1x264" is no episode.
+    if first == 0 && at > start + 2 { return .None }
+    let episode = std.num.parse_u64(w[start..at]) catch { _ => return .None }
+    .Some((season, episode))
+}
+
+/// "Silo · S1 E3" or "Dune Part Two (2024)".
+pub fn title_line(g: TitleGuess) -> str {
+    if g.episode > 0 { return "${g.title} · S${g.season} E${g.episode}" }
+    if g.year > 0 { "${g.title} (${g.year})" } else { g.title.clone() }
+}

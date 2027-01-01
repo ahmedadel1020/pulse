@@ -76,6 +76,11 @@ int32_t kineto_read_text_file(const uint8_t *path_ptr, size_t path_len, uint8_t 
     BOOL ok = ReadFile(h, out_ptr, (DWORD)out_cap, &read, NULL);
     CloseHandle(h);
     if (!ok) return -4;
+    return kw_make_utf8(out_ptr, read, out_cap);
+}
+
+// Converts `read` bytes of text in place. Returns the new length, or a negative number.
+int32_t kw_make_utf8(uint8_t *out_ptr, DWORD read, size_t out_cap) {
     int utf16 = read >= 2 && out_ptr[0] == 0xFF && out_ptr[1] == 0xFE;
     if (!utf16 && (read == 0 || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)out_ptr, (int)read, NULL, 0) > 0)) {
         return (int32_t)read;

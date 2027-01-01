@@ -60,6 +60,13 @@ pub struct PlayerState {
     pub subtitles_unsupported: u64 = 0
     /// Reads the chosen embedded track of an MKV bit by bit.
     pub subtitle_scan: TitleScan = TitleScan {}
+    /// The search for subtitles on the internet, and what it is made with.
+    pub online: OnlineSearch = OnlineSearch {}
+    /// Names from `LANGUAGES`, the one to show first in front.
+    pub subtitle_languages: Vec<str> = []
+    pub subtitle_addons: Vec<SubtitleAddon> = []
+    /// Search as soon as a video opens that has none in the first language.
+    pub online_auto: bool = true
     /// Above zero, subtitles show later. Kept only for the current file.
     pub subtitle_delay_ms: i64 = 0
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
@@ -143,6 +150,8 @@ pub struct SeekHover {
 pub enum EntryKind {
     Link
     PlaylistName
+    SubtitleTitle
+    Addon
 }
 
 pub struct Entry {
@@ -225,6 +234,7 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitles_unsupported = 0
     s.subtitle_scan = TitleScan {}
     s.subtitle_delay_ms = 0
+    if s.online.step != .Addon { s.online = OnlineSearch {} }
 }
 
 /// Starts over with the audio track, delay, and repeated part when `path` is another file than before.
@@ -268,6 +278,9 @@ pub struct PersistedState {
     pub playlist_open: bool = true
     pub subtitles_enabled: bool = true
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
+    pub subtitle_languages: Vec<str> = []
+    pub subtitle_addons: Vec<SubtitleAddon> = []
+    pub online_auto: bool = true
     pub layout: str = "obsidian"
     pub accent: str = "crimson"
     pub audio_language: str = ""
@@ -304,6 +317,9 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         playlist_open: s.playlist_open
         subtitles_enabled: s.subtitles_enabled
         subtitle_style: valid_subtitle_style(s.subtitle_style)
+        subtitle_languages: s.subtitle_languages.clone()
+        subtitle_addons: s.subtitle_addons.clone()
+        online_auto: s.online_auto
         layout: layout_tag(s.layout)
         accent: accent_tag(s.accent)
         audio_language: s.audio_language.clone()
@@ -333,6 +349,9 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.playlist_open = saved.playlist_open
     s.subtitles_enabled = saved.subtitles_enabled
     s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
+    s.subtitle_languages = valid_languages(saved.subtitle_languages)
+    s.subtitle_addons = saved.subtitle_addons.clone()
+    s.online_auto = saved.online_auto
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)
     s.audio_language = saved.audio_language.clone()

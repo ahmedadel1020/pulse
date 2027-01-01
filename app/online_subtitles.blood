@@ -1,0 +1,285 @@
+/// Finds subtitles on the internet for the open video. Each answer is waited for on passes of the event loop.
+namespace kineto
+
+const ONLINE_EACH_LANGUAGE: u64 = 4
+/// Downloads tried for one search before it gives up.
+const ONLINE_TRIES: u64 = 4
+
+priv fn fetch_web(url: str) needs { KinetoWinSys } {
+    let bytes = std.bytes.of_str(url)
+    KinetoWinSys.web_start(bytes.view_of())
+}
+
+/// What the last `fetch_web` brought, or nothing when it failed.
+priv fn take_web() -> Option<str> needs { KinetoWinSys } {
+    let cap: u64 = 4194304
+    let buf: Vec<u8> = Vec.filled(cap, 0u8)
+    let n = KinetoWinSys.web_take(mut buf.items.slice_mut(0, cap))
+    if n <= 0 { return .None }
+    let text = std.text.from_utf8(buf.slice(0, n.to_u64())) catch { _ => return .None }
+    .Some(text)
+}
+
+/// Starts a search by itself for a video that has just opened, and goes on with one. Returns whether anything changed.
+priv fn watch_online(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    if s.online.step == .Idle { return search_by_itself(mut s) }
+    if KinetoWinSys.web_state() == 0 { return false }
+    let answer = take_web()
+    match s.online.step {
+        .Idle => {}
+        .Title => on_titles(mut s, answer)
+        .List => on_listing(mut s, answer)
+        .File => on_file(mut s, move answer)
+        .Addon => on_manifest(mut s, answer)
+    }
+    true
+}
+
+priv fn search_by_itself(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    if !s.online_auto || s.subtitle_languages.len() == 0 || s.online.languages_open || !s.subtitles_enabled || !has_open_video(s) { return false }
+    let path = s.subtitles_for.clone()
+    if path.is_empty() || s.online.path == path { return false }
+    let .Some(track) = current_track(s) else { return false }
+    if track.path != path { return false }
+    s.online.path = path.clone()
+    // The user put a subtitle file next to the video for a reason.
+    for t in s.subtitle_tracks { if t.source is .File(_) { return false } }
+    if own_in_languages(s.subtitle_tracks.view_of(), s.subtitle_languages.view_of()) is .Some(own) {
+        let (i, place) = own
+        if place == 0 {
+            select_subtitle(mut s, i)
+            return true
+        }
+    }
+    start_search(mut s, guess_title(path), true, true)
+    true
+}
+
+/// Searches for the open file. With `show_best`, the best result shows without being asked for.
+priv fn start_search(mut s: PlayerState, guess: TitleGuess, by_itself: bool, show_best: bool) needs { KinetoWinSys } {
+    drop_online_tracks(mut s)
+    let path = s.subtitles_for.clone()
+    s.online = OnlineSearch { path: move path, by_itself, show_best, guess: TitleGuess { title: guess.title.clone(), year: guess.year, season: guess.season, episode: guess.episode } }
+    if guess.title.is_empty() {
+        s.online.note = "The file name does not say which title this is."
+        return
+    }
+    s.online.step = .Title
+    fetch_web(title_query(guess))
+}
+
+/// Forgets downloaded subtitles, because their places in the list of results are about to change.
+priv fn drop_online_tracks(mut s: PlayerState) {
+    let keep: Vec<SubtitleTrack> = []
+    let shown = s.subtitle_track
+    let old = std.mem.take(mut s.subtitle_tracks)
+    let at: u64 = 0
+    for t in old {
+        if t.source is .Online(_) {
+            if shown == .Some(at) {
+                s.subtitle_track = .None
+                s.subtitle_cues = []
+            }
+        } else {
+            if shown == .Some(at) { s.subtitle_track = .Some(keep.len()) }
+            keep.push(t.clone())
+        }
+        at += 1
+    }
+    s.subtitle_tracks = move keep
+}
+
+priv fn stop_search(mut s: PlayerState, note: str) {
+    s.online.step = .Idle
+    s.online.note = note.clone()
+}
+
+const NO_ANSWER: str = "No answer from the internet. Check your connection."
+
+priv fn on_titles(mut s: PlayerState, answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
+    let .Some(text) = answer else {
+        stop_search(mut s, NO_ANSWER)
+        show_own_instead(mut s)
+        return
+    }
+    s.online.matches = read_matches(text, s.online.guess)
+    if s.online.matches.len() == 0 {
+        stop_search(mut s, "Nothing is known with this title.")
+        show_own_instead(mut s)
+        return
+    }
+    ask_services(mut s, 0)
+}
+
+/// Asks all services about title `idx` of those that fit.
+priv fn ask_services(mut s: PlayerState, idx: u64) needs { KinetoWinSys } {
+    s.online.match_at = idx
+    s.online.service = 0
+    s.online.found = []
+    s.online.note = ""
+    s.online.step = .List
+    fetch_web(subtitle_query(SUBTITLE_SERVICE, s.online.guess, s.online.matches[idx].id))
+}
+
+priv fn on_listing(mut s: PlayerState, answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
+    let at = s.online.service
+    if answer is .Some(text) {
+        let name = if at == 0 { "OpenSubtitles" } else { s.subtitle_addons[at - 1].name.clone() }
+        read_listing(text, name, s.online.path, s.subtitle_languages.view_of(), mut s.online.found)
+    } else {
+        s.online.note = if at == 0 { "OpenSubtitles did not answer." } else { "${s.subtitle_addons[at - 1].name} did not answer." }
+    }
+    if at < s.subtitle_addons.len() {
+        s.online.service = at + 1
+        fetch_web(subtitle_query(s.subtitle_addons[at].url, s.online.guess, s.online.matches[s.online.match_at].id))
+        return
+    }
+    s.online.step = .Idle
+    s.online.found = sort_listing(s.online.found, s.subtitle_languages.view_of(), ONLINE_EACH_LANGUAGE)
+    if s.online.found.len() == 0 && s.online.note.is_empty() { s.online.note = "No subtitles in your languages." }
+    if s.online.show_best { show_best(mut s) }
+}
+
+/// Shows the best result, unless the file has subtitles in a language that is preferred more.
+priv fn show_best(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    let tried: u64 = 0
+    for f in s.online.found { if f.failed { tried += 1 } }
+    let .Some(best) = best_online(s.online.found.view_of()) else {
+        show_own_instead(mut s)
+        return
+    }
+    if own_in_languages(s.subtitle_tracks.view_of(), s.subtitle_languages.view_of()) is .Some(own) {
+        let (i, place) = own
+        if s.subtitle_languages[place] == s.online.found[best].language || tried >= ONLINE_TRIES {
+            select_subtitle(mut s, i)
+            return
+        }
+        for name in s.subtitle_languages {
+            if name == s.online.found[best].language { break }
+            if name == s.subtitle_languages[place] {
+                select_subtitle(mut s, i)
+                return
+            }
+        }
+    }
+    if tried < ONLINE_TRIES { download_online(mut s, best) }
+}
+
+priv fn show_own_instead(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    if !s.online.show_best { return }
+    if own_in_languages(s.subtitle_tracks.view_of(), s.subtitle_languages.view_of()) is .Some(own) {
+        let (i, _place) = own
+        select_subtitle(mut s, i)
+    } else if !s.online.by_itself {
+        show_notice(mut s, "No subtitles were found")
+    }
+}
+
+priv fn download_online(mut s: PlayerState, idx: u64) needs { KinetoWinSys } {
+    s.online.picked = idx
+    s.online.step = .File
+    fetch_web(s.online.found[idx].url)
+}
+
+priv fn on_file(mut s: PlayerState, move answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
+    let idx = s.online.picked
+    s.online.step = .Idle
+    let text = answer.unwrap_or("")
+    if online_cues(text).len() == 0 {
+        s.online.found[idx].failed = true
+        if s.online.show_best { show_best(mut s) } else { show_notice(mut s, "These subtitles could not be downloaded") }
+        return
+    }
+    s.online.show_best = false
+    s.online.found[idx].text = move text
+    let language = s.online.found[idx].language.clone()
+    s.subtitle_tracks.push(SubtitleTrack { label: language.clone(), format: "Online", language: language.clone(), source: .Online(idx) })
+    select_subtitle(mut s, s.subtitle_tracks.len() - 1)
+    show_notice(mut s, "$language subtitles found online")
+    s.notice_until_ms = KinetoWinSys.now_ms() + 2500
+}
+
+priv fn online_cues(text: str) -> Vec<SubtitleCue> {
+    parse_subtitles(if text.starts_with("WEBVTT") { "online.vtt" } else { "online.srt" }, text)
+}
+
+/// Shows result `idx`, downloading it unless that was done.
+priv fn pick_online(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.sys.Fs } {
+    if idx >= s.online.found.len() || s.online.step != .Idle { return }
+    for i in 0..s.subtitle_tracks.len() {
+        if s.subtitle_tracks[i].source is .Online(known) && known == idx {
+            select_subtitle(mut s, i)
+            return
+        }
+    }
+    s.online.show_best = false
+    download_online(mut s, idx)
+}
+
+/// Searches again under another title of those that fit.
+priv fn pick_title(mut s: PlayerState, idx: u64) needs { KinetoWinSys } {
+    if idx >= s.online.matches.len() || s.online.step != .Idle { return }
+    drop_online_tracks(mut s)
+    s.online.show_best = true
+    s.online.by_itself = false
+    ask_services(mut s, idx)
+}
+
+/// The button: finds subtitles for the open file now.
+priv fn find_online(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    if s.online.step != .Idle { return }
+    if s.subtitle_languages.len() == 0 {
+        s.online.languages_open = true
+        return
+    }
+    if current_track(s).is_none() {
+        show_notice(mut s, "Open a video first")
+        return
+    }
+    ensure_subtitles_listed(mut s)
+    s.subtitles_enabled = true
+    start_search(mut s, guess_title(s.subtitles_for), false, true)
+}
+
+/// Searches with the title that the user typed. The episode stays when only the name was typed.
+priv fn find_typed_title(mut s: PlayerState, typed: str) needs { KinetoWinSys } {
+    let guess = guess_from_name(typed)
+    let old = guess_title(s.subtitles_for)
+    if guess.episode == 0 {
+        guess.season = old.season
+        guess.episode = old.episode
+    }
+    s.subtitles_enabled = true
+    start_search(mut s, guess, false, true)
+}
+
+priv fn add_addon(mut s: PlayerState, url: str) needs { KinetoWinSys } {
+    s.online.step = .Addon
+    s.online.addon = url.clone()
+    fetch_web("$url/manifest.json")
+}
+
+priv fn on_manifest(mut s: PlayerState, answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
+    s.online.step = .Idle
+    let url = std.mem.take(mut s.online.addon)
+    let .Some(text) = answer else {
+        show_notice(mut s, "The add-on did not answer. Check its link")
+        return
+    }
+    let .Some(name) = read_manifest(text) else {
+        show_notice(mut s, "This link is not an add-on for subtitles")
+        return
+    }
+    for i in 0..s.subtitle_addons.len() {
+        // New settings or a new key for the same one.
+        if s.subtitle_addons[i].name == name {
+            s.subtitle_addons[i].url = url.clone()
+            show_notice(mut s, "Updated $name")
+            persist_state_native(s)
+            return
+        }
+    }
+    show_notice(mut s, "Added $name")
+    s.subtitle_addons.push(SubtitleAddon { name, url })
+    persist_state_native(s)
+}

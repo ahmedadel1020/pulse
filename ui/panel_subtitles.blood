@@ -24,6 +24,8 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         chip_button(mut v, "sub_load", "Load subtitle file…", false, s.accent, inner, Msg.OpenSubtitle)
     }
 
+    online_card(mut v, s, inner)
+
     v.col("sub_timing", card_box(mut v, 10.0)) { mut v =>
         v.row("sub_delay_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             card_title(mut v, "Delay")
