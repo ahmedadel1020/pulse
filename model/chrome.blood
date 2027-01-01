@@ -39,7 +39,7 @@ pub fn float_bar(layout: UiLayout, stage_w: f32) -> Option<FloatBar> {
     let room = stage_w - 48.0
     match layout {
         .Obsidian => .Some(FloatBar { w: if room < 760.0 { room } else { 760.0 }, h: 88.0, gap: 20.0, radius: 16.0 })
-        .Minimal => .Some(FloatBar { w: if room < 600.0 { room } else { 600.0 }, h: 74.0, gap: 22.0, radius: 37.0 })
+        .Minimal => .Some(FloatBar { w: if room < 680.0 { room } else { 680.0 }, h: 74.0, gap: 22.0, radius: 37.0 })
         .Studio => .None
     }
 }
@@ -54,6 +54,8 @@ pub struct ChromeInput {
     pub controls_visible: bool = true
     /// Pointer is near the top edge; reveals the system buttons in Crimson Minimal.
     pub caption_hover: bool = false
+    /// Pointer over the seek bar; cuts out the box with the time there.
+    pub seek_x: Option<f32> = .None
     pub w: f32
     pub h: f32
 }
@@ -83,7 +85,7 @@ pub fn panel_width(layout: UiLayout, drawer_open: bool) -> f32 {
 /// The native video window draws above the UI, so docked chrome is kept out of its bounds and
 /// floating chrome is cut out of it.
 pub fn chrome_layout(input: ChromeInput) -> Chrome {
-    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, w, h } = input
+    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, seek_x, w, h } = input
     let panel = panel_width(layout, drawer_open)
     let c = Chrome {
         left: 0.0, top: 0.0, right: panel, bottom: 0.0, radius: 0.0, subtitle_lift: 18.0
@@ -128,9 +130,56 @@ pub fn chrome_layout(input: ChromeInput) -> Chrome {
         push_all(mut c.holes, [c.left + (stage_w - bar.w) * 0.5, h - c.bottom - bar.gap - bar.h, bar.w, bar.h, bar.radius])
         c.subtitle_lift = bar.gap + bar.h + 8.0
     }
+    if seek_x is .Some(x) {
+        let (left, top) = seek_tip_at(seek_line(input), x, w)
+        push_all(mut c.holes, [left, top, SEEK_TIP_W, SEEK_TIP_H, 7.0])
+        // Subtitles are drawn above everything, so they make room.
+        c.subtitle_lift += SEEK_TIP_H + 12.0
+    }
     c
 }
 
 priv fn push_all(mut out: Vec<f32>, xs: [f32]) {
     for i in 0..xs.len() { out.push(xs[i]) }
+}
+
+pub const SEEK_TIP_W: f32 = 78.0
+pub const SEEK_TIP_H: f32 = 26.0
+
+/// Where a theme draws its seek bar, in window points.
+@derive(Copy)
+pub struct SeekLine {
+    pub x: f32
+    pub w: f32
+    /// Middle of the track, and the top of the chrome around it.
+    pub y: f32
+    pub top: f32
+    pub thumb: f32
+}
+
+pub fn seek_line(input: ChromeInput) -> SeekLine {
+    let ChromeInput { layout, drawer_open, fullscreen, w, h, .. } = input
+    let panel = panel_width(layout, drawer_open)
+    if layout == .Studio {
+        let left = if fullscreen { 0.0 } else { STUDIO_RAIL_W }
+        let top = h - STUDIO_DECK_H
+        return SeekLine { x: left + 20.0, w: w - left - panel - 40.0, y: top + 26.0, top, thumb: 12.0 }
+    }
+    let inset = if layout == .Minimal && !fullscreen { RIM_INSET } else { 0.0 }
+    let stage_w = w - inset * 2.0 - panel
+    let bar = float_bar(layout, stage_w) ?? FloatBar { w: stage_w, h: 88.0, gap: 20.0, radius: 16.0 }
+    let pad = if layout == .Minimal { 30.0 } else { 20.0 }
+    let top = h - inset - bar.gap - bar.h
+    SeekLine { x: inset + (stage_w - bar.w) * 0.5 + pad, w: bar.w - pad * 2.0, y: top + (if layout == .Minimal { 20.0 } else { 22.0 }), top, thumb: 10.0 }
+}
+
+/// How far along the seek bar the pointer is, from 0 to 1, or `.None` when it is not over it.
+pub fn seek_ratio_at(line: SeekLine, x: f32, y: f32) -> Option<f32> {
+    if y < line.y - 11.0 || y > line.y + 11.0 || x < line.x || x > line.x + line.w { return .None }
+    .Some(std.num.clamp((x - line.x - line.thumb * 0.5) / (line.w - line.thumb), 0.0, 1.0))
+}
+
+/// Left and top of the time box over the pointer.
+pub fn seek_tip_at(line: SeekLine, x: f32, w: f32) -> (f32, f32) {
+    (std.num.clamp(x - SEEK_TIP_W * 0.5, 4.0, w - SEEK_TIP_W - 4.0), line.top - SEEK_TIP_H - 8.0)
 }

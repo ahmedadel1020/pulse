@@ -11,3 +11,16 @@ test "hotkey mapping decodes media keys and seek/volume shortcuts" {
     assert hotkey_to_msg(12, s) == .Some(.StepFrame(1))
     assert hotkey_to_msg(16, s) == .Some(.OpenSettings)
 }
+
+test "keys say what they changed" {
+    let s = initial_state()
+    s.volume = 0.5
+    assert (hotkey_notice(7, s) ?? "") == "Volume 50%"
+    s.muted = true
+    assert (hotkey_notice(9, s) ?? "") == "Muted"
+    s.speed = slower_speed(1.5)
+    assert (hotkey_notice(15, s) ?? "") == "Speed 1.25x"
+    assert slower_speed(0.5) == 0.25 && slower_speed(1.0) == 0.5
+    assert hotkey_notice(5, s) is .None
+    assert is_media_file("C:\\a\\Film.MKV") && !is_media_file("notes.txt") && is_subtitle_file("x.SRT")
+}

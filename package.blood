@@ -57,6 +57,7 @@ Package {
                 "winhttp"
                 "bcrypt"
                 "version"
+                "comctl32"
                 "uuid"
             ]
         }

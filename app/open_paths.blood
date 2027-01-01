@@ -1,0 +1,87 @@
+/// Opens files and folders that were dropped on the window, chosen as a folder, or picked from Recent.
+namespace kineto
+
+priv const MAX_FOLDER_FILES: u64 = 500
+
+/// Takes what was dropped on the window since the last call. Returns whether there was anything.
+priv fn open_dropped(mut s: PlayerState) -> bool needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    let paths: Vec<str> = []
+    let buf: Vec<u8> = Vec.filled(4096, 0u8)
+    loop {
+        let n = KinetoWinSys.take_dropped(mut buf.items.slice_mut(0, 4096))
+        if n <= 0 { break }
+        let path = std.text.from_utf8(buf.slice(0, n.to_u64())) catch { _ => continue }
+        paths.push(move path)
+    }
+    if paths.len() == 0 { return false }
+    open_paths(mut s, paths)
+    true
+}
+
+/// Plays the first media file in `paths` and queues the others. Folders stand for the files in them, and a
+/// subtitle file is shown with the video.
+priv fn open_paths(mut s: PlayerState, paths: Vec<str>) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    let media: Vec<str> = []
+    let subtitle: Option<str> = .None
+    for path in paths {
+        if is_subtitle_file(path) {
+            subtitle = .Some(path.clone())
+        } else if is_media_file(path) {
+            media.push(path.clone())
+        } else {
+            media.append_move(folder_media(path))
+        }
+    }
+    if media.len() > 0 {
+        add_and_open_media(mut s, media[0])
+        for i in 1..media.len() { queue_media(mut s, media[i]) }
+        set_native_video_title("Pulse — ${file_title(media[0])}")
+        if media.len() > 1 { show_brief(mut s, "${media.len()} files in the queue") }
+    }
+    if subtitle is .Some(path) {
+        show_subtitle_file(mut s, path)
+    } else if media.len() == 0 {
+        let name = if paths.len() > 0 { file_title(paths[0]) } else { "" }
+        s.status_message = "Nothing to play in $name"
+        show_notice(mut s, "Nothing to play in $name")
+    }
+    persist_state_native(s)
+    push_overlay_subtitle(s)
+}
+
+/// The media files directly in `dir`, by name. Empty when it is not a folder.
+priv fn folder_media(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { _ => return names }
+    for entry in entries {
+        if !entry.hidden && is_media_file(entry.name) && names.len() < MAX_FOLDER_FILES { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    let out: Vec<str> = []
+    for name in names { out.push("$dir\\$name") }
+    out
+}
+
+/// Opens an entry of the recent list, or takes it off the list when it is gone.
+priv fn open_recent(mut s: PlayerState, idx: u64) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if idx >= s.recent.len() { return }
+    let path = s.recent[idx].clone()
+    if std.sys.Fs.exists(path) ?? false {
+        open_paths(mut s, [path])
+    } else {
+        s.recent = s.recent.filter { p => p != path }
+        s.status_message = "${file_title(path)} was moved or deleted"
+        show_notice(mut s, "${file_title(path)} was moved or deleted")
+        persist_state_native(s)
+    }
+}
+
+/// Says over the video what a key or the mouse wheel did.
+priv fn tell_hotkey(mut s: PlayerState, code: i32) needs { KinetoWinSys } {
+    if hotkey_notice(code, s) is .Some(text) { show_brief(mut s, text) }
+}
+
+priv fn show_brief(mut s: PlayerState, text: str) needs { KinetoWinSys } {
+    show_notice(mut s, text)
+    s.notice_until_ms = KinetoWinSys.now_ms() + 1200
+}

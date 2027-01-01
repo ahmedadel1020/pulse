@@ -17,8 +17,20 @@ pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
         12 => .Some(.StepFrame(1))
         13 => .Some(.StepFrame(-1))
         14 => .Some(.CycleSpeed)
-        15 => .Some(.CycleSpeed)
+        15 => .Some(.SlowDown)
         16 => .Some(.OpenSettings)
+        _ => .None
+    }
+}
+
+/// What to show after the key with this code, for changes that are not visible otherwise.
+pub fn hotkey_notice(code: i32, s: PlayerState) -> Option<str> {
+    match code {
+        5 | 6 => if s.fullscreen { .Some("${format_timecode(s.position_ms)} / ${format_timecode(s.duration_ms)}") } else { .None }
+        7 | 8 => .Some("Volume ${format_pct(s.volume)}${if s.muted { " (muted)" } else { "" }}")
+        9 => .Some(if s.muted { "Muted" } else { "Volume ${format_pct(s.volume)}" })
+        11 => .Some(if s.subtitles_enabled { "Subtitles on" } else { "Subtitles off" })
+        14 | 15 => .Some("Speed ${format_speed_label(s.speed)}")
         _ => .None
     }
 }

@@ -81,6 +81,10 @@ priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.
 /// Asks for a subtitle file and shows it.
 priv fn open_subtitle_file(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
     let .Some(path) = pick_native_file(1) else { return }
+    show_subtitle_file(mut s, path)
+}
+
+priv fn show_subtitle_file(mut s: PlayerState, path: str) needs { KinetoWinSys, std.sys.Fs } {
     ensure_subtitles_listed(mut s)
     if add_subtitle_file(mut s, path, true) {
         s.status_message = "Loaded subtitles: ${file_title(path)}"

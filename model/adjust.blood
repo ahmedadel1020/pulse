@@ -73,6 +73,14 @@ pub fn clamp_speed(s: f32) -> f32 {
     s
 }
 
+/// The next slower speed, down to a quarter.
+pub fn slower_speed(current: f32) -> f32 {
+    for step in [3.0f32, 2.0, 1.5, 1.25, 1.0, 0.5] {
+        if current > step + 0.01 { return step }
+    }
+    0.25
+}
+
 pub fn cycle_speed(current: f32) -> f32 {
     if current < 0.4 { return 0.5 }
     if current < 0.9 { return 1.0 }

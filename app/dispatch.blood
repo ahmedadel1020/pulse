@@ -25,12 +25,11 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         }
         .OpenFolder => {
             if pick_native_folder() is .Some(dir) {
-                s.status_message = "Selected folder: ${file_title(dir)}"
-                record_recent(mut s.recent, dir)
-                persist_state_native(s)
+                open_paths(mut s, [dir])
             }
         }
         .UseUpdate => use_update(mut s)
+        .OpenRecent(idx) => open_recent(mut s, idx)
         .OpenSubtitle => {
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)
@@ -47,7 +46,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let sets_equalizer = other is .SetEq(_, _) || other is .SetEqPreset(_) || other is .ResetAdjustments
             let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
-            let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed
+            let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed || other is .SlowDown
             apply_msg(mut s, move other)
             settle_fallback(mut s)
             if sets_anime4k { apply_anime4k(mut s) }

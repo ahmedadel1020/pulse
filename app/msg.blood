@@ -7,6 +7,8 @@ pub enum Msg {
     OpenFile
     OpenFolder
     OpenSubtitle
+    /// An entry of the recent list.
+    OpenRecent(u64)
     SyncClock
     TogglePlay
     Stop
@@ -29,6 +31,7 @@ pub enum Msg {
     SetAnime4KMode(Anime4kMode)
     SetAnime4KHigh(bool)
     CycleSpeed
+    SlowDown
     ToggleShuffle
     CycleRepeat
     ToggleFullscreen

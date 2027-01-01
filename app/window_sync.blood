@@ -14,6 +14,7 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
         fullscreen: s.fullscreen
         controls_visible: s.controls_visible
         caption_hover: hover
+        seek_x: if s.seek_hover is .Some(at) { .Some(at.x) } else { .None }
         w
         h
     })
@@ -24,6 +25,22 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
         c.left.to_i32(), c.top.to_i32(), c.right.to_i32(), c.bottom.to_i32(),
         c.radius.to_i32(), c.subtitle_lift.to_i32(), c.holes.view_of(),
     )
+}
+
+/// Finds the time under the pointer on the seek bar. Returns whether it changed.
+fn watch_seek_hover(mut s: PlayerState, w: f32, h: f32) -> bool needs { KinetoWinSys } {
+    let found: Option<SeekHover> = .None
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    if s.duration_ms > 0 && (!s.fullscreen || s.controls_visible) && KinetoWinSys.cursor_at(mut x, mut y) != 0 {
+        let line = seek_line(ChromeInput { layout: s.layout, drawer_open: panel_shown(s), fullscreen: s.fullscreen, w, h })
+        if seek_ratio_at(line, x, y) is .Some(ratio) {
+            found = .Some(SeekHover { x: std.f32.round(x), ms: (ratio * s.duration_ms.to_f32() / 1000.0).to_u64() * 1000 })
+        }
+    }
+    if found == s.seek_hover { return false }
+    s.seek_hover = found
+    true
 }
 
 /// Load queue artwork one file at a time. Returns the finished RGBA pixels, empty when the file has none.

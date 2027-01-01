@@ -120,13 +120,19 @@ priv fn recent_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         put_text(mut v, "rec_empty", "Files you open will appear here.", INK_MUTED, 12.0)
         return
     }
-    for i in 0..s.recent.len() {
-        let p = s.recent[i]
-        let resume_ms = find_resume_ms(s.resume.view_of(), p)
-        v.row("rec_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-            let name = fit_text(mut v, file_title(p), 12.0, ui.FACE_REGULAR, width - 70.0)
-            put_text(mut v, "name", name, INK_SOFT, 12.0)
-            put_text(mut v, "at", format_timecode(resume_ms), INK_MUTED, 11.0)
-        }
+    for i in 0..s.recent.len() { recent_row(mut v, s, i, width) }
+}
+
+/// A file opened earlier, with where it was left. Opens on a click.
+pub fn recent_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let p = s.recent[i]
+    let resume_ms = find_resume_ms(s.resume.view_of(), p)
+    let row = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x1c1c1fu32)), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+    v.row("rec_$i", ui.Box { style: row, w: .Fixed { pt: width }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.on_click(Msg.OpenRecent(i))
+        v.describe_label("Open ${file_title(p)}")
+        let name = fit_text(mut v, file_title(p), 12.0, ui.FACE_REGULAR, width - 86.0)
+        put_text(mut v, "name", name, INK_SOFT, 12.0)
+        if resume_ms > 0 { put_text(mut v, "at", format_timecode(resume_ms), INK_MUTED, 11.0) }
     }
 }

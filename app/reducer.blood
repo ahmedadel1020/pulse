@@ -7,6 +7,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .OpenRecent(_) => {}
         .UseUpdate => {}
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
@@ -164,6 +165,11 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .CycleSpeed => {
             s.speed = clamp_speed(cycle_speed(s.speed))
+            MediaEngine.set_speed(s.speed)
+            s.status_message = "Speed updated"
+        }
+        .SlowDown => {
+            s.speed = clamp_speed(slower_speed(s.speed))
             MediaEngine.set_speed(s.speed)
             s.status_message = "Speed updated"
         }

@@ -29,11 +29,19 @@ For Android 7 and later. It plays video and music from your phone, shows embedde
 1. On your phone, open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-android.apk`.
 2. Open it and allow your browser to install apps when Android asks.
 
+| Gesture on the picture | Effect |
+| --- | --- |
+| **Tap** | Show or hide the controls |
+| **Double-tap** | Play / Pause |
+| **Swipe left or right**, also after holding | Seek back or forward |
+
+Subtitles in a file show by themselves, in the language you chose last or else the phone's language.
+
 Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
 ## Play something
 
-Open a file from inside Pulse, or right-click it in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
+Use **Open file** or **Open folder** on the start screen, click one of your recent files there, or drop files, folders, or subtitles on the window. You can also right-click a file in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
 
 Pulse opens these file types; what plays also depends on the codecs installed in Windows:
 
@@ -70,6 +78,9 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | **Left-click** | Play / Pause |
 | **Double left-click** | Toggle Fullscreen |
 | **Right-click** | Open / Toggle Settings |
+| **Wheel** | Volume ±5% |
+| **Point at the seek bar** | Show the time there |
+| **Drop files, a folder, or subtitles** | Play or load them |
 | **Top / Bottom edge hover** | Reveal fullscreen controls |
 
 ### Keyboard & Global Media Keys
@@ -77,12 +88,12 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | --- | --- |
 | `Space` / Media Play-Pause | Play / Pause |
 | `F` / `Esc` | Toggle / Exit Fullscreen |
-| `Left` / `Right` | Seek ±5 seconds |
-| `Up` / `Down` | Volume ±5% |
+| `Left` / `Right` | Seek ±5 seconds; hold to go on |
+| `Up` / `Down` | Volume ±5%; hold to go on |
 | `M` | Mute |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
-| `[` / `]` | Cycle playback speed (`0.25x–4x`) |
+| `[` / `]` | Slower / Faster (`0.25x–4x`) |
 
 ## Build from source
 

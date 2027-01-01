@@ -10,6 +10,18 @@ static int key_edge(int slot, int vk) {
     return (is_down && !was_down) ? 1 : 0;
 }
 
+// Like key_edge, and again every `every_ms` while the key is held.
+static int key_repeat(int slot, int vk, int every_ms) {
+    ULONGLONG now = GetTickCount64();
+    if (key_edge(slot, vk)) {
+        kw_ctx.key_repeat_at[slot] = now + 400;
+        return 1;
+    }
+    if (!kw_ctx.prev_key_state[slot] || now < kw_ctx.key_repeat_at[slot]) return 0;
+    kw_ctx.key_repeat_at[slot] = now + every_ms;
+    return 1;
+}
+
 // Poll global media keys (always) and app shortcuts (when video window or foreground belongs to Kineto).
 // Returns:
 //   0 = none
@@ -19,8 +31,8 @@ static int key_edge(int slot, int vk) {
 //   4 = stop       (VK_MEDIA_STOP)
 //   5 = seek +5s   (Right)
 //   6 = seek -5s   (Left)
-//   7 = vol +5%    (Up)
-//   8 = vol -5%    (Down)
+//   7 = vol +5%    (Up, or the wheel over the video)
+//   8 = vol -5%    (Down, or the wheel)
 //   9 = mute       (M)
 //  10 = fullscreen (F)
 //  11 = subtitles  (S)
@@ -37,6 +49,9 @@ int32_t kineto_poll_media_key(void) {
         return act;
     }
 
+    if (kw_ctx.wheel >= WHEEL_DELTA) { kw_ctx.wheel -= WHEEL_DELTA; return 7; }
+    if (kw_ctx.wheel <= -WHEEL_DELTA) { kw_ctx.wheel += WHEEL_DELTA; return 8; }
+
     // Hardware global media keys work system-wide.
     if (key_edge(0, VK_MEDIA_PLAY_PAUSE)) return 1;
     if (key_edge(1, VK_MEDIA_NEXT_TRACK)) return 2;
@@ -51,10 +66,10 @@ int32_t kineto_poll_media_key(void) {
     if (fg_pid != GetCurrentProcessId()) return 0;
 
     if (key_edge(4, VK_SPACE)) return 1;
-    if (key_edge(5, VK_RIGHT)) return 5;
-    if (key_edge(6, VK_LEFT)) return 6;
-    if (key_edge(7, VK_UP)) return 7;
-    if (key_edge(8, VK_DOWN)) return 8;
+    if (key_repeat(5, VK_RIGHT, 250)) return 5;
+    if (key_repeat(6, VK_LEFT, 250)) return 6;
+    if (key_repeat(7, VK_UP, 100)) return 7;
+    if (key_repeat(8, VK_DOWN, 100)) return 8;
     if (key_edge(9, 'M')) return 9;
     if (key_edge(10, 'F')) return 10;
     if (key_edge(16, VK_F11)) return 10;
