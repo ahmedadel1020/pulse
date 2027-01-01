@@ -641,11 +641,12 @@ def repeated_part():
     time.sleep(17)
     jumps = [int(j.split()[1]) / 1000 for j in logged("PulseLoop")]
     check(f"the controls stay hidden meanwhile ({len(jumps)} jumps)", 'content-desc="Pause"' not in screen())
-    for _ in range(4):
+    for i in range(4):
         pause()
         places.append(seconds())
         tap("Play")
-        time.sleep(0.5)
+        # Pausing can take as long as the part, which would then always stop at the same place.
+        time.sleep(0.5 + 1.5 * i)
     pause()
     shot("18-looped")
     # Stuck at either end, it would jump all the time or never.
@@ -1245,8 +1246,10 @@ def film_pages():
     left = "Go on with Test Film (2021)"
     check("what was not finished is listed", 'text="Continue watching"' in xml and f'content-desc="{left}"' in xml)
     shell("input tap " + find(left, xml))
-    time.sleep(3)
-    pause()
+    time.sleep(2)
+    # Not by the button, which takes long enough to reach the end. Then it counts as watched.
+    shell("cmd media_session dispatch pause")
+    time.sleep(1)
     check(f"it goes on there ({seconds()}, from {at})", at <= seconds() <= at + 12)
     shell("input keyevent KEYCODE_BACK")
     time.sleep(1.5)
