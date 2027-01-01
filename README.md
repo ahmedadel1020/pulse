@@ -34,6 +34,7 @@ When you go to another app while a video plays, it goes on in a small window. **
 | Gesture on the picture | Effect |
 | --- | --- |
 | **Tap** | Show or hide the controls |
+| **Drag the seek bar** | Show the scene and the time under your finger |
 | **Double-tap** in the middle | Play / Pause |
 | **Double-tap** on the left or right side | 5 seconds back or forward, and 5 more for each further tap |
 | **Swipe left or right**, also after holding | Seek back or forward |
@@ -67,6 +68,10 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 When a file such as `Silo.S01E03.mkv` ends and nothing else is in the queue, Pulse plays `Silo.S01E04.mkv` from the same folder. A card shows it for 8 seconds first, with **Cancel** and **Play now**. The **Next** button goes there at once. Turn this off with **Settings → Play the next episode**.
 
 **Settings → Sleep timer** pauses after 15, 30, or 60 minutes, or stops when the file ends. Both work on Windows and Android. On Android, Pulse finds the next episode only when it may see your videos.
+
+### Skip the intro
+
+While the intro of an episode plays, **Skip intro** goes to where the episode starts. On Windows, `K` does the same. Pulse knows the place from files that name their chapters, such as "Opening". For other files, mark it once: open **Queue**, press **Start here** beside **Intro of** the show where the intro starts, and **End here** where it ends. All episodes of that show then have the button. This works on Windows and Android.
 
 ## Online subtitles
 
@@ -112,7 +117,7 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 | **Double left-click** | Toggle Fullscreen |
 | **Right-click** | Open / Toggle Settings |
 | **Wheel** | Volume ±5% |
-| **Point at the seek bar** | Show the time there |
+| **Point at the seek bar** | Show the scene and the time there |
 | **Drop files, a folder, or subtitles** | Play or load them |
 | **Top / Bottom edge hover** | Reveal fullscreen controls |
 
@@ -128,6 +133,7 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 | `C` | Picture size: Fit, Fill, Stretch |
 | `P` | Save the picture |
 | `L` | Repeat a part: set its start, then its end, then stop |
+| `K` | Skip the intro |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
 | `[` / `]` | Slower / Faster (`0.25x–4x`) |
