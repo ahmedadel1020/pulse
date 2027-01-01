@@ -928,6 +928,11 @@ def online_subtitles():
     time.sleep(6)
     check(f"nothing is asked for other videos ({subtitle_service})", not subtitle_service)
     pause()
+    shell("logcat -c")
+    shell(silo)
+    time.sleep(6)
+    check(f"found subtitles are kept, and nobody is asked again ({lines_shown()[-2:]}, {subtitle_service})", any("Del complemento" in l for l in lines_shown()) and not subtitle_service)
+    pause()
 
 
 def the_end():

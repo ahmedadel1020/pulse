@@ -91,6 +91,10 @@ pub struct OnlineSearch {
     pub film_times: Vec<u64> = []
     /// The result that shows was not picked by the user.
     pub chosen_by_itself: bool = false
+    /// The results are those kept from before, see `SavedSubtitles`.
+    pub kept: bool = false
+    /// Search even if subtitles are kept for the file.
+    pub anew: bool = false
     /// What is being downloaded is for the second subtitles.
     pub for_second: bool = false
     /// The address of the add-on that is being added.
