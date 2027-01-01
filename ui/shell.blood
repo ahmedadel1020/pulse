@@ -87,26 +87,29 @@ priv fn start_choices(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
     let card_w: f32 = 196.0
     let room = ((stage_w - 32.0) / (card_w + 16.0)).to_u64()
     let shown: u64 = 0
+    let left = s.unfinished.filter { p => p != current }
+    if left.len() > 0 { put_text(mut v, "start_left", "Continue watching", INK, 14.0, ui.FACE_SEMIBOLD) }
     v.row("start_recent", ui.Box { w: .Hug, gap: 16.0 }) { mut v =>
+        for i in 0..left.len() { if i < room && i < 4 { start_card(mut v, s, "left_$i", left[i], library_title(left[i], known_length(s.resume.view_of(), left[i])), card_w, Msg.PlayFile(left[i].clone())) } }
+        if left.len() > 0 { return }
         for i in 0..s.recent.len() {
             if shown < room && shown < 4 && s.recent[i] != current {
                 shown += 1
-                recent_card(mut v, s, i, card_w)
+                start_card(mut v, s, "card_$i", s.recent[i], file_title(s.recent[i]), card_w, Msg.OpenRecent(i))
             }
         }
     }
     put_text(mut v, "start_hint", "You can also drop files here", 0x77777eu32, 11.5)
 }
 
-/// Large picture of a file opened earlier, with its name. Opens on a click.
-priv fn recent_card(mut v: ui.View<Msg>, s: PlayerState, i: u64, w: f32) {
-    let p = s.recent[i]
+/// Large picture of a file opened earlier, with its name.
+priv fn start_card(mut v: ui.View<Msg>, s: PlayerState, key: str, p: str, title: str, w: f32, move msg: Msg) {
     let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(CARD)), radius: 12.0, pad: ui.Insets.all(8.0) })
-    v.col("card_$i", ui.Box { style: st, w: .Fixed { pt: w }, gap: 6.0 }) { mut v =>
-        v.on_click(Msg.OpenRecent(i))
-        v.describe_label("Open ${file_title(p)}")
+    v.col(key, ui.Box { style: st, w: .Fixed { pt: w }, gap: 6.0 }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label("Open $title")
         media_art(mut v, s, p, w - 16.0, (w - 16.0) * 0.5625, watched_part(s, p))
-        put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, w - 16.0), INK, 12.5, ui.FACE_MEDIUM)
+        put_text(mut v, "title", fit_text(mut v, title, 12.5, ui.FACE_MEDIUM, w - 16.0), INK, 12.5, ui.FACE_MEDIUM)
         hint(mut v, "about", recent_line(s, p))
     }
 }

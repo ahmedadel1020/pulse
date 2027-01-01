@@ -63,7 +63,13 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if idx < s.show_folders.len() { let _ = s.show_folders.remove(idx) ?? "" }
             s.shows_fresh = false
         }
-        .PlayFile(_) | .AddShowFolder => {}
+        .ShowFilms(on) => { s.films_shown = on }
+        .ShowUnfinished(all) => { s.unfinished_all = all }
+        .ForgetPlace(path) => {
+            forget_place(mut s.resume, path)
+            s.unfinished = s.unfinished.filter { p => p != path }
+        }
+        .PlayFile(_) | .StartOver(_) | .AddShowFolder => {}
         .ShowPlaylists(on) => {
             s.playlists_shown = on
             s.playlist_doomed = .None

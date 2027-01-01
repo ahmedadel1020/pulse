@@ -154,13 +154,21 @@ pub struct PlayerState {
     pub intros: Vec<ShowIntro> = []
     /// Shows in the folders of played episodes and in `show_folders`, as of the last look.
     pub shows: Vec<TvShow> = []
+    /// Films in the same folders and in those of played films.
+    pub films: Vec<Film> = []
+    /// What was begun and not finished, and whether the panel lists all of it.
+    pub unfinished: Vec<str> = []
+    pub unfinished_as_of: str = ""
+    pub unfinished_all: bool = false
+    /// The library lists films and not shows.
+    pub films_shown: bool = false
     pub shows_fresh: bool = false
     pub show_folders: Vec<str> = []
-    /// The key of the show whose page is open, or empty.
+    /// The key of the show or film whose page is open, or empty.
     pub show_open: str = ""
-    /// From `episode_key`.
+    /// From `watch_key`.
     pub watched: Vec<str> = []
-    /// Get posters from the internet, which tells the service the names of the shows.
+    /// Get posters from the internet, which tells the service the names of the shows and films.
     pub show_posters: bool = false
     pub posters: Vec<ShowPoster> = []
     pub poster_images: Vec<PosterImage> = []
@@ -168,6 +176,7 @@ pub struct PlayerState {
     pub posters_failed: Vec<str> = []
     pub poster_step: PosterStep = .Idle
     pub poster_show: str = ""
+    pub poster_title: TitleGuess = TitleGuess {}
     pub playlists: Vec<Playlist> = []
     /// The queue tab shows the playlists.
     pub playlists_shown: bool = false

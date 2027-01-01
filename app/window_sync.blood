@@ -63,8 +63,10 @@ fn poll_thumbnail(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } 
     for track in s.queue { wanted.push(track.path.clone()) }
     if !s.track_open || (panel_shown(s) && s.drawer_tab == .Recent) {
         for path in s.recent { wanted.push(path.clone()) }
+        if !s.track_open { for path in s.unfinished { wanted.push(path.clone()) } }
     }
     if panel_shown(s) && s.drawer_tab == .Shows {
+        for path in s.unfinished { wanted.push(path.clone()) }
         for show in s.shows { if show.key == s.show_open { for e in show.episodes { wanted.push(e.path.clone()) } } }
     }
     if s.playlists_shown { for list in s.playlists { if list.tracks.len() > 0 { wanted.push(list.tracks[0].path.clone()) } } }

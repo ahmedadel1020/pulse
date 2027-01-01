@@ -1,4 +1,4 @@
-/// Side panel shows tab: all shows, or the episodes of one.
+/// Side panel library tab: what was not finished, all shows or films, or the page of one.
 namespace kineto
 
 priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
@@ -8,20 +8,25 @@ priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             return
         }
     }
-    if s.shows.len() == 0 {
-        v.col("shw_empty", card_box(mut v, 6.0)) { mut v =>
-            card_title(mut v, "No shows yet")
-            hint(mut v, "shw_empty_hint", "Play an episode, such as Silo.S01E03.mkv, or add the folder with your shows.")
+    for film in s.films {
+        if film.key == s.show_open {
+            film_page(mut v, s, film, width)
+            return
         }
     }
-    for i in 0..s.shows.len() { show_row(mut v, s, i, width) }
+    unfinished_list(mut v, s, width)
+    v.row("shw_kind", segments_box(mut v)) { mut v =>
+        segment(mut v, "shows", "Shows", !s.films_shown, s.accent, 2.0, width, Msg.ShowFilms(false))
+        segment(mut v, "films", "Films", s.films_shown, s.accent, 2.0, width, Msg.ShowFilms(true))
+    }
+    if s.films_shown { film_grid(mut v, s, width) } else { show_list(mut v, s, width) }
     v.col("shw_settings", card_box(mut v, 8.0)) { mut v =>
         switch_row(mut v, "shw_posters", "Show posters", s.show_posters, s.accent, Msg.TogglePosters)
-        hint(mut v, "shw_posters_hint", "Sends the names of your shows to Cinemeta, a public service.")
+        hint(mut v, "shw_posters_hint", "Sends the names of your shows and films to Cinemeta, a public service.")
     }
     v.col("shw_folders", card_box(mut v, 8.0)) { mut v =>
         card_title(mut v, "Folders")
-        hint(mut v, "shw_folders_hint", "Pulse also looks where the episodes you played are.")
+        hint(mut v, "shw_folders_hint", "Pulse also looks where the files you played are.")
         for i in 0..s.show_folders.len() {
             let dir = s.show_folders[i]
             v.row("shw_dir_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -33,13 +38,23 @@ priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     }
 }
 
+priv fn show_list(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.shows.len() == 0 {
+        v.col("shw_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "No shows yet")
+            hint(mut v, "shw_empty_hint", "Play an episode, such as Silo.S01E03.mkv, or add the folder with your shows.")
+        }
+    }
+    for i in 0..s.shows.len() { show_row(mut v, s, i, width) }
+}
+
 priv fn show_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
     let show = s.shows[i]
     let plain = media_row_box(mut v, false)
     v.row("shw_$i", ui.Box { style: plain.style, w: .Fill, h: .Fixed { pt: 92.0 }, gap: 14.0, align: .Center }) { mut v =>
         v.on_click(Msg.OpenShow(show.key.clone()))
         v.describe_label("Episodes of ${show.title}")
-        poster(mut v, s, show.key, 52.0, 78.0)
+        poster(mut v, s, show.key, ICON_SHOWS, 52.0, 78.0)
         v.col("info", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
             put_text(mut v, "title", fit_text(mut v, show.title, 14.0, ui.FACE_SEMIBOLD, width - 86.0), INK, 14.0, ui.FACE_SEMIBOLD)
             hint(mut v, "about", shows_line(show, s.watched.view_of()))
@@ -52,7 +67,7 @@ priv fn show_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
 }
 
 /// The poster, or a glyph in its place.
-priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, w: f32, h: f32) {
+priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, glyph: str, w: f32, h: f32) {
     let clip = v.style(ui.Style { bg: .Some(rgb(0x26262au32)), radius: 6.0, clip_children: true })
     v.stack("poster", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
         v.decorative()
@@ -65,7 +80,7 @@ priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, w: f32, h: f32) {
             }
         }
         v.col("blank", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            put_text(mut v, "glyph", ICON_SHOWS, 0x77777eu32, w * 0.36, ICON_FACE)
+            put_text(mut v, "glyph", glyph, 0x77777eu32, w * 0.36, ICON_FACE)
         }
     }
 }
@@ -73,7 +88,7 @@ priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, w: f32, h: f32) {
 priv fn show_page(mut v: ui.View<Msg>, s: PlayerState, show: TvShow, width: f32) {
     text_button(mut v, "shp_back", "All shows", s.accent, 78.0, Msg.CloseShow)
     v.row("shp_head", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
-        poster(mut v, s, show.key, 92.0, 138.0)
+        poster(mut v, s, show.key, ICON_SHOWS, 92.0, 138.0)
         let room = width - 106.0
         v.col("about", ui.Box { w: .Fixed { pt: room }, gap: 9.0 }) { mut v =>
             put_text(mut v, "title", fit_text(mut v, show.title, 18.0, ui.FACE_SEMIBOLD, room), INK, 18.0, ui.FACE_SEMIBOLD)

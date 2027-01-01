@@ -40,10 +40,12 @@ test "folders that only name a season have others beside them" {
 }
 
 test "a poster is only taken from a show with the same name" {
+    let silo = TitleGuess { title: "Silo", season: 1, episode: 1 }
+    let dark = TitleGuess { title: "Dark", year: 2017, season: 1, episode: 1 }
     let text = "{\"metas\":[{\"id\":\"tt1\",\"name\":\"Silos\",\"poster\":\"https://a/1\"},{\"id\":\"tt2\",\"name\":\"The Silo\",\"poster\":\"https://a/2\"}]}"
-    assert read_poster(text, "silo") == .Some(ShowPoster { show: "silo", id: "tt2", url: "https://a/2" })
-    assert read_poster(text, "dark") == .Some(ShowPoster { show: "dark", id: "", url: "" })
-    assert read_poster("<html>", "dark").is_none()
+    assert read_poster(text, "silo", silo) == .Some(ShowPoster { show: "silo", id: "tt2", url: "https://a/2" })
+    assert read_poster(text, "dark", dark) == .Some(ShowPoster { show: "dark", id: "", url: "" })
+    assert read_poster("<html>", "dark", dark).is_none()
     // It becomes the name of a file.
-    assert read_poster("{\"metas\":[{\"id\":\"tt..\\\\x\",\"name\":\"Dark\",\"poster\":\"https://a/1\"}]}", "dark") == .Some(ShowPoster { show: "dark", id: "", url: "" })
+    assert read_poster("{\"metas\":[{\"id\":\"tt..\\\\x\",\"name\":\"Dark\",\"poster\":\"https://a/1\"}]}", "dark", dark) == .Some(ShowPoster { show: "dark", id: "", url: "" })
 }

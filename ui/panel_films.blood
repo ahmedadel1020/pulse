@@ -1,0 +1,87 @@
+/// The films in the library tab, and the files that were not finished.
+namespace kineto
+
+const FEW_UNFINISHED: u64 = 3
+const FILM_COLUMNS: u64 = 3
+const FILM_GAP: f32 = 12.0
+
+priv fn unfinished_list(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    let now = if s.track_open { if current_track(s) is .Some(t) { t.path } else { "" } } else { "" }
+    let paths = s.unfinished.filter { p => p != now }
+    if paths.len() == 0 { return }
+    v.row("unf_head", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        put_text(mut v, "unf_title", "Continue watching", INK, 13.0, ui.FACE_SEMIBOLD)
+        if paths.len() > FEW_UNFINISHED {
+            text_button(mut v, "unf_all", if s.unfinished_all { "Show fewer" } else { "Show all ${paths.len()}" }, s.accent, 86.0, Msg.ShowUnfinished(!s.unfinished_all))
+        }
+    }
+    let shown = if s.unfinished_all { paths.len() } else { std.num.min(paths.len(), FEW_UNFINISHED) }
+    for i in 0..shown {
+        let p = paths[i]
+        let title = library_title(p, known_length(s.resume.view_of(), p))
+        v.row("unf_$i", media_row_box(mut v, false)) { mut v =>
+            v.on_click(Msg.PlayFile(p.clone()))
+            v.describe_label("Continue $title")
+            media_art(mut v, s, p, 80.0, 45.0, watched_part(s, p))
+            v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                put_text(mut v, "title", fit_text(mut v, title, 12.5, ui.FACE_MEDIUM, width - 148.0), INK, 12.5, ui.FACE_MEDIUM)
+                hint(mut v, "about", "Continue at ${format_timecode(left_at(s.resume.view_of(), p))}")
+            }
+            icon_button(mut v, "rm", ICON_REMOVE, "Take $title off this list", 28.0, 10.0, INK_SOFT, Msg.ForgetPlace(p.clone()))
+        }
+    }
+}
+
+priv fn film_grid(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.films.len() == 0 {
+        v.col("flm_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "No films yet")
+            hint(mut v, "flm_empty_hint", "Play a film, such as Heat.1995.mkv, or add the folder with your films.")
+        }
+        return
+    }
+    let w = (width - FILM_GAP * (FILM_COLUMNS - 1).to_f32()) / FILM_COLUMNS.to_f32()
+    for line in 0..(s.films.len() + FILM_COLUMNS - 1) / FILM_COLUMNS {
+        v.row("flm_line_$line", ui.Box { w: .Fill, gap: FILM_GAP }) { mut v =>
+            for i in line * FILM_COLUMNS..std.num.min((line + 1) * FILM_COLUMNS, s.films.len()) { film_cell(mut v, s, i, w) }
+        }
+    }
+}
+
+priv fn film_cell(mut v: ui.View<Msg>, s: PlayerState, i: u64, w: f32) {
+    let film = s.films[i]
+    let seen = is_one_of(film.key, s.watched.view_of())
+    v.col("flm_$i", ui.Box { w: .Fixed { pt: w }, gap: 4.0 }) { mut v =>
+        v.on_click(Msg.OpenShow(film.key.clone()))
+        v.describe_label(if seen { "${film.title}, watched" } else { film.title.clone() })
+        poster(mut v, s, film.key, ICON_FILM, w, w * 1.5)
+        put_text(mut v, "title", fit_text(mut v, film.title, 12.0, ui.FACE_MEDIUM, w), if seen { INK_MUTED } else { INK }, 12.0, ui.FACE_MEDIUM)
+        hint(mut v, "about", if seen { "Watched" } else if film.year > 0 { "${film.year}" } else { " " })
+    }
+}
+
+priv fn film_page(mut v: ui.View<Msg>, s: PlayerState, film: Film, width: f32) {
+    text_button(mut v, "flp_back", "All films", s.accent, 72.0, Msg.CloseShow)
+    let at = left_at(s.resume.view_of(), film.path)
+    let seen = is_one_of(film.key, s.watched.view_of())
+    v.row("flp_head", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+        poster(mut v, s, film.key, ICON_FILM, 120.0, 180.0)
+        let room = width - 134.0
+        v.col("about", ui.Box { w: .Fixed { pt: room }, gap: 9.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, film.title, 18.0, ui.FACE_SEMIBOLD, room), INK, 18.0, ui.FACE_SEMIBOLD)
+            let line = film_line(film, known_length(s.resume.view_of(), film.path))
+            if !line.is_empty() { hint(mut v, "line", line) }
+            if at > 0 && !seen { hint(mut v, "left", "Stopped at ${format_timecode(at)}") }
+            if at > 0 {
+                chip_button(mut v, "play", if seen { "Play" } else { "Continue" }, true, s.accent, std.num.min(room, 150.0), if seen { Msg.StartOver(film.path.clone()) } else { Msg.PlayFile(film.path.clone()) })
+                if !seen { chip_button(mut v, "over", "Start over", false, s.accent, std.num.min(room, 150.0), Msg.StartOver(film.path.clone())) }
+            } else {
+                chip_button(mut v, "play", "Play", true, s.accent, std.num.min(room, 150.0), Msg.PlayFile(film.path.clone()))
+            }
+        }
+    }
+    v.col("flp_more", card_box(mut v, 8.0)) { mut v =>
+        switch_row(mut v, "flp_seen", "Watched", seen, s.accent, Msg.ToggleWatched(film.key.clone()))
+        hint(mut v, "flp_file", fit_text(mut v, file_title(film.path), 11.5, ui.FACE_REGULAR, width - CARD_PAD * 2.0))
+    }
+}

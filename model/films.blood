@@ -1,0 +1,100 @@
+/// Finds films among the user's files, and which files were begun and not finished.
+namespace kineto
+
+@derive(Eq, Show)
+pub struct Film {
+    /// From `film_key`.
+    pub key: str
+    pub title: str
+    /// Zero when the name has none.
+    pub year: u64
+    pub path: str
+}
+
+/// A title whose poster is wanted, with its key.
+pub struct PosterWish {
+    pub key: str
+    pub title: TitleGuess
+}
+
+/// Less than this is no reason to go on with a file.
+const MIN_BEGUN_MS: u64 = 30000
+
+/// How cameras and phones name their videos: "IMG_1995" is no film of that year.
+const CAMERA_NAMES: Vec<str> = ["img", "vid", "mov", "mvi", "dsc", "dscn", "dscf", "gopr", "pxl", "video", "clip", "recording", "screen recording"]
+
+/// The same for every file with this film. No show has such a key, because theirs have no gaps.
+pub fn film_key(g: TitleGuess) -> str {
+    let name = simple(g.title)
+    if g.episode > 0 || name.is_empty() { "" } else if g.year > 0 { "film $name ${g.year}" } else { "film $name" }
+}
+
+/// Whether a file is a film, as far as its name and its length tell, and not an episode or a video of the user's own.
+pub fn is_film(path: str, duration_ms: u64) -> bool {
+    if is_link(path) || classify_media(path) != .Video { return false }
+    let g = guess_title(path)
+    if g.episode > 0 || g.title.is_empty() { return false }
+    for w in title_words(strip_extension(file_title(path))) { if w == "sample" || w == "trailer" { return false } }
+    if is_one_of(std.text.ascii_lower_str(g.title), CAMERA_NAMES.view_of()) { return false }
+    g.year > 0 || is_released(path, duration_ms)
+}
+
+/// What `watched` holds for a file: the key of its episode or film, or nothing.
+pub fn watch_key(path: str, duration_ms: u64) -> str {
+    let g = guess_title(path)
+    if g.episode > 0 { episode_key(g) } else if is_film(path, duration_ms) { film_key(g) } else { "" }
+}
+
+/// The films by name. Of several files with the same film, the first one counts.
+pub fn group_films(files: [str], resume: [ResumeEntry]) -> Vec<Film> {
+    let out: Vec<Film> = []
+    let seen: Set<str> = Set.new()
+    for path in files {
+        if !is_film(path, known_length(resume, path)) { continue }
+        let g = guess_title(path)
+        let key = film_key(g)
+        if !seen.insert(key.clone()) { continue }
+        out.push(Film { key, title: g.title.clone(), year: g.year, path: path.clone() })
+    }
+    out.sort_by { a, b => a.key.cmp(b.key) }
+    out
+}
+
+pub fn known_length(resume: [ResumeEntry], path: str) -> u64 {
+    for e in resume { if e.path == path { return e.duration_ms } }
+    0
+}
+
+/// The files that were begun and not finished, the last one first.
+pub fn unfinished_files(resume: [ResumeEntry], watched: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..resume.len() {
+        let e = resume[resume.len() - 1 - i]
+        if e.position_ms < MIN_BEGUN_MS || e.duration_ms == 0 || is_watched_at(e.position_ms, e.duration_ms) { continue }
+        if is_link(e.path) || classify_media(e.path) != .Video { continue }
+        let key = watch_key(e.path, e.duration_ms)
+        if !key.is_empty() && is_one_of(key, watched) { continue }
+        out.push(e.path.clone())
+    }
+    out
+}
+
+pub fn forget_place(mut resume: Vec<ResumeEntry>, path: str) { resume = resume.filter { e => e.path != path } }
+
+/// "Silo · S1 E3" or "Dune (2021)", or the name of a file that is neither.
+pub fn library_title(path: str, duration_ms: u64) -> str {
+    if watch_key(path, duration_ms).is_empty() { file_title(path) } else { title_line(guess_title(path)) }
+}
+
+/// "2021 · 2 h 35 min", as far as it is known.
+pub fn film_line(film: Film, duration_ms: u64) -> str {
+    let parts: Vec<str> = []
+    if film.year > 0 { parts.push("${film.year}") }
+    if duration_ms >= 60000 { parts.push(length_line(duration_ms)) }
+    std.text.join(parts, " · ")
+}
+
+priv fn length_line(ms: u64) -> str {
+    let minutes = (ms + 30000) / 60000
+    if minutes < 60 { "$minutes min" } else if minutes % 60 == 0 { "${minutes / 60} h" } else { "${minutes / 60} h ${minutes % 60} min" }
+}

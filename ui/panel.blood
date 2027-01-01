@@ -9,7 +9,7 @@ pub fn tab_name(tab: DrawerTab) -> str {
         .Subtitles => "Subtitles"
         .Look => "Settings"
         .Recent => "Recent"
-        .Shows => "Shows"
+        .Shows => "Library"
     }
 }
 

@@ -18,7 +18,7 @@ pub struct TvShow {
     pub episodes: Vec<Episode>
 }
 
-/// The poster of a show. `id` and `url` are empty when it was looked for and there is none.
+/// The poster of a show or film, by its key. `id` and `url` are empty when it was looked for and there is none.
 @derive(Eq, Show, std.Json)
 pub struct ShowPoster {
     pub show: str
@@ -112,23 +112,29 @@ pub fn shows_line(show: TvShow, watched: [str]) -> str {
     if seen == 0 { all } else if seen == n { "$all, all watched" } else { "$all, $seen watched" }
 }
 
-/// The poster of the best match, only when its name is the same. An entry without an address says that there is none.
-pub fn read_poster(text: str, show: str) -> Option<ShowPoster> {
-    try { find_poster(text, show)? } catch { _ => .None }
+/// The poster of the best match, only when its name is the same, and for a film also its year. An entry without an
+/// address says that there is none.
+pub fn read_poster(text: str, key: str, title: TitleGuess) -> Option<ShowPoster> {
+    try { find_poster(text, key, title)? } catch { _ => .None }
 }
 
-priv fn find_poster(text: str, show: str) -> Option<ShowPoster> fails { std.json.Bad } {
+priv fn find_poster(text: str, key: str, title: TitleGuess) -> Option<ShowPoster> fails { std.json.Bad } {
+    let wanted = simple(title.title)
+    let year = if title.episode > 0 { 0 } else { title.year }
+    let near = ShowPoster { show: key.clone(), id: "", url: "" }
     let bytes = std.bytes.of_str(text)
     let list = std.json.Cursor.new(bytes.view_of()).field("metas")?
     while list.next_elem()? is .Some(item) {
         let id = item.str_or("id", "")?
         let url = item.str_or("poster", "")?
         // The id becomes the name of a file.
-        if simple(item.str_or("name", "")?) == show && is_title_id(id) && url.starts_with("https://") {
-            return .Some(ShowPoster { show: show.clone(), id, url })
-        }
+        if simple(item.str_or("name", "")?) != wanted || !is_title_id(id) || !url.starts_with("https://") { continue }
+        let info = item.str_or("releaseInfo", "")?
+        let from = if info.len() >= 4 && info.is_char_boundary(4) { std.num.parse_u64(info[0..4]) catch { _ => 0 } } else { 0 }
+        if year == 0 || from == year { return .Some(ShowPoster { show: key.clone(), id, url }) }
+        if near.id.is_empty() && (from + 1 == year || from == year + 1) { near = ShowPoster { show: key.clone(), id, url } }
     }
-    .Some(ShowPoster { show: show.clone(), id: "", url: "" })
+    .Some(near)
 }
 
 priv fn is_title_id(id: str) -> bool {

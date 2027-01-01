@@ -116,7 +116,13 @@ pub enum Msg {
     SkipIntro
     /// Mark the start of the intro of this show, then its end, and then forget it.
     MarkIntro
-    /// The shows tab: a show by its key, and an episode by its file or key.
+    /// The library: its films or its shows, all unfinished files or the first ones.
+    ShowFilms(bool)
+    ShowUnfinished(bool)
+    /// Takes a file off the unfinished ones.
+    ForgetPlace(str)
+    StartOver(str)
+    /// A show or film by its key, and an episode by its file or key.
     OpenShow(str)
     CloseShow
     PlayFile(str)

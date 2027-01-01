@@ -1,21 +1,40 @@
-/// Finds the user's shows on the disk, notes what was watched, and gets posters.
+/// Finds the user's shows and films on the disk, notes what was watched, and gets posters.
 namespace kineto
 
 const MAX_SHOW_FOLDERS: u64 = 400
+const MAX_UNFINISHED: u64 = 30
 const POSTER_W: u64 = 200
 const POSTER_H: u64 = 300
 
-/// Keeps the list of shows fresh while it is open, and notes a watched episode. Returns whether something changed.
+/// Keeps the library fresh while it is open, and notes a watched episode or film. Returns whether something changed.
 priv fn watch_shows(mut s: PlayerState) -> bool needs { std.sys.Fs, KinetoWinSys } {
     let changed = note_watched(mut s)
-    if !(panel_shown(s) && s.drawer_tab == .Shows) {
-        s.shows_fresh = false
-        return changed
+    let open = panel_shown(s) && s.drawer_tab == .Shows
+    // The start screen has the unfinished files as well. Another file may have been left in the meantime.
+    let now = if !s.track_open { "start" } else if open { if current_track(s) is .Some(track) { track.path } else { "" } } else { "" }
+    if now != s.unfinished_as_of {
+        s.unfinished_as_of = now.clone()
+        if !now.is_empty() {
+            list_unfinished(mut s)
+            changed = true
+        }
     }
-    if s.shows_fresh { return changed }
+    if !open { s.shows_fresh = false }
+    if !open || s.shows_fresh { return changed }
     s.shows_fresh = true
-    s.shows = group_shows(show_files(s).view_of())
+    let files = library_files(s)
+    s.shows = group_shows(files.view_of())
+    s.films = group_films(files.view_of(), s.resume.view_of())
+    list_unfinished(mut s)
     true
+}
+
+priv fn list_unfinished(mut s: PlayerState) needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for path in unfinished_files(s.resume.view_of(), s.watched.view_of()) {
+        if out.len() < MAX_UNFINISHED && (std.sys.Fs.exists(path) ?? false) { out.push(path.clone()) }
+    }
+    s.unfinished = move out
 }
 
 priv fn note_watched(mut s: PlayerState) -> bool needs { KinetoWinSys } {
@@ -29,18 +48,19 @@ priv fn note_watched(mut s: PlayerState) -> bool needs { KinetoWinSys } {
     true
 }
 
-/// Media files in the added folders and below, and in the folders of episodes that were played.
-priv fn show_files(s: PlayerState) -> Vec<str> needs { std.sys.Fs } {
+/// Media files in the added folders and below, and in the folders of episodes and films that were played.
+priv fn library_files(s: PlayerState) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let seen: Set<str> = Set.new()
     let left = MAX_SHOW_FOLDERS
     for dir in s.show_folders { walk_folder(dir, 3, mut seen, mut left, mut out) }
     for e in s.resume {
-        if is_link(e.path) || guess_title(e.path).episode == 0 { continue }
+        let episode = guess_title(e.path).episode > 0
+        if is_link(e.path) || !(episode || is_film(e.path, e.duration_ms)) { continue }
         let (dir, name) = split_folder(e.path)
         if dir.is_empty() { continue }
         let (above, _) = split_folder(dir)
-        if is_season_folder(file_title(dir)) && !above.is_empty() && name != "" {
+        if episode && is_season_folder(file_title(dir)) && !above.is_empty() && name != "" {
             walk_folder(above, 1, mut seen, mut left, mut out)
         } else {
             walk_folder(dir, 0, mut seen, mut left, mut out)
@@ -88,7 +108,18 @@ priv fn poster_path(s: PlayerState, id: str) -> str {
     "$dir\\posters\\$id.img"
 }
 
-/// Gets one missing poster at a time, while the shows are open and the user wants them. Returns its show and pixels.
+/// The titles that the library lists now.
+priv fn poster_wishes(s: PlayerState) -> Vec<PosterWish> {
+    let out: Vec<PosterWish> = []
+    if s.films_shown {
+        for f in s.films { out.push(PosterWish { key: f.key.clone(), title: TitleGuess { title: f.title.clone(), year: f.year } }) }
+    } else {
+        for show in s.shows { out.push(PosterWish { key: show.key.clone(), title: TitleGuess { title: show.title.clone(), season: 1, episode: 1 } }) }
+    }
+    out
+}
+
+/// Gets one missing poster at a time, while the library is open and the user wants them. Returns its key and pixels.
 priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { KinetoWinSys, std.sys.Fs } {
     // Both use the same place for answers from the web, and subtitles go first.
     if s.online.step != .Idle {
@@ -101,7 +132,7 @@ priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { Kine
         let step = s.poster_step
         s.poster_step = .Idle
         if step == .Title {
-            let found: Option<ShowPoster> = if take_web() is .Some(text) { read_poster(text, show) } else { .None }
+            let found: Option<ShowPoster> = if take_web() is .Some(text) { read_poster(text, show, s.poster_title) } else { .None }
             if found is .Some(poster) {
                 s.posters.push(ShowPoster { show: poster.show.clone(), id: poster.id.clone(), url: poster.url.clone() })
                 persist_state_native(s)
@@ -119,14 +150,15 @@ priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { Kine
         return .None
     }
     if !s.show_posters || !panel_shown(s) || s.drawer_tab != .Shows { return .None }
-    for show in s.shows {
+    for show in poster_wishes(s) {
         if s.posters_failed.contains(show.key) { continue }
         let known: Option<u64> = .None
         for i in 0..s.posters.len() { if s.posters[i].show == show.key { known = .Some(i) } }
         let .Some(i) = known else {
             s.poster_step = .Title
             s.poster_show = show.key.clone()
-            fetch_web(title_query(TitleGuess { title: show.title.clone(), season: 1, episode: 1 }))
+            s.poster_title = TitleGuess { title: show.title.title.clone(), year: show.title.year, season: show.title.season, episode: show.title.episode }
+            fetch_web(title_query(s.poster_title))
             return .None
         }
         if s.posters[i].id.is_empty() { continue }
