@@ -58,3 +58,23 @@ test "the default track is the one the file prefers, not forced signs" {
     assert default_subtitle([sample_track(true, true)]) == .Some(0)
     assert default_subtitle([]) == .None
 }
+
+test "the event loop wakes up for the next line" {
+    let s = initial_state()
+    s.subtitle_cues = parse_subtitles("a.srt", "1\n00:00:01,000 --> 00:00:03,000\nOne\n\n2\n00:00:03,050 --> 00:00:04,000\nTwo\n")
+    s.subtitles_enabled = true
+    s.status = .Playing
+    s.position_ms = 950
+    assert subtitle_wait_ms(s, 100) == 50
+    s.position_ms = 1000
+    assert subtitle_wait_ms(s, 100) == 100
+    s.position_ms = 3000
+    assert subtitle_wait_ms(s, 100) == 50
+    s.subtitle_delay_ms = 30
+    assert subtitle_wait_ms(s, 100) == 30
+    s.subtitle_delay_ms = 5000
+    assert subtitle_wait_ms(s, 100) == 100
+    s.position_ms = 9000
+    s.subtitle_delay_ms = 0
+    assert subtitle_wait_ms(s, 100) == 100
+}

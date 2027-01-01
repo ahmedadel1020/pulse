@@ -356,6 +356,13 @@ priv fn fail_track(mut s: PlayerState, idx: u64, message: str) {
 /// Opens queue entry `idx` at its saved position without starting it. Returns whether it opened.
 priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine } {
     if idx >= s.queue.len() { return false }
+    let saved = find_resume_ms(s.resume.view_of(), s.queue[idx].path)
+    load_track_from(mut s, idx, saved)
+}
+
+/// Opens a track to play from `start`. Returns whether it is open.
+priv fn load_track_from(mut s: PlayerState, idx: u64, start: u64) -> bool needs { MediaEngine } {
+    if idx >= s.queue.len() { return false }
     let t = s.queue[idx].clone()
     s.smear.active = false
     s.needs_fallback = false
@@ -394,8 +401,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
     s.check_audio = true
     s.anime4k_slow_told = false
     s.duration_ms = if opened_dur > 0 { opened_dur } else { t.duration_ms }
-    let saved = find_resume_ms(s.resume.view_of(), t.path)
-    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
+    s.position_ms = if start < s.duration_ms { start } else { 0 }
     if s.position_ms > 0 {
         MediaEngine.seek_ms(s.position_ms)
     }

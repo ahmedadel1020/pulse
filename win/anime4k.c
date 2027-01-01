@@ -59,6 +59,7 @@ static struct {
     int lock_ready;
     HANDLE wake;
     HANDLE thread;
+    HANDLE preparing; // Creates the device while the file opens. The render thread goes on when it is done.
     HWND hwnd;
 
     // Shared, under `lock`.
@@ -527,12 +528,20 @@ static void take_shot(const FrameFormat *f, int mode, int high) {
     LeaveCriticalSection(&g.lock);
 }
 
+static DWORD WINAPI prepare_main(LPVOID arg) {
+    (void)arg;
+    create_device();
+    return 0;
+}
+
 static DWORD WINAPI render_main(LPVOID arg) {
     (void)arg;
+    if (g.preparing) WaitForSingleObject(g.preparing, INFINITE);
     uint8_t *mine = NULL;
     size_t mine_cap = 0;
     FrameFormat format = {0};
     int have = 0;
+    int told = 0;
     int failures = 0;
     for (;;) {
         WaitForSingleObject(g.wake, INFINITE);
@@ -563,6 +572,7 @@ static DWORD WINAPI render_main(LPVOID arg) {
         if (ok && mode > 0 && !(g.prepared & preset)) ok = present(&format, 0, 0);
         ok = ok && present(&format, mode, high);
         if (ok) g.prepared |= preset;
+        if (ok && !told) told = PostMessageW(GetParent(g.hwnd), KW_FIRST_FRAME, (WPARAM)g.hwnd, 0);
         if (ok && shot) {
             take_shot(&format, mode, high);
             EnterCriticalSection(&g.lock);
@@ -665,6 +675,18 @@ static HRESULT STDMETHODCALLTYPE cb_rate(IMFSampleGrabberSinkCallback *self, MFT
 static HRESULT STDMETHODCALLTYPE cb_clock(IMFSampleGrabberSinkCallback *self, IMFPresentationClock *clock) { (void)self; (void)clock; return S_OK; }
 static HRESULT STDMETHODCALLTYPE cb_shutdown(IMFSampleGrabberSinkCallback *self) { (void)self; return S_OK; }
 
+static int ends_before(LONGLONG time, LONGLONG duration, LONGLONG from) {
+    return time + (duration > 0 ? duration : 400000) <= from;
+}
+
+// Whether a frame only leads up to the place of the last jump.
+int kw_a4k_leads_up(LONGLONG time, LONGLONG duration) {
+    EnterCriticalSection(&g.lock);
+    int early = ends_before(time, duration, g.from_time);
+    LeaveCriticalSection(&g.lock);
+    return early;
+}
+
 static HRESULT STDMETHODCALLTYPE on_frame(IMFSampleGrabberSinkCallback *self, REFGUID major, DWORD flags, LONGLONG time, LONGLONG duration, const BYTE *bytes, DWORD size) {
     (void)self; (void)major; (void)flags;
     ULONGLONG tick = GetTickCount64();
@@ -679,7 +701,7 @@ static HRESULT STDMETHODCALLTYPE on_frame(IMFSampleGrabberSinkCallback *self, RE
         g.known_size = size;
     }
     EnterCriticalSection(&g.lock);
-    if (time + (duration > 0 ? duration : 400000) <= g.from_time || (g.still && g.still_done)) {
+    if (ends_before(time, duration, g.from_time) || (g.still && g.still_done)) {
         LeaveCriticalSection(&g.lock);
         return S_OK;
     }
@@ -814,12 +836,27 @@ int kw_a4k_start(IMFMediaSession *session, HWND parent) {
     GetClientRect(parent, &rc);
     g.hwnd = CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"KinetoAnime4K", L"", WS_CHILD | WS_VISIBLE, 0, 0, rc.right, rc.bottom, parent, NULL, hinst, NULL);
     if (!g.hwnd) return 0;
+    // Below the picture from before. Drawing still reaches the screen, because neither window clips the other.
+    SetWindowPos(g.hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     g.quit = g.broken = 0;
     g.arrived = g.skipped = 0;
     g.from_time = 0;
     g.still = g.still_done = 0;
     g.thread = CreateThread(NULL, 0, render_main, NULL, 0, NULL);
     return g.thread != NULL;
+}
+
+static void finish_preparing(void) {
+    if (!g.preparing) return;
+    WaitForSingleObject(g.preparing, INFINITE);
+    CloseHandle(g.preparing);
+    g.preparing = NULL;
+}
+
+// Call before a file is opened for this renderer, to have the graphics card ready in time.
+void kw_a4k_prepare(void) {
+    if (!kw_a4k_wanted() || g.thread || g.device || g.preparing) return;
+    g.preparing = CreateThread(NULL, 0, prepare_main, NULL, 0, NULL);
 }
 
 // Call after the session has shut down.
@@ -840,7 +877,9 @@ void kw_a4k_stop(void) {
     }
     if (g.hwnd) DestroyWindow(g.hwnd);
     g.hwnd = NULL;
-    RELEASE(g.decoder);
+    g.hwnd = NULL;
+    finish_preparing();
+
     RELEASE(g.source_type);
     g.known_size = 0;
     g.frame_is_new = 0;
@@ -896,6 +935,10 @@ int kw_a4k_running(void) {
     return g.thread != NULL;
 }
 
+HWND kw_a4k_window(void) {
+    return g.hwnd;
+}
+
 // Tells of a jump to `time`. With `still`, only the frame there is shown.
 void kw_a4k_jump(int64_t time, int still) {
     if (!g.thread) return;
@@ -947,6 +990,7 @@ void kineto_set_video_adjust(float brightness, float contrast, float saturation)
 
 void kw_a4k_shutdown(void) {
     kw_a4k_stop();
+    finish_preparing();
     release_device();
 }
 

@@ -154,8 +154,10 @@ static void draw_subtitle(GpGraphics *g, int strip_w, int strip_h, int video_h) 
     GdipDeletePath(path);
 }
 
-// Gives the strip, which is already in its place, new contents. Each pixel has its own transparency.
-static void paint_strip(int w, int h, int video_h) {
+// Gives the strip new contents and its place at once, so that a line never shows at the place of the one
+// before. Each pixel has its own transparency.
+static void paint_strip(const RECT *place, int video_h) {
+    int w = place->right - place->left, h = place->bottom - place->top;
     if (!kw_gdiplus_ready()) return;
     BITMAPINFO bmi = {0};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -178,9 +180,9 @@ static void paint_strip(int w, int h, int video_h) {
         GdipDisposeImage(image);
         HGDIOBJ old = SelectObject(dc, bmp);
         SIZE size = { w, h };
-        POINT from = { 0, 0 };
+        POINT from = { 0, 0 }, to = { place->left, place->top };
         BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-        UpdateLayeredWindow(kw_ctx.sub_hwnd, NULL, NULL, &size, dc, &from, 0, &blend, ULW_ALPHA);
+        UpdateLayeredWindow(kw_ctx.sub_hwnd, NULL, &to, &size, dc, &from, 0, &blend, ULW_ALPHA);
         SelectObject(dc, old);
     }
     if (bmp) DeleteObject(bmp);
@@ -188,6 +190,7 @@ static void paint_strip(int w, int h, int video_h) {
 }
 
 void kw_update_subtitle_overlay_bounds(int force_repaint) {
+    static int mini;
     if (!kw_ctx.video_hwnd || !kw_ctx.sub_hwnd) return;
     if (!IsWindowVisible(kw_ctx.video_hwnd) || kw_ctx.sub_text[0] == L'\0') {
         hide_subtitle();
@@ -229,14 +232,14 @@ void kw_update_subtitle_overlay_bounds(int force_repaint) {
         target.top != kw_ctx.last_sub_rect.top ||
         target.right != kw_ctx.last_sub_rect.right ||
         target.bottom != kw_ctx.last_sub_rect.bottom;
-    if (moved || !IsWindowVisible(kw_ctx.sub_hwnd)) {
-        kw_show_just_above(kw_ctx.sub_hwnd, kw_ctx.video_hwnd, x, y, sw, strip_h);
+    if (moved || force_repaint) {
+        paint_strip(&target, h);
         kw_ctx.last_sub_rect = target;
         kw_ctx.sub_rect_valid = 1;
-        force_repaint = 1;
     }
-    if (force_repaint) {
-        paint_strip(sw, strip_h, h);
+    if (!IsWindowVisible(kw_ctx.sub_hwnd) || mini != kw_ctx.mini) {
+        kw_show_just_above(kw_ctx.sub_hwnd, kw_ctx.video_hwnd, x, y, sw, strip_h);
+        mini = kw_ctx.mini;
     }
 }
 

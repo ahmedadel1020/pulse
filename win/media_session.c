@@ -38,6 +38,7 @@ static void release_session(void) {
     kw_ctx.last_pos_100ns = 0;
     kw_ctx.starts_pending = 0;
     cancel_seek();
+    if (kw_holding()) return;
     if (kw_ctx.sub_hwnd) ShowWindow(kw_ctx.sub_hwnd, SW_HIDE);
     if (kw_ctx.video_hwnd) ShowWindow(kw_ctx.video_hwnd, SW_HIDE);
 }
@@ -74,26 +75,28 @@ static HRESULT add_stream_node(
     if (FAILED(hr)) return hr;
 
     IMFActivate *activate = NULL;
-    IMFTransform *equalizer = NULL;
+    // Changes the decoded sound or picture on its way: the equalizer, or the filter for jumps.
+    IMFTransform *between = NULL;
     if (IsEqualGUID(&major, &MFMediaType_Audio)) {
         hr = MFCreateAudioRendererActivate(&activate);
         kw_ctx.has_audio = 1;
-        if (kw_eq_wanted() && !kw_ctx.plain_audio) equalizer = kw_eq_create_transform();
-        kw_ctx.has_equalizer = equalizer != NULL;
+        if (kw_eq_wanted() && !kw_ctx.plain_audio) between = kw_eq_create_transform();
+        kw_ctx.has_equalizer = between != NULL;
     } else if (IsEqualGUID(&major, &MFMediaType_Video)) {
         if (out_has_video) *out_has_video = 1;
         if (kw_a4k_wanted() && !kw_ctx.plain_video) activate = kw_a4k_create_sink(sd);
-        if (!activate) hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
+        if (activate) between = kw_create_lead_filter();
+        else hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
     } else {
         return S_FALSE;
     }
     if (FAILED(hr)) {
-        if (equalizer) IMFTransform_Release(equalizer);
+        if (between) IMFTransform_Release(between);
         return hr;
     }
 
     IMFTopologyNode *src_node = NULL;
-    IMFTopologyNode *eq_node = NULL;
+    IMFTopologyNode *between_node = NULL;
     IMFTopologyNode *out_node = NULL;
     hr = MFCreateTopologyNode(MF_TOPOLOGY_SOURCESTREAM_NODE, &src_node);
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUnknown(src_node, &MF_TOPONODE_SOURCE, (IUnknown *)kw_ctx.source);
@@ -104,19 +107,19 @@ static HRESULT add_stream_node(
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUINT32(out_node, &MF_TOPONODE_STREAMID, 0);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, src_node);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, out_node);
-    if (equalizer) {
+    if (between) {
         // Windows adds the decoder in front of it.
-        if (SUCCEEDED(hr)) hr = MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &eq_node);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetObject(eq_node, (IUnknown *)equalizer);
-        if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, eq_node);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, eq_node, 0);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(eq_node, 0, out_node, 0);
+        if (SUCCEEDED(hr)) hr = MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &between_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetObject(between_node, (IUnknown *)between);
+        if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, between_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, between_node, 0);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(between_node, 0, out_node, 0);
     } else if (SUCCEEDED(hr)) {
         hr = IMFTopologyNode_ConnectOutput(src_node, 0, out_node, 0);
     }
 
-    if (eq_node) IMFTopologyNode_Release(eq_node);
-    if (equalizer) IMFTransform_Release(equalizer);
+    if (between_node) IMFTopologyNode_Release(between_node);
+    if (between) IMFTransform_Release(between);
     if (out_node) IMFTopologyNode_Release(out_node);
     if (src_node) IMFTopologyNode_Release(src_node);
     if (activate) IMFActivate_Release(activate);
@@ -558,6 +561,7 @@ int32_t kineto_mf_open(
     }
 
     release_session();
+    kw_a4k_prepare();
     kw_ctx.tried_own_renderer = kw_a4k_wanted();
     kw_ctx.tried_equalizer = kw_eq_wanted();
 
@@ -571,6 +575,7 @@ int32_t kineto_mf_open(
         if (rc == 0) kw_set_last_error_str("");
     }
     if (out_dur_ms) *out_dur_ms = kineto_mf_duration_ms();
+    if (rc != 0 || !has_video) kw_release_picture();
     if (rc != 0) {
         release_session();
         return rc;
@@ -585,6 +590,7 @@ int32_t kineto_mf_open(
 
 // Closes the open file, for when the next one is not ready yet.
 void kineto_mf_close(void) {
+    kw_release_picture();
     release_session();
     kw_sync_video_window_to_host();
 }
@@ -857,6 +863,7 @@ uint64_t kineto_mf_duration_ms(void) {
 }
 
 void kineto_mf_shutdown(void) {
+    kw_release_picture();
     release_session();
     kw_forget_link();
     kw_a4k_shutdown();

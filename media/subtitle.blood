@@ -192,6 +192,17 @@ priv fn rich_text(r: subs.Rich) -> str {
     text.trim().clone()
 }
 
+/// The next time after `pos_ms` at which a line appears or goes.
+pub fn next_cue_change(cues: [SubtitleCue], pos_ms: i64) -> Option<i64> {
+    let next: Option<i64> = .None
+    for i in 0..cues.len() {
+        for edge in [cues[i].start_ms.to_i64(), cues[i].end_ms.to_i64()] {
+            if edge > pos_ms && edge < (next ?? std.i64.MAX) { next = .Some(edge) }
+        }
+    }
+    next
+}
+
 /// The lines shown at `pos_ms`, one below the other when several overlap.
 pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
     let shown: Vec<str> = []

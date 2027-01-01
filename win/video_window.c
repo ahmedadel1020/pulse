@@ -7,6 +7,25 @@ static const wchar_t *k_video_class = L"KinetoVideoWindow";
 static int g_class_registered = 0;
 static const UINT_PTR KINETO_CLICK_TIMER = 1;
 
+// How long a click waits for a second one. Most double-clicks are faster. A slower one takes back what its
+// first click did, which beats making every click wait for as long as Windows allows between the two.
+#define CLICK_WAIT_MS 160
+
+static enum { CLICK_NONE, CLICK_WAITING, CLICK_DONE } g_click;
+static int g_second_click; // The button is down for the second time, so letting go is not a click.
+
+static void double_click(HWND hwnd, int action) {
+    KillTimer(hwnd, KINETO_CLICK_TIMER);
+    if (g_click == CLICK_DONE && kw_ctx.pending_mouse_action != 1) {
+        kw_ctx.pending_mouse_action = 1;
+        kw_ctx.next_mouse_action = action;
+    } else {
+        kw_ctx.pending_mouse_action = action;
+    }
+    g_click = CLICK_NONE;
+    g_second_click = 1;
+}
+
 static void hide_video_windows(void) {
     if (kw_ctx.sub_hwnd && IsWindowVisible(kw_ctx.sub_hwnd)) ShowWindow(kw_ctx.sub_hwnd, SW_HIDE);
     if (IsWindowVisible(kw_ctx.video_hwnd)) ShowWindow(kw_ctx.video_hwnd, SW_HIDE);
@@ -94,6 +113,7 @@ void kw_size_video(int w, int h) {
         IMFVideoDisplayControl_SetVideoPosition(kw_ctx.video_display, &part, &all);
     }
     kw_a4k_resize(w, h);
+    kw_size_held_picture(w, h);
 }
 
 void kineto_set_picture_fit(int32_t fit) {
@@ -169,8 +189,16 @@ void kw_sync_video_window_to_host(void) {
 }
 
 static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_LBUTTONDOWN) {
+        g_click = CLICK_NONE;
+        g_second_click = 0;
+    }
     if (kw_ctx.mini) {
-        if (msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONUP) {
+        if (msg == WM_LBUTTONDBLCLK) {
+            double_click(hwnd, 17); // back to the main window
+            return 0;
+        }
+        if (msg == WM_RBUTTONUP) {
             KillTimer(hwnd, KINETO_CLICK_TIMER);
             kw_ctx.pending_mouse_action = 17; // back to the main window
             return 0;
@@ -209,16 +237,22 @@ static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
             break;
         }
         case WM_LBUTTONUP:
-            // Wait briefly for a possible double-click before toggling play/pause.
-            SetTimer(hwnd, KINETO_CLICK_TIMER, GetDoubleClickTime(), NULL);
+            if (!g_second_click) {
+                g_click = CLICK_WAITING;
+                SetTimer(hwnd, KINETO_CLICK_TIMER, CLICK_WAIT_MS, NULL);
+            }
+            g_second_click = 0;
             return 0;
         case WM_LBUTTONDBLCLK:
-            KillTimer(hwnd, KINETO_CLICK_TIMER);
-            kw_ctx.pending_mouse_action = 10; // toggle fullscreen
+            double_click(hwnd, 10); // toggle fullscreen
+            return 0;
+        case KW_FIRST_FRAME:
+            if ((HWND)wp == kw_a4k_window()) kw_release_picture();
             return 0;
         case WM_TIMER:
             if (wp == KINETO_CLICK_TIMER) {
                 KillTimer(hwnd, KINETO_CLICK_TIMER);
+                g_click = CLICK_DONE;
                 kw_ctx.pending_mouse_action = 1; // toggle play/pause
                 return 0;
             }

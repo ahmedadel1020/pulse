@@ -205,6 +205,15 @@ pub fn visible_subtitle(s: PlayerState) -> Option<str> {
     active_cue_text(s.subtitle_cues.view_of(), at.to_u64())
 }
 
+/// How long the event loop may wait, at most `most`, so that the next line appears and goes on time.
+pub fn subtitle_wait_ms(s: PlayerState, most: u64) -> u64 {
+    if s.status != .Playing || !s.subtitles_enabled { return most }
+    let at = s.position_ms.to_i64() - s.subtitle_delay_ms
+    let .Some(next) = next_cue_change(s.subtitle_cues.view_of(), at) else { return most }
+    let left = ((next - at).to_f32() / std.num.max(s.speed, 0.25)).to_u64()
+    std.num.clamp(left, 5, most)
+}
+
 /// Forgets the subtitles of the current file and their delay.
 pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitles_for = ""

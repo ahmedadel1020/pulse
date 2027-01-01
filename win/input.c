@@ -50,7 +50,8 @@ int32_t kineto_poll_media_key(int32_t typing) {
     // Mouse shortcuts queued by the docked video window.
     if (kw_ctx.pending_mouse_action != 0) {
         int32_t act = kw_ctx.pending_mouse_action;
-        kw_ctx.pending_mouse_action = 0;
+        kw_ctx.pending_mouse_action = kw_ctx.next_mouse_action;
+        kw_ctx.next_mouse_action = 0;
         return act;
     }
 

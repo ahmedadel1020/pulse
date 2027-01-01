@@ -109,6 +109,7 @@ typedef struct KinetoWinCtx {
     RECT last_video_rect;
     int video_rect_valid;
     int pending_mouse_action;
+    int next_mouse_action; // Comes after it.
     int wheel; // Turned and not yet handled, in WHEEL_DELTA units.
     // Windows takes up to seconds for one jump, so only one runs at a time and the newest target waits.
     int starts_pending;      // Start calls that have not reported back.
@@ -184,6 +185,13 @@ void kw_size_video(int w, int h);
 void kw_sync_mini(void);
 int kw_mini_mouse(UINT msg);
 
+// held_picture.c
+// The video window gets this from the render thread, with the window of the renderer, after its first frame.
+#define KW_FIRST_FRAME (WM_APP + 1)
+int kw_holding(void);
+void kw_release_picture(void);
+void kw_size_held_picture(int w, int h);
+
 // subtitle_overlay.c
 void kw_update_subtitle_overlay_bounds(int force_repaint);
 void kw_ensure_subtitle_window(void);
@@ -203,13 +211,19 @@ void kw_eq_flush(KwEqualizer *eq);
 void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames);
 IMFTransform *kw_eq_create_transform(void);
 
+// lead_filter.c
+IMFTransform *kw_create_lead_filter(void);
+
 // anime4k.c
 int kw_a4k_wanted(void);
 IMFActivate *kw_a4k_create_sink(IMFStreamDescriptor *sd);
 int kw_a4k_start(IMFMediaSession *session, HWND parent);
+void kw_a4k_prepare(void);
 void kw_a4k_stop(void);
 int kw_a4k_running(void);
+HWND kw_a4k_window(void);
 void kw_a4k_jump(int64_t time, int still);
+int kw_a4k_leads_up(LONGLONG time, LONGLONG duration);
 int kw_a4k_still_done(void);
 void kw_a4k_end_still(void);
 void kw_a4k_shutdown(void);

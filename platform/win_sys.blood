@@ -13,6 +13,8 @@ pub extern service KinetoWinSys {
     fn link_prepare(url: [u8]) = "kineto_link_prepare"
     /// Closes the open file, for when the next one is not ready yet.
     fn mf_close() = "kineto_mf_close"
+    /// Keeps the picture on screen while the open file is opened again.
+    fn mf_hold_picture() = "kineto_mf_hold_picture"
     /// 0 when the open file's sound plays, or it has none. Otherwise only its video plays: a positive
     /// number is the audio track, counted from 1, to decode here, and -1 means there is none.
     fn mf_missing_audio() -> i32 = "kineto_mf_missing_audio"
