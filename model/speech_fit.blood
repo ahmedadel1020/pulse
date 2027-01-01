@@ -1,0 +1,130 @@
+/// Whether subtitles are on time, by comparing when their lines show with when somebody speaks. The same in SpeechFit.kt.
+///
+/// For a film of its own, subtitles stand out from other shifts by 6 to 37 standard deviations, and those for
+/// another film by less than 5.
+namespace kineto
+
+/// Levels for each second of the film. See `speech_levels`.
+pub const LEVELS_A_SECOND: u64 = 10
+/// Below this, nothing was heard.
+pub const UNHEARD: f32 = -99.0
+pub const SURE_SPEECH: f64 = 6.0
+/// Pieces of the film to listen to at first, and when that does not say enough.
+pub const SPEECH_PIECES: u64 = 10
+pub const SPEECH_MORE_PIECES: u64 = 20
+const SPEECH_PIECE_MS: u64 = 120000
+const SPEECH_REACH: i64 = 600
+/// Shifts next to the best one are nearly as good, and say nothing against it.
+const SPEECH_NEAR: i64 = 20
+/// Loud and quiet scenes are measured against the half minute around.
+const SPEECH_AROUND: u64 = 150
+const SPEECH_MOST_LINES: u64 = 4000
+const LONGEST_LINE_MS: u64 = 7000
+
+@derive(Copy, Show)
+pub struct SpeechFit {
+    /// By how many standard deviations the best shift stands out.
+    pub score: f64 = 0.0
+    pub shift_ms: i64 = 0
+    /// In millionths.
+    pub rate: i64 = 1000000
+}
+
+/// From and to where piece `at` of the film goes. After the first ten, they lie between those.
+pub fn speech_piece(duration_ms: u64, at: u64) -> (u64, u64) {
+    // Nobody speaks in the first and last part, or only in songs.
+    let first = duration_ms / 25
+    let room = duration_ms * 22 / 25
+    let long = std.num.min(SPEECH_PIECE_MS, room / SPEECH_PIECES)
+    let step = (room - long) / (SPEECH_PIECES - 1)
+    let from = first + step * (at % SPEECH_PIECES) + (if at >= SPEECH_PIECES { step / 2 } else { 0 })
+    (from, std.num.min(from + long, duration_ms))
+}
+
+/// The best shift and rate for `cues`.
+pub fn fit_speech(levels: [f32], cues: [SubtitleCue]) -> SpeechFit {
+    let best = SpeechFit {}
+    if cues.len() < 20 || levels.len() == 0 { return best }
+    let sums = speech_sums(levels)
+    for rate in FIT_RATES {
+        let found = speech_at_rate(sums.view_of(), cues, rate)
+        // Another rate has to be clearly better.
+        if found.score > best.score + (if rate == 1000000 { 0.0 } else { 1.0 }) { best = found }
+    }
+    best
+}
+
+/// For each place, the sum of the levels before it, each against those around it.
+priv fn speech_sums(levels: [f32]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(levels.len() + 1, 0.0)
+    let at: u64 = 0
+    while at < levels.len() {
+        let end = at
+        while end < levels.len() && levels[end] > UNHEARD { end += 1 }
+        if end > at { speech_piece_sums(levels[at..end], at, mut out) }
+        at = end + 1
+    }
+    for i in 1..out.len() { out[i] = out[i] + out[i - 1] }
+    out
+}
+
+/// Writes how much louder than around each moment is, so that they come to nothing together.
+priv fn speech_piece_sums(heard: [f32], at: u64, mut out: Vec<f64>) {
+    let before: Vec<f64> = Vec.filled(heard.len() + 1, 0.0)
+    for i in 0..heard.len() { before[i + 1] = before[i] + heard[i].to_f64() }
+    let total: f64 = 0.0
+    for i in 0..heard.len() {
+        let from = i.saturating_sub(SPEECH_AROUND)
+        let to = std.num.min(i + SPEECH_AROUND + 1, heard.len())
+        let value = std.num.clamp(heard[i].to_f64() - (before[to] - before[from]) / (to - from).to_f64(), -1.5, 1.5)
+        out[at + i + 1] = value
+        total += value
+    }
+    let mean = total / heard.len().to_f64()
+    for i in 0..heard.len() { out[at + i + 1] = out[at + i + 1] - mean }
+}
+
+priv fn speech_at_rate(sums: [f64], cues: [SubtitleCue], rate: i64) -> SpeechFit {
+    let last = sums.len().to_i64() - 1
+    let places: Vec<(i64, i64)> = []
+    let step = cues.len() / SPEECH_MOST_LINES + 1
+    let i: u64 = 0
+    while i < cues.len() {
+        let c = cues[i]
+        let end = std.num.min(c.end_ms, c.start_ms + LONGEST_LINE_MS)
+        places.push((speech_place(c.start_ms, rate), speech_place(end, rate)))
+        i += step
+    }
+    let scores: Vec<f64> = []
+    let top: u64 = 0
+    for k in 0..(2 * SPEECH_REACH + 1).to_u64() {
+        let shift = k.to_i64() - SPEECH_REACH
+        let sum: f64 = 0.0
+        for p in places {
+            let from = std.num.clamp(p.0 + shift, 0, last).to_u64()
+            let to = std.num.clamp(p.1 + shift, 0, last).to_u64()
+            sum += sums[to] - sums[from]
+        }
+        scores.push(sum)
+        if sum > scores[top] { top = k }
+    }
+    let count: f64 = 0.0
+    let total: f64 = 0.0
+    let squares: f64 = 0.0
+    for k in 0..scores.len() {
+        let apart = k.to_i64() - top.to_i64()
+        if apart >= -SPEECH_NEAR && apart <= SPEECH_NEAR { continue }
+        count += 1.0
+        total += scores[k]
+        squares += scores[k] * scores[k]
+    }
+    let mean = total / count
+    let spread = squares / count - mean * mean
+    if spread <= 0.000001 { return SpeechFit {} }
+    SpeechFit { score: (scores[top] - mean) / spread.sqrt(), shift_ms: (top.to_i64() - SPEECH_REACH) * 1000 / LEVELS_A_SECOND.to_i64(), rate }
+}
+
+priv fn speech_place(ms: u64, rate: i64) -> i64 {
+    let each = 1000 / LEVELS_A_SECOND.to_i64()
+    (ms.to_i64() * rate / 1000000 + each / 2) / each
+}

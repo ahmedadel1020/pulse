@@ -1,0 +1,25 @@
+namespace kineto
+
+test "small differences from the speech stay as they are" {
+    assert !worth_moving(SpeechFit { score: 9.0, shift_ms: 200 }, true)
+    assert worth_moving(SpeechFit { score: 9.0, shift_ms: -300 }, true) && !worth_moving(SpeechFit { score: 9.0, shift_ms: -300 }, false)
+    assert worth_moving(SpeechFit { score: 9.0, rate: 959040 }, false)
+}
+
+test "a second change comes on top of the first" {
+    let both = joined_fit(LineFit { percent: 80, shift_ms: 1000, rate: 1042709 }, SpeechFit { score: 9.0, shift_ms: -400 })
+    assert both == LineFit { percent: 80, shift_ms: 600, rate: 1042709 }
+    // A fit that was not good enough to use does not count.
+    assert joined_fit(LineFit { percent: 20, shift_ms: 9000 }, SpeechFit { score: 9.0, shift_ms: 500 }) == LineFit { percent: GOOD_FIT, shift_ms: 500 }
+}
+
+test "other results in the same language are compared with the speech" {
+    let found = [
+        OnlineSubtitle { language: "Arabic", label: "a", url: "", score: 3 }
+        OnlineSubtitle { language: "English", label: "b", url: "", score: 2 }
+        OnlineSubtitle { language: "Arabic", label: "c", url: "", score: 1, failed: true }
+        OnlineSubtitle { language: "Arabic", label: "d", url: "", score: 1 }
+    ]
+    assert next_to_hear(found, [0u64], "Arabic") == .Some(3)
+    assert next_to_hear(found, [0u64, 3], "Arabic") == .None
+}

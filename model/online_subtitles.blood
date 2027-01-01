@@ -97,6 +97,8 @@ pub struct OnlineSearch {
     pub anew: bool = false
     /// What is being downloaded is for the second subtitles.
     pub for_second: bool = false
+    /// It is to be compared with the speech first.
+    pub for_speech: bool = false
     /// The address of the add-on that is being added.
     pub addon: str = ""
     /// What the panel says about the last search.

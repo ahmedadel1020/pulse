@@ -215,6 +215,19 @@ static DWORD WINAPI work(LPVOID unused) {
     }
 }
 
+// Copies what is needed to open the same file once more. The caller frees `from` and `copy`. Returns 0 when there is none.
+int kw_copy_open_file(wchar_t **from, HeaderPatch *patch, uint8_t **copy) {
+    AcquireSRWLockShared(&lock);
+    *from = path ? _wcsdup(path) : NULL;
+    *copy = header_len ? malloc(header_len) : NULL;
+    if (*copy) {
+        memcpy(*copy, header, header_len);
+        *patch = (HeaderPatch){ *copy, header_len, resume_at };
+    }
+    ReleaseSRWLockShared(&lock);
+    return *from != NULL;
+}
+
 // The file that pictures come from, or NULL for none. It is opened with the first wish.
 void kw_seek_picture_file(const wchar_t *from, const HeaderPatch *patch) {
     wchar_t *name = from ? _wcsdup(from) : NULL;

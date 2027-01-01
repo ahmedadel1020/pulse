@@ -1,0 +1,75 @@
+namespace kineto
+
+/// Lines at odd places, for a film of 40 minutes.
+priv fn spoken_lines(seed: u64) -> Vec<SubtitleCue> {
+    let out: Vec<SubtitleCue> = []
+    let at: u64 = 5000
+    let n = seed
+    while at < 2300000 {
+        n = (n * 1103515245 + 12345) % 2147483648
+        let long = 800 + n / 65536 % 3000
+        out.push(SubtitleCue { start_ms: at, end_ms: at + long, text: "Words" })
+        n = (n * 1103515245 + 12345) % 2147483648
+        at += long + 400 + n / 65536 % 6000
+    }
+    out
+}
+
+/// What is heard when `lines` are spoken, with noise, in the first pieces that Pulse listens to.
+priv fn heard_speech(lines: [SubtitleCue]) -> Vec<f32> {
+    let duration: u64 = 2400000
+    let out: Vec<f32> = Vec.filled(duration / 100, -100.0)
+    let n: u64 = 7
+    for piece in 0..SPEECH_PIECES {
+        let (from, to) = speech_piece(duration, piece)
+        for i in from / 100..to / 100 {
+            n = (n * 1103515245 + 12345) % 2147483648
+            out[i] = -5.0 + (n / 65536 % 200).to_f32() / 100.0
+        }
+    }
+    for c in lines { for i in (c.start_ms + 50) / 100..(c.end_ms + 50) / 100 { if i < out.len() && out[i] > UNHEARD { out[i] = out[i] + 1.0 } } }
+    out
+}
+
+priv fn moved_lines(lines: [SubtitleCue], fit: LineFit) -> Vec<SubtitleCue> {
+    let out: Vec<SubtitleCue> = []
+    for c in lines { out.push(SubtitleCue { start_ms: fitted_time(fit, c.start_ms), end_ms: fitted_time(fit, c.end_ms), text: "Words" }) }
+    out
+}
+
+test "speech shows how far subtitles are off" {
+    let lines = spoken_lines(1)
+    let levels = heard_speech(lines.view_of())
+    let right = fit_speech(levels.view_of(), lines.view_of())
+    assert right.score > SURE_SPEECH && right.shift_ms == 0 && right.rate == 1000000
+    let late = fit_speech(levels.view_of(), moved_lines(lines.view_of(), LineFit { shift_ms: 4200 }).view_of())
+    assert late.score > SURE_SPEECH && late.shift_ms == -4200
+}
+
+test "speech shows that a film runs faster than its subtitles" {
+    let lines = spoken_lines(1)
+    let slower = moved_lines(lines.view_of(), LineFit { rate: 1042709 })
+    let fit = fit_speech(heard_speech(lines.view_of()).view_of(), slower.view_of())
+    assert fit.score > SURE_SPEECH && fit.rate == 959040
+    assert fit.shift_ms > -300 && fit.shift_ms < 300
+}
+
+test "subtitles of another film do not fit the speech" {
+    let levels = heard_speech(spoken_lines(1).view_of())
+    for seed in [2u64, 3, 4, 5] { assert fit_speech(levels.view_of(), spoken_lines(seed).view_of()).score < SURE_SPEECH }
+    let silence: Vec<f32> = Vec.filled(24000, -10.0)
+    assert fit_speech(silence.view_of(), spoken_lines(1).view_of()).score == 0.0
+}
+
+test "pieces of a film stay inside it and do not overlap" {
+    for duration in [600000u64, 1440000, 7200000] {
+        let last: u64 = 0
+        for i in 0..SPEECH_PIECES {
+            let (from, to) = speech_piece(duration, i)
+            assert from >= last && to > from && to < duration
+            last = to
+        }
+        let (_from, end) = speech_piece(duration, SPEECH_MORE_PIECES - 1)
+        assert end <= duration
+    }
+}

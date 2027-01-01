@@ -7,12 +7,15 @@
 #define DTS_PACKET_MAX (1100 * 1024)
 #define DTS_SPEAKERS 11
 
-static struct {
+// One plays, and the other listens for speech somewhere else in the film.
+typedef struct {
     struct dcadec_context *decoder;
     // Only the core, which nearly every stream has. The extensions add what two speakers cannot tell apart.
     int core_only;
     uint32_t packet[(DTS_PACKET_MAX + DCADEC_BUFFER_PADDING) / 4 + 1];
-} dts;
+} DtsDecoder;
+
+static DtsDecoder decoders[2];
 
 // How loud each speaker is in the left and the right one, by its bit in a channel mask. The bass speaker is
 // left out, as for Dolby.
@@ -25,26 +28,27 @@ static int16_t to_16_bit(float v) {
 
 // Decodes one packet to 16-bit stereo and returns its number of bytes, or -1 when it cannot. `fresh` is for a
 // packet that does not follow the last one.
-int32_t kineto_dts_decode(const uint8_t *data, size_t len, int32_t fresh, uint8_t *out, size_t cap, uint32_t *out_rate) {
+int32_t kineto_dts_decode(const uint8_t *data, size_t len, int32_t fresh, int32_t which, uint8_t *out, size_t cap, uint32_t *out_rate) {
+    DtsDecoder *dts = &decoders[which ? 1 : 0];
     if (!data || len < 4 || len > DTS_PACKET_MAX || !out || !out_rate) return -1;
     int core_only = data[0] == 0x7F && data[1] == 0xFE && data[2] == 0x80 && data[3] == 0x01;
-    if (dts.decoder && dts.core_only != core_only) {
-        dcadec_context_destroy(dts.decoder);
-        dts.decoder = NULL;
+    if (dts->decoder && dts->core_only != core_only) {
+        dcadec_context_destroy(dts->decoder);
+        dts->decoder = NULL;
     }
-    if (!dts.decoder) {
-        dts.decoder = dcadec_context_create(core_only ? DCADEC_FLAG_CORE_ONLY : 0);
-        dts.core_only = core_only;
-        if (!dts.decoder) return -1;
+    if (!dts->decoder) {
+        dts->decoder = dcadec_context_create(core_only ? DCADEC_FLAG_CORE_ONLY : 0);
+        dts->core_only = core_only;
+        if (!dts->decoder) return -1;
     } else if (fresh) {
-        dcadec_context_clear(dts.decoder);
+        dcadec_context_clear(dts->decoder);
     }
-    memcpy(dts.packet, data, len);
-    memset((uint8_t *)dts.packet + len, 0, DCADEC_BUFFER_PADDING);
+    memcpy(dts->packet, data, len);
+    memset((uint8_t *)dts->packet + len, 0, DCADEC_BUFFER_PADDING);
     int **planes = NULL;
     int frames = 0, mask = 0, rate = 0, bits = 0, profile = 0;
-    if (dcadec_context_parse(dts.decoder, (uint8_t *)dts.packet, len) < 0) return -1;
-    if (dcadec_context_filter(dts.decoder, &planes, &frames, &mask, &rate, &bits, &profile) < 0) return -1;
+    if (dcadec_context_parse(dts->decoder, (uint8_t *)dts->packet, len) < 0) return -1;
+    if (dcadec_context_filter(dts->decoder, &planes, &frames, &mask, &rate, &bits, &profile) < 0) return -1;
     if (!planes || frames <= 0 || rate <= 0 || bits < 8 || bits > 32 || (size_t)frames > cap / 4) return -1;
 
     const int *from[32];

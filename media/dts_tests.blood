@@ -29,12 +29,12 @@ priv fn sample(pcm: Vec<u8>, at: u64) -> i64 {
 test "a DTS packet decodes to stereo, and damaged ones do not" {
     provide { KinetoWinSys } {
         let packet = dts_packet()
-        assert decode_dts_packet(packet.view_of()[0..40], true).is_none()
-        let .Some(first) = decode_dts_packet(packet.view_of(), true) else { assert false
+        assert decode_dts_packet(packet.view_of()[0..40], true, false).is_none()
+        let .Some(first) = decode_dts_packet(packet.view_of(), true, false) else { assert false
             return }
         assert first.sample_rate == 48000 && first.channels == 2 && first.pcm_s16_le.len() == 512 * 4
         // The second time, the filter of the decoder is full.
-        let .Some(pcm) = decode_dts_packet(packet.view_of(), false) else { assert false
+        let .Some(pcm) = decode_dts_packet(packet.view_of(), false, false) else { assert false
             return }
         let left: i64 = 0
         let right: i64 = 0
@@ -45,6 +45,6 @@ test "a DTS packet decodes to stereo, and damaged ones do not" {
         assert left > 12000 && left < 20000
         assert right < 300
         let nothing: Vec<u8> = Vec.filled(64, 0u8)
-        assert decode_dts_packet(nothing.view_of(), false).is_none()
+        assert decode_dts_packet(nothing.view_of(), false, false).is_none()
     }
 }

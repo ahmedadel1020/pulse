@@ -172,7 +172,7 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
     }
     if audio_buffer_full(sess) { return false }
     let packet = sess.packets[sess.next_packet].data.view_of()
-    let decoded = if sess.dts { decode_dts_packet(packet, sess.fresh) } else { decode_ac3_packet_with(mut sess.ac3_dec, packet) }
+    let decoded = if sess.dts { decode_dts_packet(packet, sess.fresh, false) } else { decode_ac3_packet_with(mut sess.ac3_dec, packet) }
     sess.fresh = false
     sess.next_packet += 1
     if move decoded is .Some(pcm) && queue_pcm(mut sess, pcm) {
@@ -185,11 +185,11 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
     !sound_failed(sess)
 }
 
-/// Decodes a DTS packet, which `fresh` says does not follow the last one.
-priv fn decode_dts_packet(packet: [u8], fresh: bool) -> Option<Ac3Pcm> needs { KinetoWinSys } {
+/// Decodes a DTS packet, which `fresh` says does not follow the last one. `aside` is for sound that does not play.
+priv fn decode_dts_packet(packet: [u8], fresh: bool, aside: bool) -> Option<Ac3Pcm> needs { KinetoWinSys } {
     let out: Vec<u8> = Vec.filled(DTS_PACKET_FRAMES.to_u64() * 4, 0u8)
     let rate: u32 = 0
-    let n = KinetoWinSys.dts_decode(packet, if fresh { 1 } else { 0 }, mut out.items.slice_mut(0, out.len()), mut rate)
+    let n = KinetoWinSys.dts_decode(packet, if fresh { 1 } else { 0 }, if aside { 1 } else { 0 }, mut out.items.slice_mut(0, out.len()), mut rate)
     if n <= 0 { return .None }
     .Some(Ac3Pcm { sample_rate: rate, channels: 2, pcm_s16_le: out.slice(0, n.to_u64()) })
 }

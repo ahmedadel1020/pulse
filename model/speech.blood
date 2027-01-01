@@ -1,0 +1,58 @@
+/// Listening to the open film, to see whether its subtitles are on time.
+namespace kineto
+
+/// Shorter videos have too few lines to tell.
+const MIN_HEARD_MS: u64 = 600000
+/// Nobody notices less.
+const SPEECH_EXACT_MS: i64 = 250
+/// Without being asked, only what is clearly off moves.
+const SPEECH_CLEAR_MS: i64 = 400
+
+pub struct SpeechHearing {
+    pub active: bool = false
+    /// The film that is listened to, or was.
+    pub path: str = ""
+    /// The user pressed the button, and wants to hear about it.
+    pub asked: bool = false
+    /// It is about the second subtitles.
+    pub for_second: bool = false
+    /// For sound that Windows may not decode. Inactive when it can.
+    pub own: SmearSession = SmearSession {}
+    /// Pieces of the film that are done, and how many it takes.
+    pub heard: u64 = 0
+    pub goal: u64 = 0
+    /// The piece being listened to ends here, or nothing between pieces.
+    pub until_ms: Option<u64> = .None
+    /// Results of the search that were compared and did not fit.
+    pub tried: Vec<u64> = []
+}
+
+pub fn can_hear_speech(s: PlayerState) -> bool {
+    let .Some(track) = current_track(s) else { return false }
+    s.track_open && track.path == s.subtitles_for && !is_link(track.path) && s.duration_ms >= MIN_HEARD_MS && (s.audio_playing > 0 || s.smear.active)
+}
+
+pub fn heard_percent(s: PlayerState) -> u64 { if s.speech.goal == 0 { 0 } else { s.speech.heard * 100 / s.speech.goal } }
+
+/// Whether subtitles should move by what the speech says.
+pub fn worth_moving(fit: SpeechFit, asked: bool) -> bool {
+    let least = if asked { SPEECH_EXACT_MS } else { SPEECH_CLEAR_MS }
+    fit.rate != 1000000 || fit.shift_ms >= least || fit.shift_ms <= -least
+}
+
+/// One change after the other, as a single one.
+pub fn joined_fit(first: LineFit, then: SpeechFit) -> LineFit {
+    let was = if first.percent >= GOOD_FIT { first } else { LineFit {} }
+    LineFit { percent: std.num.max(first.percent, GOOD_FIT), shift_ms: was.shift_ms * then.rate / 1000000 + then.shift_ms, rate: was.rate * then.rate / 1000000 }
+}
+
+/// The result after the ones that were tried, in the same language.
+pub fn next_to_hear(found: [OnlineSubtitle], tried: [u64], language: str) -> Option<u64> {
+    for i in 0..found.len() { if found[i].language == language && !found[i].failed && !was_tried(tried, i) { return .Some(i) } }
+    .None
+}
+
+pub fn was_tried(tried: [u64], idx: u64) -> bool {
+    for t in tried { if t == idx { return true } }
+    false
+}

@@ -187,6 +187,7 @@ typedef struct {
 } HeaderPatch;
 HRESULT kw_resolve_file(const wchar_t *wpath, const HeaderPatch *patch, IMFMediaSource **out);
 void kw_seek_picture_file(const wchar_t *from, const HeaderPatch *patch);
+int kw_copy_open_file(wchar_t **from, HeaderPatch *patch, uint8_t **copy);
 IMFByteStream *kw_open_patched_file(const wchar_t *wpath, const uint8_t *header, size_t header_len, uint64_t resume_at);
 void kw_show_just_above(HWND hwnd, HWND base, int x, int y, int w, int h);
 HWND kw_ensure_video_window(void);

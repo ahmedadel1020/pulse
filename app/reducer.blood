@@ -7,6 +7,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .MatchSpeech => {}
         .OpenRecent(_) => {}
         .UseUpdate | .SavePicture | .ToggleMini => {}
         .PlayNextUp => {}

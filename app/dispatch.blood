@@ -46,6 +46,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .CancelConnect => { s.connecting = .None }
         .PasteAddon => paste_addon(mut s)
         .FindOnline => find_online(mut s)
+        .MatchSpeech => start_hearing(mut s, true)
         .PickOnline(idx) => pick_online(mut s, idx)
         .PickSecondOnline(idx) => pick_second_online(mut s, idx)
         .PickTitle(idx) => pick_title(mut s, idx)
