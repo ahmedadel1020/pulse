@@ -154,6 +154,13 @@ class CueTimeline<T> {
 
     @Synchronized fun clear() = lines.clear()
 
+    /** The same lines at other times. */
+    @Synchronized fun moved(time: (Long) -> Long): CueTimeline<T> {
+        val out = CueTimeline<T>()
+        for (line in lines) out.lines += Line(line.content, time(line.from), if (line.to == Long.MAX_VALUE) line.to else time(line.to))
+        return out
+    }
+
     @Synchronized fun at(time: Long): List<T> {
         val shown = ArrayList<T>()
         for (line in lines) {

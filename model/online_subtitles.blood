@@ -55,6 +55,8 @@ pub struct OnlineSubtitle {
     pub failed: bool = false
     /// The whole file, once it was downloaded.
     pub text: str = ""
+    /// How its lines fit the film, when the film has lines to compare with.
+    pub fit: LineFit = LineFit {}
 }
 
 @derive(Eq, Show, Copy)
@@ -85,6 +87,10 @@ pub struct OnlineSearch {
     pub by_itself: bool = false
     /// Show the best result without being asked which.
     pub show_best: bool = false
+    /// When the lines in the film itself start, to compare with.
+    pub film_times: Vec<u64> = []
+    /// The result that shows was not picked by the user.
+    pub chosen_by_itself: bool = false
     /// What is being downloaded is for the second subtitles.
     pub for_second: bool = false
     /// The address of the add-on that is being added.
@@ -340,7 +346,7 @@ pub fn sort_listing(all: Vec<OnlineSubtitle>, languages: [str], each: u64) -> Ve
             }
             let .Some(i) = best else { break }
             used.push(i)
-            out.push(OnlineSubtitle { language: all[i].language.clone(), label: all[i].label.clone(), url: all[i].url.clone(), score: all[i].score })
+            out.push(all[i].clone())
         }
     }
     out
@@ -350,6 +356,62 @@ pub fn sort_listing(all: Vec<OnlineSubtitle>, languages: [str], each: u64) -> Ve
 pub fn best_online(found: [OnlineSubtitle]) -> Option<u64> {
     for i in 0..found.len() { if !found[i].failed { return .Some(i) } }
     .None
+}
+
+/// The next entry to download before the best is chosen, or nothing when enough is known. Every one counts for the
+/// user's limit at the service, so it ends at the first that surely fits. Without lines in the film none ever
+/// does, and a few are enough.
+pub fn next_to_compare(found: [OnlineSubtitle], film: [u64]) -> Option<u64> {
+    let .Some(first) = best_online(found) else { return .None }
+    let there: u64 = 0
+    for f in found { if f.language == found[first].language && !f.text.is_empty() { there += 1 } }
+    if film.len() < MIN_FILM_LINES && there >= COMPARED_BLIND { return .None }
+    for f in found { if f.language == found[first].language && f.fit.percent >= SURE_FIT { return .None } }
+    for i in 0..found.len() {
+        if found[i].language == found[first].language && !found[i].failed && found[i].text.is_empty() { return .Some(i) }
+    }
+    .None
+}
+
+const COMPARED_BLIND: u64 = 4
+
+/// Scores the downloaded entries by how they fit the film, or each other when nothing in the film says.
+pub fn score_fits(mut found: Vec<OnlineSubtitle>, film: [u64]) {
+    let bonus: Vec<i64> = []
+    for i in 0..found.len() {
+        let more: i64 = 0
+        if film.len() >= MIN_FILM_LINES {
+            if found[i].fit.percent >= GOOD_FIT { more = found[i].fit.percent.to_i64() * 10 } else if !found[i].text.is_empty() { more = -100 }
+        } else if !found[i].text.is_empty() {
+            let mine = cue_times(online_cues(found[i]))
+            for j in 0..found.len() {
+                if j == i || found[j].text.is_empty() || found[j].language != found[i].language { continue }
+                let same = fit_lines(cue_times(online_cues(found[j])).view_of(), mine.view_of())
+                // Most of them are made for the common release, and the odd ones for another.
+                if same.percent >= GOOD_FIT && same.rate == 1000000 && same.shift_ms > -400 && same.shift_ms < 400 { more += 5 }
+            }
+        }
+        bonus.push(more)
+    }
+    for i in 0..found.len() { found[i].score += bonus[i] }
+}
+
+/// The lines of a downloaded entry, put right when it is known how.
+pub fn online_cues(s: OnlineSubtitle) -> Vec<SubtitleCue> {
+    let cues = parse_subtitles(if s.text.starts_with("WEBVTT") { "online.vtt" } else { "online.srt" }, s.text)
+    if s.fit.percent < GOOD_FIT { return cues }
+    for i in 0..cues.len() {
+        cues[i].start_ms = fitted_time(s.fit, cues[i].start_ms)
+        cues[i].end_ms = fitted_time(s.fit, cues[i].end_ms)
+    }
+    cues
+}
+
+pub fn cue_times(cues: [SubtitleCue]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in cues { out.push(c.start_ms) }
+    out.sort()
+    out
 }
 
 /// The file's own track in the most preferred language that it has, with the place of that language.

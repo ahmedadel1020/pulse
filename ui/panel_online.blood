@@ -49,13 +49,13 @@ priv fn online_results(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
             if !busy { text_button(mut v, "onl_wrong", "Wrong title?", s.accent, 92.0, Msg.AskSubtitleTitle) }
         }
     }
-    if busy { hint(mut v, "onl_busy", if o.step == .File { "Downloading…" } else { "Searching…" }) }
+    if busy { hint(mut v, "onl_busy", if o.step == .File { if o.show_best { "Finding the best one…" } else { "Downloading…" } } else { "Searching…" }) }
     for i in 0..o.found.len() {
         let f = o.found[i]
         if f.failed { continue }
         let on = false
         if s.subtitles_enabled { if s.subtitle_track is .Some(t) { if s.subtitle_tracks[t].source is .Online(known) { on = known == i } } }
-        track_row(mut v, s, "onl_$i", short_release(f.label, if o.matches.len() > 0 { o.matches[o.match_at].name } else { o.guess.title }), f.language, on, inner, Msg.PickOnline(i))
+        track_row(mut v, s, "onl_$i", short_release(f.label, if o.matches.len() > 0 { o.matches[o.match_at].name } else { o.guess.title }), if f.fit.percent >= GOOD_FIT { "${f.language} · fits" } else { f.language.clone() }, on, inner, Msg.PickOnline(i))
     }
     if !busy && !o.note.is_empty() { hint(mut v, "onl_note", o.note) }
     // Films of the same name.

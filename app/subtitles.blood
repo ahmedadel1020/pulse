@@ -64,7 +64,7 @@ priv fn read_track(s: PlayerState, idx: u64) -> Option<(Vec<SubtitleCue>, TitleS
             return if scan.active { .Some((move cues, move scan)) } else { .None }
         }
         .Mp4(index) => { cues = read_mp4_subtitles(s.subtitles_for, index) }
-        .Online(found) => { cues = online_cues(s.online.found[found].text) }
+        .Online(found) => { cues = online_cues(s.online.found[found]) }
     }
     if cues.len() == 0 { .None } else { .Some((move cues, TitleScan {})) }
 }

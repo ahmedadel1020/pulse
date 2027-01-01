@@ -1,0 +1,45 @@
+namespace kineto
+
+/// A film with lines at uneven times.
+priv fn film_times(count: u64, seed: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 30000
+    let x = seed
+    for _i in 0..count {
+        x = (x * 1103 + 12345) % 65536
+        at += 1500 + x % 6000
+        out.push(at)
+    }
+    out
+}
+
+test "subtitles for the same film fit, with their shift" {
+    let film = film_times(400, 7)
+    assert fit_lines(film.view_of(), film.view_of()) == LineFit { percent: 100 }
+    let late: Vec<u64> = []
+    // A translation leaves out some lines.
+    for i in 0..film.len() { if i % 5 != 0 { late.push(film[i] + 2300) } }
+    let fit = fit_lines(film.view_of(), late.view_of())
+    assert fit.percent >= 95 && fit.shift_ms == -2300 && fit.rate == 1000000
+    assert fitted_time(fit, 32300) == 30000 && fitted_time(fit, 100) == 0
+}
+
+test "subtitles for another speed of the film are put right" {
+    let film = film_times(400, 7)
+    let fast: Vec<u64> = []
+    for t in film { fast.push(t * 959040 / 1000000) }
+    let fit = fit_lines(film.view_of(), fast.view_of())
+    assert fit.percent >= 90 && fit.rate == 1042709
+    for i in 0..film.len() {
+        let at = fitted_time(fit, fast[i])
+        assert at + 120 > film[i] && at < film[i] + 120
+    }
+}
+
+test "subtitles for another film or for half of it do not fit" {
+    let film = film_times(400, 7)
+    assert fit_lines(film.view_of(), film_times(400, 99).view_of()).percent < GOOD_FIT
+    assert fit_lines(film.view_of(), film.view_of()[0..180]).percent < GOOD_FIT
+    assert fit_lines(film.view_of()[0..30], film.view_of()).percent == 0
+    assert fit_lines(film.view_of(), []).percent == 0
+}

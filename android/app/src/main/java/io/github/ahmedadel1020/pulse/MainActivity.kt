@@ -210,7 +210,7 @@ class MainActivity : Activity() {
     /** The copied link that was tried last, so that one that fails is not tried again and again. */
     private var triedAddon = ""
     private val online: OnlineSearch by lazy {
-        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::showOnline)
+        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::filmTimes, ::searchAgain, ::showOnline)
     }
     /** Subtitles from the internet that show instead of those in the file. */
     private var onlineShown: OnlineSubtitle? = null
@@ -468,17 +468,20 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun chapters(uri: Uri): List<Chapter> = try {
+    private fun chapters(uri: Uri) = opened(uri, ::readChapters).orEmpty()
+
+    /** What [read] makes of the file, or null when it cannot be opened. */
+    private fun <T> opened(uri: Uri, read: (Bytes) -> T): T? = try {
         contentResolver.openFileDescriptor(uri, "r")?.use { file ->
             FileInputStream(file.fileDescriptor).channel.use { channel ->
-                readChapters(Bytes(channel.size()) { at, count ->
+                read(Bytes(channel.size()) { at, count ->
                     val part = ByteBuffer.allocate(count)
                     while (part.hasRemaining() && channel.read(part, at + part.position()) > 0) {}
                     part.array().copyOf(part.position())
                 })
             }
-        }.orEmpty()
-    } catch (e: Exception) { Log.w("PulseIntro", e); emptyList() }
+        }
+    } catch (e: Exception) { Log.w("PulseFile", e); null }
 
     private fun showSkip() {
         val at = player.currentPosition
@@ -920,6 +923,18 @@ class MainActivity : Activity() {
         online.file = item.mediaId
         val place = ownPlace()
         if (place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
+    }
+
+    /** What reads the times of the lines in the open film, for another thread. */
+    private fun filmTimes(): () -> List<Long> {
+        val uri = uri(player.currentMediaItem)
+        return { opened(uri, ::filmLineTimes).orEmpty() }
+    }
+
+    private fun searchAgain(any: Boolean, choseItself: Boolean) {
+        if (any && (onlineShown == null || !choseItself)) return
+        online.file = ""
+        searchByItself()
     }
 
     private fun findOnline(guess: TitleGuess? = null) {
@@ -2183,7 +2198,7 @@ class MainActivity : Activity() {
             panelBody.addView(text(title.toString(), 14f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, line(22, 10))
         }
         for (subtitle in online.found) if (!subtitle.failed) {
-            choice("${subtitle.language} · ${shortRelease(subtitle.label, match?.name.orEmpty())}", subtitle === onlineShown) { online.pick(subtitle, second = false) }
+            choice("${subtitle.language}${if (subtitle.fits) " · fits" else ""} · ${shortRelease(subtitle.label, match?.name.orEmpty())}", subtitle === onlineShown) { online.pick(subtitle, second = false) }
         }
         val words = online.busy.ifEmpty { online.note }
         if (words.isNotEmpty()) panelBody.addView(text(words, 13f, MUTED), line(24, 8))

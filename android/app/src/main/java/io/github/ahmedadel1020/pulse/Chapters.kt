@@ -55,26 +55,99 @@ private fun inside(bytes: ByteArray): List<Pair<Long, ByteArray>> {
     return all
 }
 
-private fun body(file: Bytes, part: Part) = if (part.end - part.at > MOST) ByteArray(0) else file.read(part.at, (part.end - part.at).toInt())
+private fun body(file: Bytes, part: Part, most: Long = MOST) = if (part.end - part.at > most) ByteArray(0) else file.read(part.at, (part.end - part.at).toInt())
 
-private fun mkvChapters(file: Bytes): List<Chapter> {
-    val head = element(file, 0) ?: return emptyList()
-    val segment = element(file, head.end)?.takeIf { it.id == SEGMENT } ?: return emptyList()
+private fun mkvChapters(file: Bytes) = mkvPart(file, CHAPTERS)?.let { parseMkvChapters(body(file, it)) }.orEmpty()
+
+/** The part [id] of an MKV/WebM file. */
+private fun mkvPart(file: Bytes, id: Long): Part? {
+    val head = element(file, 0) ?: return null
+    val segment = element(file, head.end)?.takeIf { it.id == SEGMENT } ?: return null
     var at = segment.at
     while (at < file.size) {
         val part = element(file, at) ?: break
         if (part.id == CLUSTER) break
-        if (part.id == CHAPTERS) return parseMkvChapters(body(file, part))
-        // They may come after the media data.
+        if (part.id == id) return part
+        // It may come after the media data.
         if (part.id == SEEK_HEAD) for ((_, entry) in inside(body(file, part))) {
             val fields = inside(entry).toMap()
-            if (number(fields[0x53AB] ?: continue) != CHAPTERS) continue
+            if (number(fields[0x53AB] ?: continue) != id) continue
             val far = element(file, segment.at + number(fields[0x53AC] ?: continue))
-            if (far?.id == CHAPTERS) return parseMkvChapters(body(file, far))
+            if (far?.id == id) return far
         }
         at = part.end
     }
-    return emptyList()
+    return null
+}
+
+/**
+ * When the subtitle lines inside an MKV/WebM or MP4 file start, in the track with the most of them and whatever its
+ * language. None when it has no subtitles, or does not list them. Those made of pictures count too. As in media/film_lines.blood.
+ */
+fun filmLineTimes(file: Bytes): List<Long> = try {
+    val isMkv = file.read(0, 4).contentEquals(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()))
+    (if (isMkv) mkvLineTimes(file) else mp4LineTimes(file)).sorted()
+} catch (_: RuntimeException) { emptyList() }
+
+private fun mkvLineTimes(file: Bytes): List<Long> {
+    val texts = HashMap<Long, ArrayList<Long>>()
+    val pictures = HashMap<Long, ArrayList<Long>>()
+    for ((id, track) in inside(body(file, mkvPart(file, 0x1654AE6B) ?: return emptyList()))) {
+        if (id != 0xAEL) continue
+        val fields = inside(track).toMap()
+        val codec = fields[0x86]?.toString(Charsets.ISO_8859_1).orEmpty()
+        // Forced ones hold only signs.
+        if (!codec.startsWith("S_") || number(fields[0x55AA] ?: ByteArray(0)) == 1L) continue
+        (if (codec.startsWith("S_TEXT")) texts else pictures)[number(fields[0xD7] ?: continue)] = ArrayList()
+    }
+    if (texts.isEmpty() && pictures.isEmpty()) return emptyList()
+    val tick = mkvPart(file, 0x1549A966)?.let { inside(body(file, it)).toMap()[0x2AD7B1] }?.let(::number) ?: 1_000_000
+    for ((id, point) in inside(body(file, mkvPart(file, 0x1C53BB6B) ?: return emptyList(), MOST * 4))) {
+        if (id != 0xBBL) continue
+        val fields = inside(point)
+        val time = number(fields.firstOrNull { it.first == 0xB3L }?.second ?: continue) * tick / 1_000_000
+        for ((kind, place) in fields) if (kind == 0xB7L) {
+            val track = number(inside(place).firstOrNull { it.first == 0xF7L }?.second ?: continue)
+            (texts[track] ?: pictures[track])?.add(time)
+        }
+    }
+    // Pictures also have an entry where they go away.
+    return texts.values.maxByOrNull { it.size }?.takeIf { it.size >= MIN_FILM_LINES } ?: pictures.values.maxByOrNull { it.size }.orEmpty()
+}
+
+private fun mp4LineTimes(file: Bytes): List<Long> {
+    val movie = atom(file, 0, file.size, "moov") ?: return emptyList()
+    var best = emptyList<Long>()
+    var at = movie.at
+    while (at < movie.end) {
+        val track = atom(file, at, movie.end, "trak") ?: break
+        at = track.end
+        fun find(vararg path: String) = path.fold<String, Part?>(track) { part, name -> part?.let { atom(file, it.at, it.end, name) } }
+        val kind = find("mdia", "hdlr")?.let { file.read(it.at + 8, 4).toString(Charsets.ISO_8859_1) }
+        if (kind != "sbtl" && kind != "subt" && kind != "text") continue
+        // Tracks in the format "text" are chapter names.
+        if (find("mdia", "minf", "stbl", "stsd")?.let { file.read(it.at + 12, 4).toString(Charsets.ISO_8859_1) } == "text") continue
+        val header = ByteBuffer.wrap(body(file, find("mdia", "mdhd") ?: continue))
+        val scale = header.getInt(if (header.get(0).toInt() == 1) 20 else 12).toLong()
+        val durations = ByteBuffer.wrap(body(file, find("mdia", "minf", "stbl", "stts") ?: continue))
+        val sizes = ByteBuffer.wrap(body(file, find("mdia", "minf", "stbl", "stsz") ?: continue))
+        if (scale <= 0 || sizes.getInt(4) != 0) continue
+        val times = ArrayList<Long>()
+        var time = 0L
+        var sample = 0
+        durations.position(8)
+        while (durations.remaining() >= 8) {
+            val count = durations.getInt()
+            val length = durations.getInt()
+            repeat(count) {
+                // Two bytes are a pause between lines.
+                if (sizes.getInt(12 + 4 * sample++) > 2) times += time * 1000 / scale
+                time += length
+            }
+        }
+        if (times.size > best.size) best = times
+    }
+    return best
 }
 
 /** Those of the first edition. The others are different cuts of the same film. */

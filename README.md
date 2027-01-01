@@ -87,6 +87,8 @@ Films are found by a year or release words in the name, such as `Dune.2021.mkv`,
 
 Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. This works on Windows and Android.
 
+Pulse downloads a few results and compares when their lines start with the subtitles that are inside your file, in any language. It shows the closest match, moves lines that are early or late to the right time, and marks results with **fits**. When your file has no subtitles inside, Pulse goes by the release name and by which results agree with each other, which is less exact.
+
 - **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
 - **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
 - **SubSource and SubDL:** open **Settings**, and click one under **Online subtitles**. Its setup page opens in your browser. Enter your free key from that service there, and choose your languages. At the end, press **Copy**, and Pulse connects by itself. On Android, **Install** works too.

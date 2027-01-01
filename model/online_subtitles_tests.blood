@@ -73,3 +73,48 @@ test "a copied link counts only when it is a finished one of the service" {
 test "each site has a setup page of its own" {
     for i in 0..SUBTITLE_SITES.len() { assert site_of(SUBTITLE_SITES[i].setup) == .Some(i) }
 }
+
+priv fn srt_at(times: [u64]) -> str {
+    let out = "WEBVTT\n\n"
+    for t in times {
+        let end = t + 900
+        out.push("${t / 60000}:${(t / 1000) % 60}.${1000 + t % 1000} --> ${end / 60000}:${(end / 1000) % 60}.${1000 + end % 1000}\nLine\n\n")
+    }
+    out.replace(".1", ".")
+}
+
+test "the subtitles whose lines fit the film win over those with the better name" {
+    let film = film_times(120, 7)
+    let late: Vec<u64> = []
+    for t in film { late.push(t + 3000) }
+    let found: Vec<OnlineSubtitle> = [
+        OnlineSubtitle { language: "Arabic", label: "same release", url: "a", score: 30, text: srt_at(film_times(120, 99).view_of()) }
+        OnlineSubtitle { language: "Arabic", label: "late", url: "b", score: 1, text: srt_at(late.view_of()) }
+        OnlineSubtitle { language: "Arabic", label: "not tried", url: "c", score: 0 }
+        OnlineSubtitle { language: "English", label: "other", url: "d", score: 9 }
+    ]
+    assert next_to_compare(found.view_of(), film.view_of()) == .Some(2)
+    for i in 0..2 {
+        let times = cue_times(online_cues(found[i]))
+        assert times.len() == 120
+        found[i].fit = fit_lines(film.view_of(), times.view_of())
+    }
+    assert next_to_compare(found.view_of(), film.view_of()) is .None
+    score_fits(mut found, film.view_of())
+    let want: Vec<str> = ["Arabic", "English"]
+    let sorted = sort_listing(found, want.view_of(), 6)
+    assert sorted[0].label == "late" && sorted[1].label == "not tried" && sorted[2].label == "same release"
+    // Its lines now start with those of the film.
+    assert cue_times(online_cues(sorted[0])) == film
+}
+
+test "without lines in the film, subtitles that agree with each other win" {
+    let found: Vec<OnlineSubtitle> = [
+        OnlineSubtitle { language: "Arabic", label: "odd", url: "a", score: 3, text: srt_at(film_times(120, 99).view_of()) }
+        OnlineSubtitle { language: "Arabic", label: "one", url: "b", score: 2, text: srt_at(film_times(120, 7).view_of()) }
+        OnlineSubtitle { language: "Arabic", label: "two", url: "c", score: 1, text: srt_at(film_times(120, 7).view_of()) }
+    ]
+    score_fits(mut found, [])
+    let want: Vec<str> = ["Arabic"]
+    assert sort_listing(found, want.view_of(), 6)[0].label == "one"
+}
