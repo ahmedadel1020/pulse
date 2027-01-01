@@ -9,6 +9,7 @@ pub fn render_shell(mut v: ui.View<Msg>, s: PlayerState) {
             .Minimal => render_minimal(mut v, s)
         }
         if s.seek_hover is .Some(at) { seek_tip(mut v, s, at) }
+        if s.intro.offered { skip_button(mut v, s) }
         if s.next_up is .Some(up) { next_card(mut v, s, up) }
         if s.entry is .Some(entry) { entry_box(mut v, s, entry) }
     }
@@ -24,6 +25,24 @@ priv fn seek_tip(mut v: ui.View<Msg>, s: PlayerState, at: SeekHover) {
         v.row("tip", ui.Box { style: box, w: .Fixed { pt: SEEK_TIP_W }, h: .Fixed { pt: SEEK_TIP_H }, align: .Center, justify: .Center }) { mut v =>
             put_text(mut v, "tip_time", format_timecode(at.ms), INK, 12.0, ui.FACE_TABULAR_MONO)
         }
+    }
+}
+
+/// Over the video while the intro plays.
+priv fn skip_button(mut v: ui.View<Msg>, s: PlayerState) {
+    let (left, top) = skip_box_at(ChromeInput { layout: s.layout, drawer_open: panel_shown(s), fullscreen: s.fullscreen, w: v.width(), h: v.height() })
+    v.col("skip_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+            color: .Some(rgb(INK))
+            bg: .Some(rgb(CARD))
+            hover_bg: .Some(rgb(CONTROL_HOVER))
+            border_w: 1.0
+            border: .Some(rgb(0x55555bu32))
+            corners: .Capsule
+            pad: one_line_pad(SKIP_H, 13.0)
+        })
+        v.button_box("skip", "Skip intro", .Fixed { pt: SKIP_W }, .Fixed { pt: SKIP_H }, st, Msg.SkipIntro)
     }
 }
 

@@ -1,0 +1,135 @@
+/// Chapters of MKV/WebM and MP4 files, read without touching the media data.
+namespace kineto
+
+const EBML_CHAPTERS_ID: u64 = 0x1043A770
+const EBML_EDITION_ID: u64 = 0x45B9
+const EBML_CHAPTER_ID: u64 = 0xB6
+const EBML_CHAPTER_START_ID: u64 = 0x91
+const EBML_CHAPTER_END_ID: u64 = 0x92
+const EBML_CHAPTER_DISPLAY_ID: u64 = 0x80
+const EBML_CHAPTER_NAME_ID: u64 = 0x85
+
+@derive(Eq, Show)
+pub struct Chapter {
+    pub from_ms: u64
+    /// Zero when the file does not say.
+    pub to_ms: u64 = 0
+    pub name: str = ""
+}
+
+/// The chapters by time, none when the file has none that can be read.
+pub fn read_chapters(path: str) -> Vec<Chapter> needs { std.sys.Fs } {
+    if is_link(path) { return [] }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => return [] }
+    let found = if is_mkv_or_webm(path) { mkv_chapters(fd, size) } else { mp4_chapters(fd, size) }
+    found.sort_by { a, b => a.from_ms.cmp(b.from_ms) }
+    found
+}
+
+priv fn mkv_chapters(fd: std.os.Fd, size: u64) -> Vec<Chapter> needs { std.sys.Fs } {
+    let .Some(el) = find_top_element(fd, size, EBML_CHAPTERS_ID) else { return [] }
+    let body = file_body(fd, el)
+    parse_mkv_chapters(body.view_of())
+}
+
+/// The element with this ID directly in the segment, before the media data or where the seek head says.
+priv fn find_top_element(fd: std.os.Fd, size: u64, id: u64) -> Option<mkv.Element> needs { std.sys.Fs } {
+    let .Some(head) = file_element(fd, 0) else { return .None }
+    if !head.fits(size) { return .None }
+    let .Some(segment) = file_element(fd, head.end()) else { return .None }
+    if segment.id != EBML_SEGMENT_ID { return .None }
+    let at = segment.at
+    while at < size {
+        let .Some(el) = file_element(fd, at) else { break }
+        if el.id == EBML_CLUSTER_ID || !el.fits(size) { break }
+        if el.id == id { return .Some(el) }
+        if el.id == EBML_SEEK_HEAD_ID {
+            if parse_seek_position(file_body(fd, el).view_of(), id) is .Some(rel) && rel < size - segment.at {
+                if file_element(fd, segment.at + rel) is .Some(far) && far.id == id && far.fits(size) { return .Some(far) }
+            }
+        }
+        at = el.end()
+    }
+    .None
+}
+
+/// Those of the first edition. The others are different cuts of the same film.
+priv fn parse_mkv_chapters(body: [u8]) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    for edition in child_elements(body) {
+        if edition.id != EBML_EDITION_ID { continue }
+        let atoms = body[edition.at..edition.end()]
+        for atom in child_elements(atoms) {
+            if atom.id != EBML_CHAPTER_ID { continue }
+            let part = atoms[atom.at..atom.end()]
+            let c = Chapter { from_ms: 0 }
+            for el in child_elements(part) {
+                let value = part[el.at..el.end()]
+                if el.id == EBML_CHAPTER_START_ID { c.from_ms = ebml_uint(value) / 1_000_000 }
+                if el.id == EBML_CHAPTER_END_ID { c.to_ms = ebml_uint(value) / 1_000_000 }
+                if el.id == EBML_CHAPTER_DISPLAY_ID && c.name.is_empty() {
+                    for name in child_elements(value) {
+                        if name.id == EBML_CHAPTER_NAME_ID { c.name = std.text.from_utf8_slice(value[name.at..name.end()]) catch { _ => "" } }
+                    }
+                }
+            }
+            out.push(move c)
+        }
+        if out.len() > 0 { break }
+    }
+    out
+}
+
+/// The list in `moov/udta/chpl`, which most programs write beside a chapter track.
+priv fn mp4_chapters(fd: std.os.Fd, size: u64) -> Vec<Chapter> needs { std.sys.Fs } {
+    let from: u64 = 0
+    let to = size
+    for name in ["moov", "udta", "chpl"] {
+        let .Some((a, b)) = find_atom(fd, from, to, name) else { return [] }
+        from = a
+        to = b
+    }
+    if to - from > 65536 { return [] }
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, from, to - from, mut buf) catch { _ => return [] }
+    parse_chpl(buf.view_of())
+}
+
+/// Where the content of the first atom called `name` between `from` and `to` begins and ends.
+priv fn find_atom(fd: std.os.Fd, from: u64, to: u64, name: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let at = from
+    while at + 8 <= to {
+        let buf = std.bytes.Bytes.with_capacity(16)
+        let n = std.sys.Fs.read_at(fd, at, std.num.min(16, to - at), mut buf) catch { _ => return .None }
+        if n < 8 { return .None }
+        let b = buf.view_of()
+        let size = ebml_uint(b[0..4])
+        let head: u64 = 8
+        if size == 1 && n >= 16 {
+            size = ebml_uint(b[8..16])
+            head = 16
+        }
+        if size == 0 { size = to - at }
+        if size < head || size > to - at { return .None }
+        if b[4..8] == std.bytes.of_str(name).view_of() { return .Some((at + head, at + size)) }
+        at += size
+    }
+    .None
+}
+
+priv fn parse_chpl(body: [u8]) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    if body.len() < 5 { return out }
+    // Later versions have four more bytes before the number of chapters.
+    let at: u64 = if body[0] == 0u8 { 5 } else { 9 }
+    while at + 9 <= body.len() {
+        let from_ms = ebml_uint(body[at..at + 8]) / 10000
+        let end = at + 9 + body[at + 8].to_u64()
+        if end > body.len() { break }
+        out.push(Chapter { from_ms, name: std.text.from_utf8_slice(body[at + 9..end]) catch { _ => "" } })
+        at = end
+    }
+    out
+}

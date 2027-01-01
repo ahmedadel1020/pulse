@@ -68,7 +68,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let sets_fit = other is .SetPictureFit(_) || other is .CyclePictureFit
             let sets_equalizer = other is .SetEq(_, _) || other is .SetEqPreset(_) || other is .SetAudioBoost(_)
             let sets_delay = other is .ShiftAudio(_) || other is .ResetAudioDelay
-            let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
+            let moved = other is .SeekMs(_) || other is .SkipIntro || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed || other is .SlowDown
             apply_msg(mut s, move other)

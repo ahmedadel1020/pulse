@@ -61,6 +61,7 @@ pub fn main() -> u8 {
                         if watch_online(mut s) { r.invalidate_all() }
                         if watch_next_up(mut s) { r.invalidate_all() }
                         if watch_sleep(mut s) { r.invalidate_all() }
+                        if watch_intro(mut s) { r.invalidate_all() }
                         if s.update.restart { clean = true; return 0u8 }
                         if close_idle_menu(mut s) { r.invalidate_all() }
                         if end_notice(mut s) { r.invalidate_all() }

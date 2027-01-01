@@ -35,6 +35,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             }
         }
         .CycleLoop => cycle_loop(mut s)
+        .SkipIntro => {
+            if offers_intro(s) { if s.intro.place is .Some(intro) { apply_msg(mut s, .SeekMs(intro.to_ms)) } }
+        }
+        .MarkIntro => mark_intro(mut s)
         .ShowPlaylists(on) => {
             s.playlists_shown = on
             s.playlist_doomed = .None

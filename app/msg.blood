@@ -103,6 +103,9 @@ pub enum Msg {
     ToggleMini
     /// Set the start of the part to repeat, then its end, and then stop repeating it.
     CycleLoop
+    SkipIntro
+    /// Mark the start of the intro of this show, then its end, and then forget it.
+    MarkIntro
     /// Show the playlists in the queue tab, or the queue.
     ShowPlaylists(bool)
     PlayPlaylist(u64)

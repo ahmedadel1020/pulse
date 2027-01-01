@@ -153,8 +153,8 @@ typedef struct KinetoWinCtx {
     KwEqualizer wasapi_eq;
 
     // Global media key edge tracking (works even when the EVR video window has focus).
-    uint8_t prev_key_state[21];
-    ULONGLONG key_repeat_at[21];
+    uint8_t prev_key_state[22];
+    ULONGLONG key_repeat_at[22];
     int typed; // Keys that are still down were typed into a text field.
     int hotkeys_init;
 } KinetoWinCtx;

@@ -23,6 +23,7 @@ pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
         18 => .Some(.CyclePictureFit)
         19 => .Some(.SavePicture)
         20 => .Some(.CycleLoop)
+        21 => .Some(.SkipIntro)
         _ => .None
     }
 }

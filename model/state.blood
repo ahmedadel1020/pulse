@@ -122,6 +122,9 @@ pub struct PlayerState {
     /// The part of the current file that repeats. It repeats once both are set.
     pub loop_from: Option<u64> = .None
     pub loop_to: Option<u64> = .None
+    /// Where the open file has its intro, and the ones marked for whole shows.
+    pub intro: IntroState = IntroState {}
+    pub intros: Vec<ShowIntro> = []
     pub playlists: Vec<Playlist> = []
     /// The queue tab shows the playlists.
     pub playlists_shown: bool = false
@@ -305,6 +308,7 @@ pub struct PersistedState {
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
     pub playlists: Vec<Playlist> = []
+    pub intros: Vec<ShowIntro> = []
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
@@ -345,6 +349,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         recent: s.recent.clone()
         resume: move resume
         playlists: s.playlists.clone()
+        intros: s.intros.clone()
     }
 }
 
@@ -377,6 +382,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
     s.playlists = saved.playlists.clone()
+    s.intros = saved.intros.clone()
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)
