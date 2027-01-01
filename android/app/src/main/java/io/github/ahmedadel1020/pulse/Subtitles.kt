@@ -9,7 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -19,24 +19,27 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 
-/** Shows subtitles [delayMs] later than the file says, or earlier when negative, and plays sound through [sound]. */
+/** Plays sound through [sound], and shows subtitles with a delay that can change at any time. */
 @OptIn(UnstableApi::class)
 class PulseRenderers(context: Context) : DefaultRenderersFactory(context) {
-    @Volatile var delayMs = 0L
     val sound = SoundShaper()
+    private var cues: CueRenderer? = null
+    var delayMs = 0L
+        private set
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(SoundProcessor(sound))).build()
 
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
-        val plain = ArrayList<Renderer>()
-        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, plain)
-        plain.mapTo(out) { renderer ->
-            object : ForwardingRenderer(renderer) {
-                override fun render(positionUs: Long, elapsedRealtimeUs: Long) = super.render(positionUs - delayMs * 1000, elapsedRealtimeUs)
-                override fun resetPosition(positionUs: Long) = super.resetPosition(positionUs - delayMs * 1000)
-            }
-        }
+        // The first one that knows a format gets it. The player's own is left with the captions of TV streams.
+        cues = CueRenderer(output, outputLooper).also { out.add(it) }
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+    }
+
+    /** Shows subtitles [ms] later than the file says, or earlier when negative. */
+    fun delaySubtitles(player: ExoPlayer, ms: Long) {
+        delayMs = ms
+        cues?.let { player.createMessage(it).setType(CueRenderer.DELAY).setPayload(ms).send() }
     }
 }
 

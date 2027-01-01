@@ -602,7 +602,83 @@ def streams():
     check(f"a stream plays ({asked[-3:]})", any(n.endswith(".ts") for n in asked) and re.search(r'text="00:(0[2-9]|[1-4]\d) / 00:', xml))
 
 
-for part in (links, repeated_part, playlists, streams):
+def to_the_end(back=True):
+    """Goes to the end of the open video while paused, and then a few seconds back."""
+    pause()
+    for _ in range(4):
+        shell("input swipe 100 900 1000 900 500")
+    if back:
+        shell("input swipe 800 900 500 900 800")
+    time.sleep(1)
+    return seconds()
+
+
+def is_open():
+    return any("Hist" in l and PKG in l for l in shell("dumpsys activity activities").splitlines())
+
+
+def subtitle_delay():
+    shell(open_video("plain.mkv"))
+    time.sleep(4)
+    pause()
+    shell("input swipe 1000 900 100 900 800")
+    # The controls hide while it plays, so find out first where everything is.
+    button = find("Subtitles")
+    shell(f"input tap {button}; sleep 1")
+    later = find("+0.5", screen())
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}; sleep 1; input tap {button}; sleep 1; input tap {later}; sleep 0.3; input tap {later}; sleep 0.5")
+    check(f"the delay does not jump while playing ({logged('PulseJump')}, {session()})", not logged("PulseJump") and session() == "PLAYING")
+    shell("sleep 1; logcat -c")
+    time.sleep(8)
+    places = [(int(l.split(" ", 1)[0]), l) for l in logged("PulseCueAt") if "line" in l]
+    off = [at - ((int(l.rsplit(" ", 1)[1]) - 1) * 2000 + 1000) for at, l in places]
+    shot("21-delay")
+    check(f"lines come a second later ({places}, {off})", len(off) >= 2 and all(-100 <= o <= 400 for o in off))
+    pause()
+    shell("logcat -c")
+    shell(f"input tap {button}; sleep 1")
+    # A whole line further, back to one that has passed, without a jump of the picture.
+    shell(f"input tap {later}; " * 3 + f"input tap {later}; sleep 1")
+    numbers = [int(l.rsplit(" ", 1)[1]) for l in lines_shown() if "line" in l]
+    check(f"paused, the line before shows at once ({numbers})", numbers and numbers[-1] in (int(places[-1][1].rsplit(" ", 1)[1]) - 1, int(places[-1][1].rsplit(" ", 1)[1])))
+    check(f"the delay does not jump while paused ({logged('PulseJump')})", not logged("PulseJump"))
+    time.sleep(7)
+
+
+def the_end():
+    shell(OPEN)
+    time.sleep(4)
+    at = to_the_end(back=False)
+    check(f"going to the end by hand does not close Pulse ({at})", at >= 49 and is_open())
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    shot("22-closed")
+    check(f"Pulse closes after the last video (from {at})", 30 <= at <= 48 and not is_open())
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    from_panel("Queue", "Add files")
+    time.sleep(3)
+    tap("plain.mkv")
+    time.sleep(9)
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    xml = pause()
+    check("with another file in the queue it goes on", is_open() and 'text="plain.mkv"' in xml)
+    at = to_the_end()
+    tap("Play")
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    small = bool(pinned())
+    time.sleep(53 - at)
+    shot("22-small-closed")
+    check(f"the small window closes at the end, too ({small}, from {at})", small and not is_open() and not pinned())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:

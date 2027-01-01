@@ -132,6 +132,8 @@ class MainActivity : Activity() {
     private var loopFrom: Long? = null
     private var loopTo: Long? = null
     private var loopEnd: PlayerMessage? = null
+    /** When the last jump was. Jumping to the end is not watching to the end. */
+    private var jumpedAt = 0L
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (player.isPlaying && shownPanel == null) showControls(false) }
@@ -240,6 +242,15 @@ class MainActivity : Activity() {
         WhenLeaving.SOUND -> true
         WhenLeaving.SMALL -> !hasVideo() || !canBeSmall()
         WhenLeaving.PAUSE -> false
+    }
+
+    /** The last file has played to its end, so Pulse closes, unless the user is doing something in it. */
+    private fun closeAtEnd() {
+        val jumped = SystemClock.elapsedRealtime() - jumpedAt < 1500
+        if (!player.playWhenReady || away || jumped || dragging || swipe != Swipe.NONE) return
+        // Without the focus, a question is open.
+        if (inFront && (shownPanel != null || !hasWindowFocus())) return
+        finishAndRemoveTask()
     }
 
     /** Without a screen to show it on, decoding video only drains the battery. */
@@ -358,7 +369,7 @@ class MainActivity : Activity() {
     /** [connect] is false for a link that should wait for the user. */
     private fun open(items: List<MediaItem>, play: Boolean, connect: Boolean = true) {
         savePosition()
-        renderers.delayMs = 0
+        renderers.delaySubtitles(player, 0)
         forgetAudio()
         forgetSubtitles()
         forgetLoop()
@@ -504,7 +515,7 @@ class MainActivity : Activity() {
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return showFile()
-            renderers.delayMs = 0
+            renderers.delaySubtitles(player, 0)
             val delayed = renderers.sound.delayMs != 0L
             forgetAudio()
             forgetSubtitles()
@@ -518,7 +529,14 @@ class MainActivity : Activity() {
 
         override fun onPlaybackStateChanged(state: Int) {
             val from = loopFrom
-            if (state == Player.STATE_ENDED && loopTo != null && from != null) loopBack(from)
+            if (state != Player.STATE_ENDED) return
+            if (loopTo != null && from != null) loopBack(from) else closeAtEnd()
+        }
+
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+            if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+            jumpedAt = SystemClock.elapsedRealtime()
+            if (BuildConfig.DEBUG) Log.d("PulseJump", "to ${new.positionMs}")
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -544,7 +562,10 @@ class MainActivity : Activity() {
 
         override fun onCues(cues: CueGroup) {
             // For the emulator test, which cannot read text in the picture.
-            if (BuildConfig.DEBUG) Log.d("PulseCue", cues.cues.joinToString("|") { it.text ?: "picture" })
+            if (!BuildConfig.DEBUG) return
+            val lines = cues.cues.joinToString("|") { it.text ?: "picture" }
+            Log.d("PulseCue", lines)
+            Log.d("PulseCueAt", "${player.currentPosition} $lines")
         }
     }
 
@@ -1097,12 +1118,10 @@ class MainActivity : Activity() {
 
     private fun delayAudio(ms: Long) {
         renderers.sound.delayMs = ms.coerceIn(-5000, 5000)
-        seekInPlace()
+        // Starts the sound again. While paused, the player ignores a seek to the place where it is.
+        player.seekTo(player.currentPosition + if (player.isPlaying) 0 else 1)
         fillPanel()
     }
-
-    /** Starts sound and subtitles again. While paused, the player ignores a seek to the place where it is. */
-    private fun seekInPlace() = player.seekTo(player.currentPosition + if (player.isPlaying) 0 else 1)
 
     private fun fillSubtitles() {
         heading("Subtitles", first = true)
@@ -1122,20 +1141,20 @@ class MainActivity : Activity() {
         }
         if (groups.isEmpty() && player.currentMediaItem != null) panelBody.addView(text("This file has no subtitles of its own", 13f, MUTED), line(28, 8))
         if (player.currentMediaItem != null) panelBody.addView(chip("Load subtitle file", false) { pick(PICK_SUBTITLE) }, line(40, 8))
-        heading("Delay: ${String.format(Locale.ROOT, "%+.1f", renderers.delayMs / 1000f)} s")
-        chips("−0.5" to { delay(-500) }, "−0.1" to { delay(-100) }, "0" to { delay(-renderers.delayMs) }, "+0.1" to { delay(100) }, "+0.5" to { delay(500) })
+        fun label() = "Delay: ${String.format(Locale.ROOT, "%+.1f", renderers.delayMs / 1000f)} s"
+        heading(label())
+        val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView
+        fun delay(ms: Long) {
+            renderers.delaySubtitles(player, ms.coerceIn(-60_000, 60_000))
+            caption.text = label()
+        }
+        fun by(change: Long): () -> Unit = { delay(renderers.delayMs + change) }
+        chips("−0.5" to by(-500), "−0.1" to by(-100), "0" to { delay(0) }, "+0.1" to by(100), "+0.5" to by(500))
         slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
         slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
         heading("Color")
         swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
         slider("Background", 0, 100, store.subtitleBackground, "%") { store.subtitleBackground = it; styleSubtitles() }
-    }
-
-    private fun delay(change: Long) {
-        renderers.delayMs = (renderers.delayMs + change).coerceIn(-60_000, 60_000)
-        // Lines that were already passed have to be read again.
-        seekInPlace()
-        fillPanel()
     }
 
     private fun sizePicture() {

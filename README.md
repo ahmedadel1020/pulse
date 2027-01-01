@@ -24,7 +24,7 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. It also plays web links, including `.m3u8` streams. Anime4K, the equalizer, and the color sliders are only on Windows.
+For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. It closes by itself after the last video in the queue. It also plays web links, including `.m3u8` streams. Anime4K, the equalizer, and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
@@ -173,7 +173,7 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, updater |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, updater, and the filter and held picture that make Anime4K switch smoothly |
 | `android/` | The Android app (Kotlin and Media3) and its emulator test |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |
