@@ -54,13 +54,16 @@ def tap(label):
     shell(f"input tap {find(label)}")
 
 
-def reach(label):
-    """Scrolls the open panel until something in it can be tapped."""
+def reach(label, across=0.5):
+    """Scrolls the open panel until something in it can be tapped, and returns the place `across` its width. The
+    panel closes 5 seconds after the last touch, so tap there without reading the screen again."""
+    global seen
     for _ in range(6):
-        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), screen())
+        seen = screen()
+        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), seen)
         if m and int(m[4]) < 2200:
-            return f"{(int(m[1]) + int(m[3])) // 2} {(int(m[2]) + int(m[4])) // 2}"
-        shell("input swipe 800 1700 800 1100 300; sleep 0.4")
+            return f"{int(int(m[1]) + (int(m[3]) - int(m[1])) * across)} {(int(m[2]) + int(m[4])) // 2}"
+        shell("input swipe 800 1700 800 1100 600; sleep 0.4")
     shot("missing")
     raise SystemExit(f"'{label}' is not in the panel")
 
@@ -490,15 +493,11 @@ shell("input tap " + reach("Yellow text"))
 shell("input tap " + reach("Navy background"))
 time.sleep(1)
 shot("13-subtitle-colors")
-reach("Background strength")
-xml = screen()
-check("a background color shows at once", "Background strength: 60%" in xml)
-bar = re.search(r'content-desc="Background strength"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-if bar:
-    left, top, right, bottom = map(int, bar.groups())
-    shell(f"input tap {right - 20} {(top + bottom) // 2}")
-    time.sleep(1)
-    check("the background gets stronger", "Background strength: 100%" in screen())
+at = reach("Background strength", 0.97)
+shell("input tap " + at)
+time.sleep(0.5)
+check("a background color shows at once", "Background strength: 60%" in seen)
+check("the background gets stronger", "Background strength: 100%" in screen())
 time.sleep(6)
 tap("Play")
 yellow = navy = 0
@@ -790,6 +789,7 @@ def second_subtitles():
     check(f"the delay fits ({delay and delay[1]}, about {wanted})", delay and abs(float(delay[1]) - wanted) < 1.5)
 
     # The first and the second change places.
+    shell("input swipe 800 1100 800 1700 600; sleep 0.4")  # Keeps the panel open, and goes back to its top.
     shell("logcat -c; input tap " + reach("Arabic"))
     time.sleep(3)
     check(f"they change places ({lines_shown()}, {second()})", any("\u0633\u0637\u0631" in l for l in lines_shown()) and any("English line" in l for l in second()))
