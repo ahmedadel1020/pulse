@@ -87,8 +87,8 @@ pub extern service KinetoWinSys {
     fn cursor_at(mut x: f32, mut y: f32) -> i32 = "kineto_cursor_at"
     fn poll_cursor_moved() -> i32 = "kineto_poll_cursor_moved"
     /// Draws the video with Anime4K: `mode` is 0 for off, or 1 to 3 for A to C. Shows at once,
-    /// unless `mf_needs_reopen`.
-    fn set_anime4k(mode: i32, high: i32) = "kineto_set_anime4k"
+    /// unless `mf_needs_reopen`. With `ready`, later videos open so that this needs no opening again.
+    fn set_anime4k(mode: i32, high: i32, ready: i32) = "kineto_set_anime4k"
     /// Whether the file must be opened again for the Anime4K setting, changed colors, or the sound settings to
     /// take effect. Windows plays files that need none of these on its own.
     fn mf_needs_reopen() -> i32 = "kineto_mf_needs_reopen"

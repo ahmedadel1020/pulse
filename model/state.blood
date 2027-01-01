@@ -83,6 +83,8 @@ pub struct PlayerState {
     pub anime4k: bool = false
     pub anime4k_mode: Anime4kMode = .A
     pub anime4k_high: bool = false
+    /// Anime4K was used before, so videos open in a way that lets it be switched on without a break.
+    pub anime4k_ready: bool = false
     /// Whether it was said that the graphics card is too slow, for the current setting and file.
     pub anime4k_slow_told: bool = false
     pub recent: Vec<str> = []
@@ -276,6 +278,7 @@ pub struct PersistedState {
     pub anime4k: bool = false
     pub anime4k_mode: str = "a"
     pub anime4k_high: bool = false
+    pub anime4k_ready: bool = false
     pub auto_update: bool = true
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
@@ -311,6 +314,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         anime4k: s.anime4k
         anime4k_mode: anime4k_mode_tag(s.anime4k_mode)
         anime4k_high: s.anime4k_high
+        anime4k_ready: s.anime4k_ready
         auto_update: s.auto_update
         queue: move queue
         recent: s.recent.clone()
@@ -339,6 +343,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.anime4k = saved.anime4k
     s.anime4k_mode = parse_anime4k_mode(saved.anime4k_mode)
     s.anime4k_high = saved.anime4k_high
+    s.anime4k_ready = saved.anime4k_ready || saved.anime4k
     s.auto_update = saved.auto_update
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()

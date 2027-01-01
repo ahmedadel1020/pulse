@@ -1,7 +1,8 @@
 // Sits between the decoder and Pulse's own renderer, and drops the frames that only lead up to a jump.
 // The sink would pass them on one by one at each tick of its timer, 64 a second at most, and some files
-// have hundreds of them.
+// have hundreds of them. The others leave as NV12 in normal memory, which is all that the sink takes.
 #include "kineto_internal.h"
+#include <d3d11.h>
 
 typedef struct {
     IMFTransform iface;
@@ -9,6 +10,8 @@ typedef struct {
     CRITICAL_SECTION lock;
     IMFMediaType *in_type, *out_type;
     IMFSample *held;
+    ID3D11Texture2D *staging;
+    int w, h, ten_bits; // Of what comes in.
     int changed; // The decoder has changed the format, and the sink does not know yet.
 } LeadFilter;
 
@@ -23,6 +26,7 @@ static ULONG STDMETHODCALLTYPE f_release(IMFTransform *self) {
         if (f->in_type) IMFMediaType_Release(f->in_type);
         if (f->out_type) IMFMediaType_Release(f->out_type);
         if (f->held) IMFSample_Release(f->held);
+        if (f->staging) ID3D11Texture2D_Release(f->staging);
         DeleteCriticalSection(&f->lock);
         free(f);
     }
@@ -73,14 +77,13 @@ static HRESULT copy_type(IMFMediaType *type, IMFMediaType **out) {
     return hr;
 }
 
-static int is_nv12(IMFMediaType *type) {
+static int is_video(IMFMediaType *type, const GUID *format) {
     GUID major = {0}, subtype = {0};
     IMFMediaType_GetGUID(type, &MF_MT_MAJOR_TYPE, &major);
     IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype);
-    return IsEqualGUID(&major, &MFMediaType_Video) && IsEqualGUID(&subtype, &MFVideoFormat_NV12);
+    return IsEqualGUID(&major, &MFMediaType_Video) && IsEqualGUID(&subtype, format);
 }
 
-// What goes in comes out, so each side offers what the other has.
 static HRESULT available_type(LeadFilter *f, DWORD id, DWORD index, IMFMediaType *other, IMFMediaType **out) {
     if (id) return MF_E_INVALIDSTREAMNUMBER;
     if (index) return MF_E_NO_MORE_TYPES;
@@ -88,6 +91,11 @@ static HRESULT available_type(LeadFilter *f, DWORD id, DWORD index, IMFMediaType
     HRESULT hr;
     if (other) {
         hr = copy_type(other, out);
+        if (SUCCEEDED(hr) && f->ten_bits) {
+            IMFMediaType_SetGUID(*out, &MF_MT_SUBTYPE, &MFVideoFormat_NV12);
+            IMFMediaType_DeleteItem(*out, &MF_MT_DEFAULT_STRIDE);
+            IMFMediaType_DeleteItem(*out, &MF_MT_SAMPLE_SIZE);
+        }
     } else {
         hr = MFCreateMediaType(out);
         if (SUCCEEDED(hr)) IMFMediaType_SetGUID(*out, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
@@ -105,7 +113,8 @@ static HRESULT STDMETHODCALLTYPE f_out_available(IMFTransform *self, DWORD id, D
 
 static HRESULT set_type(LeadFilter *f, DWORD id, IMFMediaType *type, DWORD flags, IMFMediaType **mine) {
     if (id) return MF_E_INVALIDSTREAMNUMBER;
-    if (type && !is_nv12(type)) return MF_E_INVALIDMEDIATYPE;
+    int ten_bits = type && mine == &f->in_type && is_video(type, &MFVideoFormat_P010);
+    if (type && !ten_bits && !is_video(type, &MFVideoFormat_NV12)) return MF_E_INVALIDMEDIATYPE;
     if (flags & MFT_SET_TYPE_TEST_ONLY) return S_OK;
     IMFMediaType *copy = NULL;
     HRESULT hr = type ? copy_type(type, &copy) : S_OK;
@@ -116,6 +125,13 @@ static HRESULT set_type(LeadFilter *f, DWORD id, IMFMediaType *type, DWORD flags
     EnterCriticalSection(&f->lock);
     if (*mine) IMFMediaType_Release(*mine);
     *mine = copy;
+    if (copy && mine == &f->in_type) {
+        UINT64 size = 0;
+        IMFMediaType_GetUINT64(copy, &MF_MT_FRAME_SIZE, &size);
+        f->w = (int)(size >> 32);
+        f->h = (int)(UINT32)size;
+        f->ten_bits = ten_bits;
+    }
     LeaveCriticalSection(&f->lock);
     return S_OK;
 }
@@ -190,8 +206,8 @@ static HRESULT STDMETHODCALLTYPE f_input(IMFTransform *self, DWORD id, IMFSample
     } else if (f->held) {
         hr = MF_E_NOTACCEPTING;
     } else if (!leads_up) {
-        IMFSample_AddRef(sample);
-        f->held = sample;
+        f->held = kw_plain_frame(sample, f->w, f->h, f->ten_bits, &f->staging);
+        if (!f->held) kw_a4k_fail();
     }
     LeaveCriticalSection(&f->lock);
     return hr;

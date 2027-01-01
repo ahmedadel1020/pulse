@@ -2,7 +2,9 @@
 namespace kineto
 
 priv fn sync_native_anime4k(s: PlayerState) needs { KinetoWinSys } {
-    KinetoWinSys.set_anime4k(anime4k_code(s.anime4k, s.anime4k_mode), if s.anime4k_high { 1 } else { 0 })
+    let high = if s.anime4k_high { 1 } else { 0 }
+    let ready = if s.anime4k_ready { 1 } else { 0 }
+    KinetoWinSys.set_anime4k(anime4k_code(s.anime4k, s.anime4k_mode), high, ready)
 }
 
 /// Whether the current track shows video that Pulse's own renderer may draw.
@@ -90,6 +92,10 @@ priv fn watch_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std
         s.anime4k = false
         sync_native_anime4k(s)
         reopen_track(mut s)
-        show_notice(mut s, if was_on { "Anime4K was turned off: the graphics card failed" } else { "Colors were not changed: the graphics card failed" })
+        if was_on {
+            show_notice(mut s, "Anime4K was turned off: the graphics card failed")
+        } else if s.video_adjust != VideoAdjust.neutral() {
+            show_notice(mut s, "Colors were not changed: the graphics card failed")
+        }
     }
 }

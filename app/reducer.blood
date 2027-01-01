@@ -301,10 +301,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .ToggleAnime4K => {
             s.anime4k = !s.anime4k
+            s.anime4k_ready = true
             s.anime4k_slow_told = false
         }
         .SetAnime4KMode(mode) => {
             s.anime4k = true
+            s.anime4k_ready = true
             s.anime4k_mode = mode
             s.anime4k_slow_told = false
         }

@@ -82,6 +82,7 @@ static struct {
     float adjust[3];      // Brightness, contrast, and saturation.
     int broken;           // Direct3D gave up.
     int given_up;         // It did, and the settings that need it have not been chosen again.
+    int ready;            // Draw every video here, so that Anime4K can be switched on without a break.
 
     // Used only by the thread that delivers frames, and before it starts.
     IMFTransform *decoder;
@@ -148,15 +149,10 @@ static ID3D11Buffer *create_constants(UINT size) {
     return out;
 }
 
-// Creates the device on the fastest graphics card. Laptops often drive the screen with a slower one.
+// Creates the device on the fastest graphics card.
 static int create_device(void) {
     if (g.device) return 1;
-    IDXGIFactory6 *factory = NULL;
-    IDXGIAdapter *adapter = NULL;
-    if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory6, (void **)&factory))) {
-        IDXGIFactory6_EnumAdapterByGpuPreference(factory, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &IID_IDXGIAdapter, (void **)&adapter);
-        IDXGIFactory6_Release(factory);
-    }
+    IDXGIAdapter *adapter = kw_fast_adapter();
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     HRESULT hr = D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, NULL,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1, D3D11_SDK_VERSION, &g.device, NULL, &g.ctx);
@@ -531,6 +527,7 @@ static void take_shot(const FrameFormat *f, int mode, int high) {
 static DWORD WINAPI prepare_main(LPVOID arg) {
     (void)arg;
     create_device();
+    kw_prepare_graphics_decoder();
     return 0;
 }
 
@@ -754,7 +751,7 @@ static int adjusted(void) {
 }
 
 int kw_a4k_wanted(void) {
-    return g.lock_ready && !g.given_up && (g.mode != 0 || adjusted());
+    return g.lock_ready && !g.given_up && (g.ready || g.mode != 0 || adjusted());
 }
 
 // Creates the sink for a video stream in place of the renderer of Windows, or returns NULL.
@@ -784,6 +781,36 @@ IMFActivate *kw_a4k_create_sink(IMFStreamDescriptor *sd) {
         IMFMediaType_Release(source);
     }
     return activate;
+}
+
+static void finish_preparing(void) {
+    if (!g.preparing) return;
+    WaitForSingleObject(g.preparing, INFINITE);
+    CloseHandle(g.preparing);
+    g.preparing = NULL;
+}
+
+// Lets the decoder of the video use the graphics card, when it hands its frames straight to the filter.
+static void use_graphics_decoder(IMFTopology *topo) {
+    WORD count = 0;
+    IMFTopology_GetNodeCount(topo, &count);
+    for (WORD i = 0; i < count; i++) {
+        IMFTopologyNode *node = NULL, *after = NULL;
+        IUnknown *object = NULL, *taker = NULL;
+        IMFTransform *mft = NULL;
+        DWORD port = 0;
+        if (FAILED(IMFTopology_GetNode(topo, i, &node))) continue;
+        if (SUCCEEDED(IMFTopologyNode_GetObject(node, &object)) && SUCCEEDED(IUnknown_QueryInterface(object, &IID_IMFTransform, (void **)&mft))
+            && mft != g.decoder && SUCCEEDED(IMFTopologyNode_GetOutput(node, 0, &after, &port)) && SUCCEEDED(IMFTopologyNode_GetObject(after, &taker))
+            && taker == (IUnknown *)g.decoder) {
+            kw_decode_on_graphics_card(mft, g.decoder);
+        }
+        RELEASE(taker);
+        RELEASE(after);
+        RELEASE(mft);
+        RELEASE(object);
+        RELEASE(node);
+    }
 }
 
 // Finds the decoder in front of the sink and starts drawing. Returns whether this session uses Anime4K.
@@ -819,6 +846,11 @@ int kw_a4k_start(IMFMediaSession *session, HWND parent) {
             RELEASE(node);
         }
     }
+    if (g.decoder) {
+        finish_preparing();
+        kw_prepare_graphics_decoder();
+        use_graphics_decoder(topo);
+    }
     RELEASE(outputs);
     RELEASE(topo);
 
@@ -846,11 +878,11 @@ int kw_a4k_start(IMFMediaSession *session, HWND parent) {
     return g.thread != NULL;
 }
 
-static void finish_preparing(void) {
-    if (!g.preparing) return;
-    WaitForSingleObject(g.preparing, INFINITE);
-    CloseHandle(g.preparing);
-    g.preparing = NULL;
+// Call when frames no longer arrive.
+void kw_a4k_fail(void) {
+    EnterCriticalSection(&g.lock);
+    g.broken = g.given_up = 1;
+    LeaveCriticalSection(&g.lock);
 }
 
 // Call before a file is opened for this renderer, to have the graphics card ready in time.
@@ -992,6 +1024,7 @@ void kw_a4k_shutdown(void) {
     kw_a4k_stop();
     finish_preparing();
     release_device();
+    kw_stop_graphics_decoder();
 }
 
 void kw_a4k_resize(int w, int h) {
@@ -1000,13 +1033,14 @@ void kw_a4k_resize(int w, int h) {
 }
 
 // `mode` is 0 for off, or 1 to 3 for the modes A to C. Changes show at once when this renderer draws the
-// open video; see kineto_mf_needs_reopen.
-void kineto_set_anime4k(int32_t mode, int32_t high) {
+// open video; see kineto_mf_needs_reopen. With `ready`, this renderer draws also while it is off.
+void kineto_set_anime4k(int32_t mode, int32_t high, int32_t ready) {
     make_lock();
     EnterCriticalSection(&g.lock);
     if (mode > 0) g.given_up = 0;
     g.mode = mode < 0 || mode > 3 ? 0 : mode;
     g.high = high ? 1 : 0;
+    g.ready = ready ? 1 : 0;
     g.arrived = g.skipped = 0;
     LeaveCriticalSection(&g.lock);
     SetEvent(g.wake);

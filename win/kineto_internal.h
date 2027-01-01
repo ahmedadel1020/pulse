@@ -217,12 +217,22 @@ IMFTransform *kw_eq_create_transform(void);
 // lead_filter.c
 IMFTransform *kw_create_lead_filter(void);
 
+// graphics_decoder.c
+struct ID3D11Texture2D;
+struct IDXGIAdapter;
+struct IDXGIAdapter *kw_fast_adapter(void);
+void kw_prepare_graphics_decoder(void);
+void kw_stop_graphics_decoder(void);
+void kw_decode_on_graphics_card(IMFTransform *decoder, IMFTransform *next);
+IMFSample *kw_plain_frame(IMFSample *sample, int w, int h, int ten_bits, struct ID3D11Texture2D **staging);
+
 // anime4k.c
 int kw_a4k_wanted(void);
 IMFActivate *kw_a4k_create_sink(IMFStreamDescriptor *sd);
 int kw_a4k_start(IMFMediaSession *session, HWND parent);
 void kw_a4k_prepare(void);
 void kw_a4k_stop(void);
+void kw_a4k_fail(void);
 int kw_a4k_running(void);
 HWND kw_a4k_window(void);
 void kw_a4k_jump(int64_t time, int still);
