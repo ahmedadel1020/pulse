@@ -523,11 +523,21 @@ def repeated_part():
     shot("18-loop")
     check(f"a part is chosen ({logged('PulseNotice')[-1:]})", "Repeating" in logged("PulseNotice")[-1] and 'text="Stop repeating"' in screen())
     time.sleep(7)
+    shell("logcat -c")
+    places = []
     tap("Play")
     time.sleep(13)
+    jumps = [int(j.split()[1]) / 1000 for j in logged("PulseLoop")]
+    for _ in range(4):
+        pause()
+        places.append(seconds())
+        tap("Play")
+        time.sleep(0.5)
     pause()
     shot("18-looped")
-    check(f"the part repeats ({start} to {end}, now {seconds()})", end >= start + 4 and start <= seconds() <= end)
+    # Stuck at either end, it would jump all the time or never.
+    check(f"the part repeats ({start} to {end}, back from {jumps}, then at {places})", end >= start + 4 and 2 <= len(jumps) <= 4
+          and all(end - 0.1 <= j <= end + 1.8 for j in jumps) and all(start <= p <= end + 1 for p in places) and len(set(places)) > 1)
     from_panel("Queue", "Stop repeating")
     time.sleep(7)
     shell("input swipe 300 900 460 900 800")

@@ -143,7 +143,7 @@ class MainActivity : Activity() {
             showTime()
             val to = loopTo
             // The message at the end does not come after a seek past it.
-            if (to != null && !dragging && player.isPlaying && player.currentPosition > to) loopFrom?.let { player.seekTo(it) }
+            if (to != null && !dragging && player.isPlaying && player.currentPosition > to) loopFrom?.let(::loopBack)
             if (++ticks % 10 == 0) savePosition()
             ui.postDelayed(this, 500)
         }
@@ -518,7 +518,7 @@ class MainActivity : Activity() {
 
         override fun onPlaybackStateChanged(state: Int) {
             val from = loopFrom
-            if (state == Player.STATE_ENDED && loopTo != null && from != null) player.seekTo(from)
+            if (state == Player.STATE_ENDED && loopTo != null && from != null) loopBack(from)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -773,8 +773,13 @@ class MainActivity : Activity() {
         loopEnd = null
         val from = loopFrom ?: return
         val to = loopTo ?: return
-        loopEnd = player.createMessage { _, _ -> if (loopFrom == from && loopTo == to && !dragging) player.seekTo(from) }
+        loopEnd = player.createMessage { _, _ -> if (loopFrom == from && loopTo == to && !dragging) loopBack(from) }
             .setLooper(Looper.getMainLooper()).setPosition(player.currentMediaItemIndex, to).setDeleteAfterDelivery(false).send()
+    }
+
+    private fun loopBack(from: Long) {
+        if (BuildConfig.DEBUG) Log.d("PulseLoop", "at ${player.currentPosition}")
+        player.seekTo(from)
     }
 
     private fun forgetLoop() {
