@@ -35,8 +35,8 @@ class PulseRenderers(context: Context, private val drawSecond: (List<Cue>) -> Un
     var secondDelayMs = 0L
         private set
     /** What was read of the subtitles in the file, around the current place. */
-    val lines get() = cues?.timeline
-    val secondLines get() = second?.timeline
+    val lines get() = cues?.lines()
+    val secondLines get() = second?.lines()
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(SoundProcessor(sound))).build()

@@ -782,7 +782,7 @@ def second_subtitles():
     time.sleep(6)
     xml = screen()
     shot("22-match")
-    heard = re.findall(r'text="(\d+:\d+  English line (\d+))"', xml)
+    heard = re.findall(r'text="(00:\d+  English line (\d+))"', xml)
     check(f"the panel waits with the lines around the current one ({at}, {heard})", len(heard) >= 4)
     label, number = heard[-1]
     shell("logcat -c; input tap " + find(label, xml))
@@ -1002,6 +1002,7 @@ def next_episode():
     time.sleep(10)
     check(f"the next episode plays by itself ({session()})", session() == "PLAYING" and f'text="{second}"' in pause())
     at = play_the_end()
+    time.sleep(1)  # As above, until it runs.
     shell("input keyevent KEYCODE_HOME")
     time.sleep(55 - at)
     check(f"in the small window, too ({session()})", pinned() and session() == "PLAYING")

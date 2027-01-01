@@ -869,8 +869,8 @@ class MainActivity : Activity() {
 
     /** The lines whose timing is being set, as far as they are known. */
     private fun heardLines(): List<HeardLine> {
-        val lines = if (timesSecond()) secondShown?.online?.lines ?: renderers.secondLines else onlineShown?.lines ?: renderers.lines
-        return lines?.all().orEmpty().mapNotNull { (from, cues) ->
+        val lines = if (timesSecond()) secondShown?.online?.lines?.all() ?: renderers.secondLines else onlineShown?.lines?.all() ?: renderers.lines
+        return lines.orEmpty().mapNotNull { (from, cues) ->
             val words = cues.mapNotNull { it.text?.toString()?.trim() }.joinToString(" ").replace('\n', ' ')
             if (words.isBlank()) null else HeardLine(from / 1000, words)
         }

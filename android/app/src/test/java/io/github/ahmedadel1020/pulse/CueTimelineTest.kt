@@ -40,4 +40,16 @@ class CueTimelineTest {
         assertEquals(emptyList<String>(), timeline.at(2000))
         assertEquals(listOf("two"), timeline.at(4500))
     }
+
+    @Test fun linesHaveTheTimesOfTheirOwnFile() {
+        // The player's time began at 1000. The first file was opened at its 50, and the next one begins at 1100.
+        val first = CueStream(1050, 1000)
+        val next = CueStream(1100, 1100)
+        val all = listOf(1010L to "a", 1060L to "b", 1105L to "c")
+        assertEquals(listOf(10L to "a", 60L to "b", 105L to "c"), linesOfFile(all, listOf(first), 1055))
+        assertEquals(listOf(10L to "a", 60L to "b"), linesOfFile(all, listOf(first, next), 1055))
+        assertEquals(listOf(10L to "a", 60L to "b"), linesOfFile(all, listOf(first, next), 1005))
+        assertEquals(listOf(5L to "c"), linesOfFile(all, listOf(first, next), 1100))
+        assertEquals(emptyList<Pair<Long, String>>(), linesOfFile(all, emptyList(), 1055))
+    }
 }

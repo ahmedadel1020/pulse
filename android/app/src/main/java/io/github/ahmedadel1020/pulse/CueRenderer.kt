@@ -27,13 +27,18 @@ class CueRenderer(private val output: TextOutput, looper: Looper?, type: Int = C
     private val main = looper?.let { Handler(it) }
     private val buffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
     private val decoder = CueDecoder()
-    val timeline = CueTimeline<Cue>()
+    private val timeline = CueTimeline<Cue>()
     /** Each line takes the place of the one before, as in most subtitles that are pictures. */
     private var alone = false
     private var ended = false
     private var delayUs = 0L
-    private var positionUs = 0L
+    @Volatile private var positionUs = 0L
+    /** The files that were read from, usually one, and near its end the next one as well. */
+    @Volatile private var streams = emptyList<CueStream>()
     private var shown: List<Cue> = emptyList()
+
+    /** The lines of the file that plays, each with its time in that file. */
+    fun lines() = linesOfFile(timeline.all(), streams, positionUs)
 
     override fun getName() = "CueRenderer"
 
@@ -48,6 +53,7 @@ class CueRenderer(private val output: TextOutput, looper: Looper?, type: Int = C
     )
 
     override fun onStreamChanged(formats: Array<Format>, startPositionUs: Long, offsetUs: Long, id: MediaSource.MediaPeriodId) {
+        streams = streams.filter { it.zero != offsetUs } + CueStream(startPositionUs, offsetUs)
         alone = formats[0].cueReplacementBehavior == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
         ended = false
     }
@@ -60,6 +66,7 @@ class CueRenderer(private val output: TextOutput, looper: Looper?, type: Int = C
     }
 
     override fun onDisabled() {
+        streams = emptyList()
         timeline.clear()
         show(emptyList())
     }
@@ -114,6 +121,18 @@ class CueRenderer(private val output: TextOutput, looper: Looper?, type: Int = C
         /** More than anyone corrects at once. */
         private const val KEPT_US = 30_000_000L
     }
+}
+
+/** A file in the player's own time, which goes on over all files and does not begin at zero: it is read from [from], and its beginning is at [zero]. */
+class CueStream(val from: Long, val zero: Long)
+
+/** Those of [all] that belong to the file that plays at [now], with their times in that file. */
+fun <T> linesOfFile(all: List<Pair<Long, T>>, streams: List<CueStream>, now: Long): List<Pair<Long, T>> {
+    // Before the place where the first one was opened, it is still that one.
+    val i = streams.indexOfLast { it.from <= now }.coerceAtLeast(0)
+    val file = streams.getOrNull(i) ?: return emptyList()
+    val end = streams.getOrNull(i + 1)?.zero ?: Long.MAX_VALUE
+    return all.filter { it.first in file.zero until end }.map { it.first - file.zero to it.second }
 }
 
 /** The subtitle lines of a file that were read, in the order of their times. The player reads on a thread of its own. */
