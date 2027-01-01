@@ -2,6 +2,7 @@ package io.github.ahmedadel1020.pulse
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.ContentValues
@@ -48,7 +49,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
-import androidx.annotation.RequiresApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 31 && canBeSmall()) setPictureInPictureParams(smallParams())
     }
 
-    @RequiresApi(26)
+    @TargetApi(26)
     private fun smallParams(): PictureInPictureParams {
         val size = player.videoSize
         val shape = if (size.width > 0 && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
