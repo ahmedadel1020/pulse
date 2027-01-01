@@ -447,6 +447,8 @@ def check(what, ok):
     if not ok:
         failed.append(what)
         shot(f"failed-{len(failed)}")
+        # Why Pulse closed the last times, such as by itself or by a crash.
+        print("\n".join(l.strip() for l in shell(f"dumpsys activity exit-info {PKG}", check=False).splitlines() if "reason=" in l or "timestamp=" in l)[:1500], flush=True)
 
 
 def pixels():
@@ -898,6 +900,7 @@ def the_end():
     check("with another file in the queue it goes on", is_open() and 'text="plain.mkv"' in xml)
     at = to_the_end()
     tap("Play")
+    time.sleep(1)  # A video that does not run yet gets no small window.
     shell("input keyevent KEYCODE_HOME")
     time.sleep(3)
     small = bool(pinned())
@@ -918,7 +921,8 @@ def main_screen():
     check(f"a video in the list plays ({session()})", session() == "PLAYING" and any(lines_shown()))
     xml = pause()
     check("it is the one that was tapped", 'text="plain.mkv"' in xml and "/ 00:50" in xml)
-    shell("input swipe 200 900 800 900 800")
+    # It opens where it was left, which may be near its end, where Pulse closes.
+    shell("input swipe 1000 900 100 900 500; input swipe 1000 900 100 900 500; input swipe 200 900 500 900 800")
     time.sleep(1)
     at = seconds()
     started = time.time()
