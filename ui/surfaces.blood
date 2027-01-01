@@ -1,0 +1,125 @@
+/// Cards, rows, and switches that the side panel is built from, and the grays they sit on.
+namespace kineto
+
+pub const SURFACE: u32 = 0x121214u32
+pub const CARD: u32 = 0x1c1c1fu32
+pub const CONTROL: u32 = 0x2b2b30u32
+pub const CONTROL_HOVER: u32 = 0x38383eu32
+
+/// Space between a card's edge and what is in it.
+pub const CARD_PAD: f32 = 14.0
+
+priv fn card_box(mut v: ui.View<Msg>, gap: f32 = 12.0) -> ui.Box {
+    let st = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 12.0, pad: ui.Insets.all(CARD_PAD) })
+    ui.Box { style: st, w: .Fill, gap }
+}
+
+priv fn card_title(mut v: ui.View<Msg>, text: str) {
+    put_text(mut v, "card_title", text, INK, 13.0, ui.FACE_SEMIBOLD)
+}
+
+/// Small gray explanation under a control.
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str) {
+    put_text(mut v, key, text, INK_MUTED, 11.5)
+}
+
+/// Button without a border that reads as text until it is pointed at.
+priv fn text_button(mut v: ui.View<Msg>, key: str, label: str, accent: AccentColor, width: f32, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        color: .Some(rgb(accent_text_hex(accent)))
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(rgb(0xffffffu32, 0.08))
+        radius: 7.0
+        pad: one_line_pad(28.0, 12.0)
+    })
+    v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+/// A dark track that holds choices of which one is on. Fill it with `segment`.
+priv fn segments_box(mut v: ui.View<Msg>) -> ui.Box {
+    let st = v.style(ui.Style { bg: .Some(rgb(0x101012u32)), radius: 9.0, pad: ui.Insets.all(3.0) })
+    ui.Box { style: st, w: .Fill, h: .Fixed { pt: 36.0 }, gap: 2.0, align: .Center }
+}
+
+/// One of `count` equal choices in a track `width` points across.
+priv fn segment(mut v: ui.View<Msg>, key: str, label: str, on: bool, accent: AccentColor, count: f32, width: f32, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        color: .Some(rgb(if on { accent_ink_hex(accent) } else { INK_SOFT }))
+        bg: .Some(if on { rgb(accent_hex(accent)) } else { ui.Color.clear() })
+        hover_bg: .Some(if on { rgb(accent_hex(accent), 0.85) } else { rgb(0xffffffu32, 0.07) })
+        radius: 7.0
+        pad: one_line_pad(30.0, 12.0)
+    })
+    let w = (width - 6.0 - (count - 1.0) * 2.0) / count
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 30.0 }, st, move msg)
+    if on { v.describe_label("$label, selected") }
+}
+
+/// A name at the left with an on-off switch at the right. The whole row can be clicked.
+priv fn switch_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, accent: AccentColor, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(if on { "$label, on" } else { "$label, off" })
+        put_text(mut v, "name", label, INK_SOFT, 12.5)
+        let track = v.style(ui.Style { bg: .Some(rgb(if on { accent_hex(accent) } else { 0x45454bu32 })), corners: .Capsule, pad: ui.Insets.all(3.0) })
+        v.row("track", ui.Box { style: track, w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: if on { .End } else { .Start } }) { mut v =>
+            let knob = v.style(ui.Style { bg: .Some(rgb(0xffffffu32)), corners: .Circle })
+            v.col("knob", ui.Box { style: knob, w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { _v => }
+        }
+    }
+}
+
+/// Round gray button for stepping through something.
+priv fn step_button(mut v: ui.View<Msg>, key: str, glyph: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.0, ICON_FACE, .Center)
+        color: .Some(rgb(INK))
+        bg: .Some(rgb(CONTROL))
+        hover_bg: .Some(rgb(CONTROL_HOVER))
+        corners: .Circle
+        pad: one_line_pad(30.0, 11.0)
+    })
+    v.button_box(key, glyph, .Fixed { pt: 30.0 }, .Fixed { pt: 30.0 }, st, move msg)
+    v.describe_label(label)
+}
+
+/// Picture of a file with rounded corners, and how much of it was watched when `watched` is above zero.
+/// Files without a picture, or whose picture is still loading, get a glyph.
+priv fn media_art(mut v: ui.View<Msg>, s: PlayerState, path: str, w: f32, h: f32, watched: f32) {
+    let clip = v.style(ui.Style { bg: .Some(rgb(0x26262au32)), radius: 8.0, clip_children: true })
+    v.stack("art", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        v.decorative()
+        let shown = false
+        for t in s.thumbs {
+            if t.path == path && !t.image.is_none() && !shown {
+                let round = v.style(ui.Style { radius: 8.0, clip_children: true })
+                v.image_styled("picture", ui.Size { w, h }, t.image, round)
+                shown = true
+            }
+        }
+        if !shown {
+            v.col("blank", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                put_text(mut v, "glyph", if classify_media(path) == .Audio { ICON_MUSIC } else { ICON_FILM }, 0x77777eu32, h * 0.34, ICON_FACE)
+            }
+        }
+        if watched > 0.0 {
+            v.col("watched", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                let track = v.style(ui.Style { bg: .Some(rgb(0x000000u32, 0.6)) })
+                v.row("bar", ui.Box { style: track, w: .Fill, h: .Fixed { pt: 4.0 } }) { mut v =>
+                    let fill = v.style(ui.Style { bg: .Some(rgb(accent_hex(s.accent))) })
+                    v.col("fill", ui.Box { style: fill, w: .Fixed { pt: w * std.num.min(watched, 1.0) }, h: .Fill }) { _v => }
+                }
+            }
+        }
+    }
+}
+
+/// How much of `path` was watched, from 0 to 1.
+priv fn watched_part(s: PlayerState, path: str) -> f32 {
+    for e in s.resume {
+        if e.path == path && e.duration_ms > 0 { return e.position_ms.to_f32() / e.duration_ms.to_f32() }
+    }
+    0.0
+}

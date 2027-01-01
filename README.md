@@ -54,7 +54,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Native Pure Black UI** — Built with Blood's GPU `ui` + `ui.kit` stack (Direct3D 12 / DirectWrite), hairline dark borders, rounded control deck, and zero background console window (`/SUBSYSTEM:WINDOWS`).
 - **Themes & Accent Colors** — Three frameless themes and eight accents (Crimson, Scarlet, Blood, Rose, Amber, Ice, Emerald, Violet), switched live from **Settings** and saved between sessions:
   - **Obsidian Cinema** — edge-to-edge video under a slim title bar, with a floating transport bar
-  - **Studio Deck** — icon rail, docked transport with level bars, and queue cards with file thumbnails
+  - **Studio Deck** — icon rail, dark gray panels, and large controls docked under the video
   - **Crimson Minimal** — full-bleed video inside a hairline rim, with a corner badge and one compact capsule; window buttons appear when the pointer nears the top edge
 - **Hardware-Accelerated Playback** — Windows **Media Foundation + EVR** backend isolated behind Blood's `MediaEngine` service boundary, preserving native picture & pixel aspect ratio with pure-black letterboxing.
 - **Pure-Blood `smear` Media Libraries** — Integrates vendored pure-Blood packages from [alecharmon/smear](https://github.com/alecharmon/smear) (`mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc`):
@@ -67,7 +67,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Equalizer** — Raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, and position. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step) tabs, with resume positions saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls

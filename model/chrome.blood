@@ -9,13 +9,13 @@ pub const TITLE_H: f32 = 36.0
 pub const CAPTION_W: f32 = 138.0
 
 /// Width of the side panel in the Obsidian and Crimson themes.
-pub const PANEL_W: f32 = 320.0
+pub const PANEL_W: f32 = 344.0
 
 /// Title-bar buttons in the Obsidian theme, left of the system buttons.
 pub const OBSIDIAN_ACTIONS_W: f32 = 92.0
 pub const STUDIO_RAIL_W: f32 = 68.0
-pub const STUDIO_PANEL_W: f32 = 308.0
-pub const STUDIO_DECK_H: f32 = 96.0
+pub const STUDIO_PANEL_W: f32 = 344.0
+pub const STUDIO_DECK_H: f32 = 108.0
 
 /// Gap between the window edge and the video in the Crimson theme; the hairline rim sits inside it.
 pub const RIM_INSET: f32 = 7.0
@@ -163,7 +163,7 @@ pub fn seek_line(input: ChromeInput) -> SeekLine {
     if layout == .Studio {
         let left = if fullscreen { 0.0 } else { STUDIO_RAIL_W }
         let top = h - STUDIO_DECK_H
-        return SeekLine { x: left + 20.0, w: w - left - panel - 40.0, y: top + 26.0, top, thumb: 12.0 }
+        return SeekLine { x: left + 24.0, w: w - left - 48.0, y: top + 26.0, top, thumb: 14.0 }
     }
     let inset = if layout == .Minimal && !fullscreen { RIM_INSET } else { 0.0 }
     let stage_w = w - inset * 2.0 - panel

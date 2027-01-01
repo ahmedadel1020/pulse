@@ -82,7 +82,7 @@ pub fn main() -> u8 {
                             let image = ui.ImageId.none()
                             if rgba.len() > 0 {
                                 let _ = r.with_window(ui.app.MAIN) { mut win =>
-                                    image = win.upload_image(rgba.view_of(), THUMB_PX, THUMB_PX)
+                                    image = win.upload_image(rgba.view_of(), THUMB_W, THUMB_H)
                                 }
                             }
                             if std.mem.take(mut s.thumb_pending) is .Some(path) {

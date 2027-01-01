@@ -36,7 +36,8 @@
 #include <string.h>
 
 #define KINETO_MAX_HOLES 8
-#define KINETO_THUMB_PX 96
+#define KINETO_THUMB_W 320
+#define KINETO_THUMB_H 180
 #define KINETO_EQ_BANDS 5
 #define KINETO_EQ_CHANNELS 8
 
