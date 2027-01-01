@@ -39,6 +39,8 @@ When you go to another app while a video plays, it goes on in a small window. **
 | **Swipe up or down** on the left half | Screen brightness |
 | **Swipe up or down** on the right half | Volume |
 
+The main screen lists the videos on your phone, the newest first, with a line that shows how far you watched each. Android asks once whether Pulse may see them. **Back** returns from a video to this list.
+
 The list button has the queue, where you add files and web links, repeat a part of a video, and save the queue as a playlist. Playlists keep the files that you opened in Pulse itself; Android does not let Pulse open files again that came from another app.
 
 The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, and the audio delay.
