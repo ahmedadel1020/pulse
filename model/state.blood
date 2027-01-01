@@ -91,6 +91,11 @@ pub struct PlayerState {
     pub online_auto: bool = true
     /// Above zero, subtitles show later. Kept only for the current file.
     pub subtitle_delay_ms: i64 = 0
+    /// Other subtitles above those, and the language to choose them by in other files, or nothing.
+    pub second: SecondSubtitle = SecondSubtitle {}
+    pub second_language: str = ""
+    /// The list of lines to press the heard one in starts with the first line from this time.
+    pub match_from: Option<u64> = .None
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     /// A sample line shows until then, so that style changes can be seen between lines.
     pub subtitle_preview_until_ms: u64 = 0
@@ -239,6 +244,7 @@ pub fn open_panel_tab(mut s: PlayerState, tab: DrawerTab) {
 
 /// Closes the side panel. It opens on the queue or another kept tab the next time, not on a menu.
 pub fn hide_panel(mut s: PlayerState) {
+    s.match_from = .None
     show_panel(mut s, false)
     if is_menu_tab(s.drawer_tab) { s.drawer_tab = s.tab_before_menu }
 }
@@ -254,7 +260,7 @@ pub fn close_menu(mut s: PlayerState) {
 pub const MENU_CLOSE_AFTER_MS: u64 = 5000
 
 pub fn should_close_menu(s: PlayerState, now_ms: u64) -> bool {
-    panel_shown(s) && is_menu_tab(s.drawer_tab) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
+    panel_shown(s) && is_menu_tab(s.drawer_tab) && !(s.drawer_tab == .Subtitles && s.match_from.is_some()) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
 }
 
 /// The subtitle lines to show now, with the delay applied.
@@ -269,9 +275,14 @@ pub fn visible_subtitle(s: PlayerState) -> Option<str> {
 pub fn subtitle_wait_ms(s: PlayerState, most: u64) -> u64 {
     if s.status != .Playing || !s.subtitles_enabled { return most }
     let at = s.position_ms.to_i64() - s.subtitle_delay_ms
-    let .Some(next) = next_cue_change(s.subtitle_cues.view_of(), at) else { return most }
-    let left = ((next - at).to_f32() / std.num.max(s.speed, 0.25)).to_u64()
-    std.num.clamp(left, 5, most)
+    let left: Option<i64> = .None
+    if next_cue_change(s.subtitle_cues.view_of(), at) is .Some(next) { left = .Some(next - at) }
+    if s.second.track.is_some() {
+        let second_at = s.position_ms.to_i64() - s.second.delay_ms
+        if next_cue_change(s.second.cues.view_of(), second_at) is .Some(next) { left = .Some(std.num.min(next - second_at, left ?? std.i64.MAX)) }
+    }
+    let .Some(ms) = left else { return most }
+    std.num.clamp((ms.to_f32() / std.num.max(s.speed, 0.25)).to_u64(), 5, most)
 }
 
 /// Forgets the subtitles of the current file and their delay.
@@ -283,6 +294,8 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitles_unsupported = 0
     s.subtitle_scan = TitleScan {}
     s.subtitle_delay_ms = 0
+    s.second = SecondSubtitle {}
+    s.match_from = .None
     if s.online.step != .Addon { s.online = OnlineSearch {} }
 }
 
@@ -352,6 +365,7 @@ pub struct PersistedState {
     pub watched: Vec<str> = []
     pub show_posters: bool = false
     pub posters: Vec<ShowPoster> = []
+    pub second_language: str = ""
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
@@ -397,6 +411,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         watched: s.watched.clone()
         show_posters: s.show_posters
         posters: s.posters.clone()
+        second_language: s.second_language.clone()
     }
 }
 
@@ -434,6 +449,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.watched = saved.watched.clone()
     s.show_posters = saved.show_posters
     s.posters = saved.posters.clone()
+    s.second_language = saved.second_language.clone()
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)

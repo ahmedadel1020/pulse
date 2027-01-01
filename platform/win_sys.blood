@@ -76,7 +76,8 @@ pub extern service KinetoWinSys {
     fn poll_media_key(typing: i32) -> i32 = "kineto_poll_media_key"
     fn pick_folder(mut out_buf: [u8]) -> i32 = "kineto_pick_folder"
     fn get_last_error(mut out_buf: [u8]) -> i32 = "kineto_get_last_error"
-    fn set_subtitle_text(text: [u8]) = "kineto_set_subtitle_text"
+    /// `second` shows above `text`, a little smaller.
+    fn set_subtitle_text(text: [u8], second: [u8]) = "kineto_set_subtitle_text"
     /// `size` is the letter height for a video 720 pixels tall; `position` goes from 0, the bottom, to 100, the top.
     /// `back_color` covers `background` percent of the picture behind the text. `edge` is 0 for none, 1 for an
     /// outline, and 2 for a shadow.

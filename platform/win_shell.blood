@@ -58,8 +58,9 @@ pub fn sync_native_subtitle_style(style: SubtitleStyle) needs { KinetoWinSys } {
     KinetoWinSys.set_subtitle_style(font.view_of(), std.f32.round(style.size).to_i32(), std.f32.round(style.position).to_i32(), subtitle_color_hex(style.color), std.f32.round(style.background).to_i32(), subtitle_back_hex(style.background_color), subtitle_edge_index(style.edge).to_i32(), if style.bold { 1 } else { 0 })
 }
 
-/// Push the active subtitle line to the Win32 video subtitle overlay strip.
-pub fn sync_native_subtitle(text: str) needs { KinetoWinSys } {
+/// Shows lines over the video, `second` above `text`. Either may be empty.
+pub fn sync_native_subtitle(text: str, second: str) needs { KinetoWinSys } {
     let bytes = std.bytes.of_str(text)
-    KinetoWinSys.set_subtitle_text(bytes.view_of())
+    let above = std.bytes.of_str(second)
+    KinetoWinSys.set_subtitle_text(bytes.view_of(), above.view_of())
 }

@@ -77,6 +77,7 @@ priv fn start_search(mut s: PlayerState, guess: TitleGuess, by_itself: bool, sho
 priv fn drop_online_tracks(mut s: PlayerState) {
     let keep: Vec<SubtitleTrack> = []
     let shown = s.subtitle_track
+    let second = s.second.track
     let old = std.mem.take(mut s.subtitle_tracks)
     let at: u64 = 0
     for t in old {
@@ -84,9 +85,12 @@ priv fn drop_online_tracks(mut s: PlayerState) {
             if shown == .Some(at) {
                 s.subtitle_track = .None
                 s.subtitle_cues = []
+                s.match_from = .None
             }
+            if second == .Some(at) { s.second = SecondSubtitle { choosing: s.second.choosing } }
         } else {
             if shown == .Some(at) { s.subtitle_track = .Some(keep.len()) }
+            if second == .Some(at) { s.second.track = .Some(keep.len()) }
             keep.push(t.clone())
         }
         at += 1
@@ -189,6 +193,8 @@ priv fn download_online(mut s: PlayerState, idx: u64) needs { KinetoWinSys } {
 priv fn on_file(mut s: PlayerState, move answer: Option<str>) needs { KinetoWinSys, std.sys.Fs } {
     let idx = s.online.picked
     s.online.step = .Idle
+    let for_second = s.online.for_second
+    s.online.for_second = false
     let text = answer.unwrap_or("")
     if online_cues(text).len() == 0 {
         s.online.found[idx].failed = true
@@ -199,7 +205,21 @@ priv fn on_file(mut s: PlayerState, move answer: Option<str>) needs { KinetoWinS
     s.online.found[idx].text = move text
     let language = s.online.found[idx].language.clone()
     s.subtitle_tracks.push(SubtitleTrack { label: language.clone(), format: "Online", language: language.clone(), source: .Online(idx) })
+    if for_second {
+        select_second(mut s, s.subtitle_tracks.len() - 1)
+        return
+    }
     select_subtitle(mut s, s.subtitle_tracks.len() - 1)
+    // The best one in the second language, without asking anyone again.
+    if s.second.track.is_none() {
+        for i in 0..s.online.found.len() {
+            if s.online.found[i].language == s.second_language && !s.online.found[i].failed && i != idx {
+                s.online.for_second = true
+                download_online(mut s, i)
+                break
+            }
+        }
+    }
     show_notice(mut s, "$language subtitles found online")
     s.notice_until_ms = KinetoWinSys.now_ms() + 2500
 }
@@ -218,6 +238,14 @@ priv fn pick_online(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.sys.
         }
     }
     s.online.show_best = false
+    download_online(mut s, idx)
+}
+
+/// Shows result `idx` above the first subtitles.
+priv fn pick_second_online(mut s: PlayerState, idx: u64) needs { KinetoWinSys } {
+    if idx >= s.online.found.len() || s.online.step != .Idle { return }
+    s.online.show_best = false
+    s.online.for_second = true
     download_online(mut s, idx)
 }
 

@@ -145,6 +145,9 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
             put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
             if !s.track_open && !s.link_wait { start_choices(mut v, s, stage_w) }
         }
+        if visible_second(s) is .Some(cue) {
+            put_text(mut v, "sub_second", cue, 0xd0d0d0u32, 15.0, ui.FACE_MEDIUM)
+        }
         if visible_subtitle(s) is .Some(cue) {
             put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)
         }

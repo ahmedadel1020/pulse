@@ -22,7 +22,20 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.sleep_left_min = choice
         }
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
-        .SelectSubtitle(_) => {}
+        .SelectSubtitle(_) | .SelectSecond(_) | .PickSecondOnline(_) => {}
+        .HideSecond => {
+            s.second = SecondSubtitle { choosing: s.second.choosing }
+            s.second_language = ""
+            s.match_from = .None
+        }
+        .ChooseSecond(open) => { s.second.choosing = open }
+        .TimeSecond(on) => {
+            s.second.timing = on
+            if s.match_from.is_some() { open_match(mut s) }
+        }
+        .MatchTiming(open) => { if open { open_match(mut s) } else { s.match_from = .None } }
+        .PageMatch(later) => page_match(mut s, later)
+        .MatchLine(start) => match_line(mut s, start)
         .SelectAudio(_) => {}
         .PlayPlaylist(_) | .AskLink | .AskPlaylistName | .SubmitEntry => {}
         .FindOnline | .PickOnline(_) | .PickTitle(_) | .AskSubtitleTitle | .AskAddon => {}
@@ -258,10 +271,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.subtitles_enabled = false
         }
         .ShiftSubtitles(ms) => {
-            s.subtitle_delay_ms = clamp_subtitle_delay(s.subtitle_delay_ms + ms)
+            set_timed_delay(mut s, timed_delay(s) + ms)
         }
         .ResetSubtitleDelay => {
-            s.subtitle_delay_ms = 0
+            set_timed_delay(mut s, 0)
         }
         .SetSubtitleFont(idx) => {
             if idx < SUBTITLE_FONTS.len() { s.subtitle_style.font = SUBTITLE_FONTS[idx].clone() }

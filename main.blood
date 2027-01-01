@@ -75,7 +75,7 @@ pub fn main() -> u8 {
                             push_overlay_subtitle(s)
                         }
                         if pump_subtitle_scan(mut s) { r.invalidate_all() }
-                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else if s.online.step != .Idle || s.seek_picture.due { 15 } else { subtitle_wait_ms(s, loop_wait_ms(s, 100)) })
+                        r.set_idle_wait_ms(if s.subtitle_scan.active || s.second.scan.active { 5 } else if s.online.step != .Idle || s.seek_picture.due { 15 } else { subtitle_wait_ms(s, loop_wait_ms(s, 100)) })
                         if s.fullscreen != native_fs {
                             let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN))
                             native_fs = s.fullscreen

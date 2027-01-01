@@ -123,6 +123,8 @@ typedef struct KinetoWinCtx {
     int still_active;
     ULONGLONG still_tick;
     wchar_t sub_text[1024];
+    // Shows above the other one, a little smaller.
+    wchar_t sub_second[1024];
     // See kineto_set_subtitle_style.
     wchar_t sub_font[LF_FACESIZE];
     int sub_size;

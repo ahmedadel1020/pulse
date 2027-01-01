@@ -70,6 +70,8 @@ pub struct OnlineSearch {
     pub by_itself: bool = false
     /// Show the best result without being asked which.
     pub show_best: bool = false
+    /// What is being downloaded is for the second subtitles.
+    pub for_second: bool = false
     /// The address of the add-on that is being added.
     pub addon: str = ""
     /// What the panel says about the last search.

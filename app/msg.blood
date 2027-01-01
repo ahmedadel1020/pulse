@@ -40,6 +40,16 @@ pub enum Msg {
     HideSubtitles
     /// Show an entry of the subtitle list.
     SelectSubtitle(u64)
+    /// The second subtitles: a track, something found online, or none. Then their list, and whether the delay is theirs.
+    SelectSecond(u64)
+    PickSecondOnline(u64)
+    HideSecond
+    ChooseSecond(bool)
+    TimeSecond(bool)
+    /// The list of lines to press the heard one in, its next or previous part, and the heard line by its start.
+    MatchTiming(bool)
+    PageMatch(bool)
+    MatchLine(u64)
     /// Show subtitles this many milliseconds later, or earlier when negative.
     ShiftSubtitles(i64)
     ResetSubtitleDelay
