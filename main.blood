@@ -94,6 +94,7 @@ pub fn main() -> u8 {
                             s.seek_picture.image = image
                             r.invalidate_all()
                         }
+                        if watch_private(mut s) { r.invalidate_all() }
                         if watch_shows(mut s) { r.invalidate_all() }
                         if watch_details(mut s) { r.invalidate_all() }
                         if watch_posters(mut s) is .Some(loaded) {

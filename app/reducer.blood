@@ -44,6 +44,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .EditEntry(edit) => {
             if std.mem.take(mut s.entry) is .Some(entry) {
                 let _ = entry.field.apply_change(edit.change)
+                if asks_pin(entry.kind) {
+                    entry.secret = edit_pin(entry.secret, entry.field.value)
+                    entry.field.set(pin_dots(entry.secret))
+                }
                 entry.problem = ""
                 s.entry = .Some(entry)
             }
@@ -71,6 +75,8 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.unfinished = s.unfinished.filter { p => p != path }
         }
         .PlayFile(_) | .StartOver(_) | .AddShowFolder => {}
+        .OpenPrivate | .LockPrivate | .HidePath(_) | .ShowPath(_) | .AddPrivate(_) => {}
+        .ChangePin => { if s.private_open { s.entry = .Some(Entry { kind: .NewPin }) } }
         .ShowPlaylists(on) => {
             s.playlists_shown = on
             s.playlist_doomed = .None

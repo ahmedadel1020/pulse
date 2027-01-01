@@ -93,7 +93,7 @@ priv fn start_choices(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
         for i in 0..left.len() { if i < room && i < 4 { start_card(mut v, s, "left_$i", left[i], library_title(left[i], known_length(s.resume.view_of(), left[i])), card_w, Msg.PlayFile(left[i].clone())) } }
         if left.len() > 0 { return }
         for i in 0..s.recent.len() {
-            if shown < room && shown < 4 && s.recent[i] != current {
+            if shown < room && shown < 4 && s.recent[i] != current && !hidden(s, s.recent[i]) {
                 shown += 1
                 start_card(mut v, s, "card_$i", s.recent[i], file_title(s.recent[i]), card_w, Msg.OpenRecent(i))
             }

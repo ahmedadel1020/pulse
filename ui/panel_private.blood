@@ -1,0 +1,58 @@
+/// The private files, in the library tab.
+namespace kineto
+
+priv fn private_card(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    v.col("prv_card", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Private videos")
+        hint(mut v, "prv_card_hint", "Kept out of all lists, behind a PIN.")
+        chip_button(mut v, "prv_open", if s.pin.hash.is_empty() { "Choose a PIN" } else { "Open" }, false, s.accent, width - CARD_PAD * 2.0, Msg.OpenPrivate)
+    }
+}
+
+priv fn private_page(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    v.row("prv_head", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+        put_text(mut v, "prv_title", "Private videos", INK, 15.0, ui.FACE_SEMIBOLD)
+        chip_button(mut v, "prv_lock", "Lock", true, s.accent, 70.0, Msg.LockPrivate)
+    }
+    if s.private_files.len() == 0 {
+        v.col("prv_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "Nothing here yet")
+            hint(mut v, "prv_empty_hint", "Add a file or a folder below, or press the lock beside a file under Recent.")
+        }
+    }
+    for i in 0..s.private_files.len() { private_row(mut v, s, i, width) }
+    v.col("prv_add", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Add more")
+        for i in 0..s.private.len() {
+            let dir = s.private[i]
+            if is_media_file(dir) { continue }
+            v.row("prv_dir_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                put_text(mut v, "name", fit_text(mut v, dir, 12.0, ui.FACE_REGULAR, width - CARD_PAD * 2.0 - 34.0), INK_SOFT, 12.0)
+                icon_button(mut v, "rm", ICON_REMOVE, "Show $dir in the lists again", 26.0, 10.0, INK_SOFT, Msg.ShowPath(dir.clone()))
+            }
+        }
+        chip_button(mut v, "prv_file", "Add a file", false, s.accent, width - CARD_PAD * 2.0, Msg.AddPrivate(false))
+        chip_button(mut v, "prv_dir", "Add a folder", false, s.accent, width - CARD_PAD * 2.0, Msg.AddPrivate(true))
+    }
+    v.col("prv_more", card_box(mut v, 8.0)) { mut v =>
+        hint(mut v, "prv_hint", "Hidden only in Pulse. The files stay where they are, and other programs can open them. Pulse never looks up their names online by itself.")
+        chip_button(mut v, "prv_pin", "Change the PIN", false, s.accent, width - CARD_PAD * 2.0, Msg.ChangePin)
+    }
+}
+
+priv fn private_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let p = s.private_files[i]
+    let alone = s.private.contains(p)
+    let now = if current_track(s) is .Some(track) { track.path == p } else { false }
+    v.row("prv_$i", media_row_box(mut v, now)) { mut v =>
+        v.on_click(Msg.PlayFile(p.clone()))
+        v.describe_label("Play ${file_title(p)}")
+        media_art(mut v, s, p, 80.0, 45.0, watched_part(s, p))
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, width - 148.0), if now { accent_text_hex(s.accent) } else { INK }, 12.5, ui.FACE_MEDIUM)
+            hint(mut v, "about", recent_line(s, p))
+        }
+        // Files of a private folder come back with the whole folder.
+        if alone { icon_button(mut v, "rm", ICON_REMOVE, "Show ${file_title(p)} in the lists again", 28.0, 10.0, INK_SOFT, Msg.ShowPath(p.clone())) }
+    }
+}

@@ -32,7 +32,7 @@ priv fn watch_shows(mut s: PlayerState) -> bool needs { std.sys.Fs, KinetoWinSys
 priv fn list_unfinished(mut s: PlayerState) needs { std.sys.Fs } {
     let out: Vec<str> = []
     for path in unfinished_files(s.resume.view_of(), s.watched.view_of()) {
-        if out.len() < MAX_UNFINISHED && (std.sys.Fs.exists(path) ?? false) { out.push(path.clone()) }
+        if out.len() < MAX_UNFINISHED && !hidden(s, path) && (std.sys.Fs.exists(path) ?? false) { out.push(path.clone()) }
     }
     s.unfinished = move out
 }
@@ -66,7 +66,7 @@ priv fn library_files(s: PlayerState) -> Vec<str> needs { std.sys.Fs } {
             walk_folder(dir, 0, mut seen, mut left, mut out)
         }
     }
-    out
+    out.filter { p => !hidden(s, p) }
 }
 
 priv fn split_folder(path: str) -> (str, str) {

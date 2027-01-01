@@ -66,6 +66,7 @@ fn poll_thumbnail(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } 
         if !s.track_open { for path in s.unfinished { wanted.push(path.clone()) } }
     }
     if panel_shown(s) && s.drawer_tab == .Shows {
+        for path in s.private_files { wanted.push(path.clone()) }
         for path in s.unfinished { wanted.push(path.clone()) }
         for show in s.shows { if show.key == s.show_open { for e in show.episodes { wanted.push(e.path.clone()) } } }
     }

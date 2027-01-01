@@ -150,6 +150,9 @@ pub extern service KinetoWinSys {
     fn speech_add(pcm: [u8], rate: u32, channels: u32, at_ms: u64) = "kineto_speech_add"
     /// How loud voices are in each tenth of a second, below -99 where nothing was heard. Returns how many there are.
     fn speech_levels(mut out: [f32]) -> i32 = "kineto_speech_levels"
+    fn random_bytes(mut out: [u8]) -> i32 = "kineto_random_bytes"
+    /// Returns 0 when it did not work.
+    fn pin_hash(pin: [u8], salt: [u8], mut out: [u8]) -> i32 = "kineto_pin_hash"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"
 }

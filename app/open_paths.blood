@@ -35,7 +35,7 @@ priv fn open_paths(mut s: PlayerState, paths: Vec<str>) needs { KinetoWinSys, Me
     if media.len() > 0 {
         add_and_open_media(mut s, media[0])
         for i in 1..media.len() { queue_media(mut s, media[i]) }
-        set_native_video_title("Pulse — ${file_title(media[0])}")
+        name_window(s, media[0])
         if media.len() > 1 { show_brief(mut s, "${media.len()} files in the queue") }
     }
     if subtitle is .Some(path) {

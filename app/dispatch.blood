@@ -23,7 +23,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .OpenFile => {
             if pick_native_file(0) is .Some(path) {
                 add_and_open_media(mut s, path)
-                set_native_video_title("Pulse — ${file_title(path)}")
+                name_window(s, path)
                 persist_state_native(s)
             }
         }
@@ -60,6 +60,11 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             if s.track_open && s.position_ms > 0 { apply_msg(mut s, .SeekMs(0)) }
         }
         .AddShowFolder => add_show_folder(mut s)
+        .OpenPrivate => open_private(mut s)
+        .LockPrivate => lock_private(mut s)
+        .HidePath(path) => hide_path(mut s, path)
+        .ShowPath(path) => show_path(mut s, path)
+        .AddPrivate(folder) => add_private(mut s, folder)
         .OpenSubtitle => {
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)
@@ -105,7 +110,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             }
             if !skip_persist {
                 if current_track(s) is .Some(track) {
-                    set_native_video_title("Pulse — ${track.title}")
+                    name_window(s, track.path)
                 }
                 persist_state_native(s)
             }

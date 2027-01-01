@@ -136,6 +136,14 @@ pub enum Msg {
     ToggleWatched(str)
     TogglePosters
     AddShowFolder
+    /// Ask for the PIN and show the private files, or hide them again and close the one that is open.
+    OpenPrivate
+    LockPrivate
+    ChangePin
+    /// Keep a file or folder out of the lists, or show it there again. The next one asks for a folder or a file.
+    HidePath(str)
+    ShowPath(str)
+    AddPrivate(bool)
     DropShowFolder(u64)
     /// Show the playlists in the queue tab, or the queue.
     ShowPlaylists(bool)

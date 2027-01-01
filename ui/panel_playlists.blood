@@ -21,7 +21,7 @@ priv fn playlist_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
         v.on_click(Msg.PlayPlaylist(i))
         v.describe_label("Play the playlist ${list.name}")
         let hovered = v.hover_within(v.scope_id())
-        media_art(mut v, s, if list.tracks.len() > 0 { list.tracks[0].path } else { "" }, 80.0, 45.0, 0.0)
+        media_art(mut v, s, if list.tracks.len() > 0 && !hidden(s, list.tracks[0].path) { list.tracks[0].path } else { "" }, 80.0, 45.0, 0.0)
         v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
             let room = width - 112.0 - (if hovered { 30.0 } else { 0.0 })
             put_text(mut v, "title", fit_text(mut v, list.name, 12.5, ui.FACE_MEDIUM, room), INK, 12.5, ui.FACE_MEDIUM)

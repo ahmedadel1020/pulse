@@ -24,7 +24,13 @@ priv fn ask(mut s: PlayerState, kind: EntryKind) needs { KinetoWinSys } {
 
 priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
     let .Some(entry) = std.mem.take(mut s.entry) else { return }
-    if entry.kind == .Link {
+    if asks_pin(entry.kind) {
+        let problem = submit_pin(mut s, entry)
+        if problem.is_empty() { return }
+        entry.problem = problem
+        entry.secret = ""
+        entry.field.set("")
+    } else if entry.kind == .Link {
         if clean_link(entry.field.value) is .Some(link) {
             open_link(mut s, link)
             return
@@ -45,7 +51,7 @@ priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.
     } else {
         let name = clean_name(entry.field.value)
         if !name.is_empty() {
-            let replaced = save_playlist(mut s.playlists, name, s.queue.view_of())
+            let replaced = save_playlist(mut s.playlists, name, s.queue.filter { t => !hidden(s, t.path) }.view_of())
             s.playlists_shown = true
             s.playlist_doomed = .None
             show_notice(mut s, if replaced { "Replaced the playlist $name" } else { "Saved the playlist $name" })
@@ -59,14 +65,14 @@ priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.
 
 /// Whether the box stays open after `msg`. Anything else that the user does closes it.
 priv fn keeps_entry(msg: Msg) -> bool {
-    msg is .EditEntry(_) || msg is .SubmitEntry || msg is .AskLink || msg is .AskPlaylistName || msg is .AskSubtitleTitle || msg is .AskAddon || msg is .Noop || msg is .SetVolume(_) || msg is .SeekMs(_) || msg is .TrackEnded
+    msg is .EditEntry(_) || msg is .SubmitEntry || msg is .AskLink || msg is .AskPlaylistName || msg is .AskSubtitleTitle || msg is .AskAddon || msg is .OpenPrivate || msg is .HidePath(_) || msg is .ChangePin || msg is .Noop || msg is .SetVolume(_) || msg is .SeekMs(_) || msg is .TrackEnded
 }
 
 /// Puts a playlist in the queue and plays its first file that is still there.
 priv fn play_playlist(mut s: PlayerState, idx: u64) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
     if idx >= s.playlists.len() { return }
     let name = s.playlists[idx].name.clone()
-    let tracks = s.playlists[idx].tracks.clone()
+    let tracks = s.playlists[idx].tracks.filter { t => !hidden(s, t.path) }
     let first: u64 = 0
     while first < tracks.len() && !is_link(tracks[first].path) && !(std.sys.Fs.exists(tracks[first].path) ?? false) { first += 1 }
     if first == tracks.len() {
