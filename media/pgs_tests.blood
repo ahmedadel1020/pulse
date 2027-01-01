@@ -1,0 +1,58 @@
+namespace kineto
+
+priv fn pgs_segment(kind: u8, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [kind, (body.len() / 256).to_u8(), (body.len() % 256).to_u8()]
+    out.push_bytes(body)
+    out
+}
+
+/// A display set with one object of 3 by 2 at 10, 20 of a 1920 by 1080 canvas.
+priv fn pgs_set(state: u8, shows: bool, with_object: bool, y: u8) -> Vec<u8> {
+    let head: Vec<u8> = [7u8, 0x80, 4, 0x38, 0x10, 0, 1, state, 0, 0, if shows { 1u8 } else { 0 }]
+    if shows { head.push_bytes([0u8, 0, 0, 0, 0, 10, 0, 20]) }
+    let out = pgs_segment(0x16u8, head.view_of())
+    if shows { out.push_bytes(pgs_segment(0x14u8, [0u8, 0, 1, y, 128, 128, 255, 2, 16, 128, 128, 128]).view_of()) }
+    // One of color 1, two of color 2; then a clear one, and two of color 1.
+    if with_object { out.push_bytes(pgs_segment(0x15u8, [0u8, 0, 0, 0xC0, 0, 0, 15, 0, 3, 0, 2, 1, 0, 0x82, 2, 0, 0, 0, 1, 1, 1, 0, 0]).view_of()) }
+    out.push_bytes(pgs_segment(0x80u8, []).view_of())
+    out
+}
+
+test "a picture is drawn at its place" {
+    let epoch: Vec<u8> = []
+    let kept = pgs_picture(pgs_set(0x80u8, true, true, 235u8).view_of(), mut epoch)
+    let .Some(p) = decode_pgs(kept.view_of()) else { assert false; return }
+    assert p.canvas_w == 1920 && p.canvas_h == 1080
+    assert p.x == 10 && p.y == 20 && p.w == 3 && p.h == 2
+    // White, and black that is half clear.
+    assert p.pixels.slice(0, 8) == [255u8, 255, 255, 255, 0, 0, 0, 128]
+    assert p.pixels.slice(12, 20) == [0u8, 0, 0, 0, 255, 255, 255, 255]
+}
+
+test "a set without objects takes the picture away" {
+    let epoch: Vec<u8> = []
+    assert pgs_picture(pgs_set(0u8, false, false, 0u8).view_of(), mut epoch).len() == 0
+}
+
+test "a set with new colors uses the last object again" {
+    let epoch: Vec<u8> = []
+    let _ = pgs_picture(pgs_set(0x80u8, true, true, 235u8).view_of(), mut epoch)
+    let faded = pgs_picture(pgs_set(0u8, true, false, 16u8).view_of(), mut epoch)
+    let .Some(p) = decode_pgs(faded.view_of()) else { assert false; return }
+    assert p.pixels.slice(0, 4) == [0u8, 0, 0, 255]
+}
+
+test "damaged pictures do no harm" {
+    let whole = pgs_set(0x80u8, true, true, 235u8)
+    for cut in 0..whole.len() {
+        let epoch: Vec<u8> = []
+        let _ = decode_pgs(pgs_picture(whole.view_of()[0..cut], mut epoch).view_of())
+        let _ = decode_pgs(whole.view_of()[0..cut])
+    }
+    for i in 0..whole.len() {
+        let bad = whole.clone()
+        bad[i] = 255u8
+        let epoch: Vec<u8> = []
+        let _ = decode_pgs(pgs_picture(bad.view_of(), mut epoch).view_of())
+    }
+}

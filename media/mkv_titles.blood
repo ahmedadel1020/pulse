@@ -8,6 +8,8 @@ const EBML_BLOCK_DURATION_ID: u64 = 0x9B
 /// Shown time of a title that does not say how long it lasts.
 const DEFAULT_TITLE_MS: u64 = 3000
 const MAX_TITLE_BYTES: u64 = 1048576
+/// A picture that nothing takes away goes after this.
+const MAX_PICTURE_MS: u64 = 60000
 
 /// Where the index says that a title is.
 @derive(Copy, Eq, Show)
@@ -34,6 +36,10 @@ pub struct TitleScan {
     pub cursor: u64 = 0
     pub find_cluster: bool = true
     pub cluster_ticks: u64 = 0
+    /// The last picture, which stays until the next one says when it goes.
+    pub held: Option<SubtitleCue> = .None
+    /// See `pgs_picture`.
+    pub epoch: Vec<u8> = []
 }
 
 /// Prepares to read text track number `track`. Inactive when the file has no such track.
@@ -44,7 +50,7 @@ pub fn open_title_scan(path: str, track: u64) -> TitleScan needs { std.sys.Fs } 
     let f = mkv.File.read_headers(fd) catch { _ => return TitleScan {} }
     for i in 0..f.tracks.len() {
         let t = f.tracks[i]
-        if t.number != track || !mkv.is_text(t) { continue }
+        if t.number != track || !(mkv.is_text(t) || t.codec_id == PGS_CODEC) { continue }
         return TitleScan {
             active: true
             path: path.clone()
@@ -74,6 +80,7 @@ pub fn step_title_scan(mut scan: TitleScan, budget_ms: u64) -> Vec<SubtitleCue> 
         let more = if scan.spots.len() > 0 { read_spot(mut scan, fd, mut out) } else { read_title_slice(mut scan, fd, mut out) }
         if !more {
             scan.active = false
+            if std.mem.take(mut scan.held) is .Some(last) { out.push(last) }
             break
         }
         if timer.elapsed_ms() >= budget_ms { break }
@@ -98,7 +105,7 @@ priv fn read_spot(mut scan: TitleScan, fd: std.os.Fd, mut out: Vec<SubtitleCue>)
     let .Some(el) = file_element(fd, cluster.at + spot.inside) else { return true }
     if el.size > MAX_TITLE_BYTES || !el.fits(scan.file_size) { return true }
     let body = file_body(fd, el)
-    if title_in(scan, el.id, body.view_of(), .Some(spot.ticks)) is .Some(cue) { out.push(cue) }
+    if title_in(mut scan, el.id, body.view_of(), .Some(spot.ticks)) is .Some(cue) { out.push(cue) }
     true
 }
 
@@ -136,7 +143,7 @@ priv fn read_title_slice(mut scan: TitleScan, fd: std.os.Fd, mut out: Vec<Subtit
         let body = view[el.at..el.end()]
         if el.id == EBML_TIMESTAMP_ID {
             scan.cluster_ticks = ebml_uint(body)
-        } else if title_in(scan, el.id, body, .None) is .Some(cue) {
+        } else if title_in(mut scan, el.id, body, .None) is .Some(cue) {
             out.push(cue)
         }
         pos = el.end()
@@ -153,7 +160,7 @@ priv fn read_title_slice(mut scan: TitleScan, fd: std.os.Fd, mut out: Vec<Subtit
 
 /// The title in a block or block group, when it belongs to the track. `ticks` is its time if the index
 /// gave one; otherwise it counts from the cluster.
-priv fn title_in(scan: TitleScan, id: u64, body: [u8], ticks: Option<u64>) -> Option<SubtitleCue> {
+priv fn title_in(mut scan: TitleScan, id: u64, body: [u8], ticks: Option<u64>) -> Option<SubtitleCue> {
     let from: u64 = 0
     let to = body.len()
     let length: Option<u64> = .None
@@ -178,6 +185,15 @@ priv fn title_in(scan: TitleScan, id: u64, body: [u8], ticks: Option<u64>) -> Op
     let data = scan.front.clone()
     data.push_bytes(block[at..block.len()])
     if scan.zipped { data = mkv.unzip(data.view_of(), MAX_TITLE_BYTES) catch { _ => return .None } }
+    if scan.form == .Pgs {
+        let at = ticks_to_ms(ticks ?? shifted(scan.cluster_ticks, rel), scan.tick_ns)
+        let before = std.mem.take(mut scan.held)
+        let picture = pgs_picture(data.view_of(), mut scan.epoch)
+        if !picture.is_empty() { scan.held = .Some(SubtitleCue { start_ms: at, end_ms: at + DEFAULT_TITLE_MS, text: "", picture }) }
+        let .Some(last) = before else { return .None }
+        last.end_ms = std.num.min(at, last.start_ms + MAX_PICTURE_MS)
+        return .Some(last)
+    }
     let text = plain_title(std.text.from_utf8_lossy(data.view_of()), scan.form)
     if text.is_empty() { return .None }
     let start_ms = ticks_to_ms(ticks ?? shifted(scan.cluster_ticks, rel), scan.tick_ns)

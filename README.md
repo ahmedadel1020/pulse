@@ -61,7 +61,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 
 - **Video:** `.mp4` `.mkv` `.avi` `.wmv` `.mov` `.webm`
 - **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
-- **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4. Picture-based subtitles (PGS, VobSub) are not supported.
+- **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4, and Blu-ray picture subtitles (PGS) in MKV. Those from DVDs (VobSub) show only on the phone.
 
 ### Next episode and sleep timer
 

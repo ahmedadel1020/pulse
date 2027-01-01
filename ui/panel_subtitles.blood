@@ -22,7 +22,7 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         }
         if s.subtitles_unsupported > 0 {
             let n = s.subtitles_unsupported
-            hint(mut v, "sub_pics", if n == 1 { "1 picture-based track can't be shown." } else { "$n picture-based tracks can't be shown." })
+            hint(mut v, "sub_pics", if n == 1 { "1 track has a format that can't be shown." } else { "$n tracks have formats that can't be shown." })
         }
         v.spacer("sub_load_gap", .Fill, .Fixed { pt: 4.0 })
         chip_button(mut v, "sub_load", "Load subtitle file…", false, s.accent, inner, Msg.OpenSubtitle)
@@ -56,7 +56,7 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             v.describe_label("Show subtitles half a second later")
         }
         hint(mut v, "sub_delay_hint", "Use + when subtitles appear too early.")
-        if timed_cues(s).len() > 0 {
+        if timed_cues(s).len() > 0 && (times_second(s) || !shows_pictures(s)) {
             chip_button(mut v, "sub_match", "Match a line I hear…", false, s.accent, inner, Msg.MatchTiming(true))
         }
     }
@@ -147,7 +147,9 @@ priv fn match_card(mut v: ui.View<Msg>, s: PlayerState, from: u64, inner: f32) {
 
 /// Chooses other subtitles to show above the first.
 priv fn second_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
-    if s.subtitle_tracks.len() + s.online.found.len() < 2 { return }
+    let others = s.online.found.len()
+    for i in 0..s.subtitle_tracks.len() { if s.subtitle_track != .Some(i) && !s.subtitle_tracks[i].pictures { others += 1 } }
+    if others == 0 { return }
     let open = s.second.choosing
     v.col("sub_second", card_box(mut v, 4.0)) { mut v =>
         v.row("sub_second_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -160,7 +162,7 @@ priv fn second_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
         }
         track_row(mut v, s, "sec_off", "Off", "", s.second.track.is_none(), inner, Msg.HideSecond)
         for i in 0..s.subtitle_tracks.len() {
-            if s.subtitle_track == .Some(i) { continue }
+            if s.subtitle_track == .Some(i) || s.subtitle_tracks[i].pictures { continue }
             let t = s.subtitle_tracks[i]
             track_row(mut v, s, "sec_trk_$i", t.label, t.format, s.second.track == .Some(i), inner, Msg.SelectSecond(i))
         }

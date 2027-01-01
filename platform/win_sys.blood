@@ -81,6 +81,11 @@ pub extern service KinetoWinSys {
     fn get_last_error(mut out_buf: [u8]) -> i32 = "kineto_get_last_error"
     /// `second` shows above `text`, a little smaller.
     fn set_subtitle_text(text: [u8], second: [u8]) = "kineto_set_subtitle_text"
+    /// Shows a picture as the first subtitles, or none when it is empty. The place counts from the top left of a
+    /// canvas that covers the video. The pixels are BGRA, multiplied by their opacity.
+    fn set_subtitle_picture(key: u64, bgra: [u8], canvas_w: i32, canvas_h: i32, x: i32, y: i32, w: i32, h: i32) = "kineto_set_subtitle_picture"
+    /// What the last picture was set with.
+    fn subtitle_picture_key() -> u64 = "kineto_subtitle_picture_key"
     /// `size` is the letter height for a video 720 pixels tall; `position` goes from 0, the bottom, to 100, the top.
     /// `back_color` covers `background` percent of the picture behind the text. `edge` is 0 for none, 1 for an
     /// outline, and 2 for a shadow.
