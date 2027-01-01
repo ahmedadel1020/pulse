@@ -90,7 +90,7 @@ Private videos leave every list in Pulse: the library, the recent files, **Conti
 - **Windows:** press the lock beside a file under **Recent**, or **Keep this film private** on the page of a film. **Library → Private videos** opens the page, where you can also add files and folders. **Lock** closes it together with a private video that is open.
 - **Android:** hold a video, show, or film on the main screen and choose to hide it or its whole folder. The lock at the top opens the page. Pulse locks it again when you leave the app, and the notification only says "Private video".
 
-Pulse hides these files, but does not encrypt or move them, so other programs can still open them. It never looks up their names on the internet by itself. Pulse cannot bring back a forgotten PIN: only removing its settings does, which are `%LOCALAPPDATA%\Pulse` on Windows and the app's storage on Android.
+Pulse hides these files, but does not encrypt or move them, so other programs can still open them. It never looks up their names on the internet by itself. Pulse cannot bring back a forgotten PIN: only removing its settings does, which are `%APPDATA%\Pulse\state.json` on Windows and the app's storage on Android.
 
 ## Online subtitles
 
