@@ -8,15 +8,19 @@
     <!-- For sound while another app is in front. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Keeps a web link loading while the screen is off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- For saving pictures. Later versions of Android need no permission for that. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
+    <!-- Web links may be plain http, as on a home network. Updates always come over https. -->
     <application
         android:label="Pulse"
         android:icon="@mipmap/icon"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Pulse">
         <activity
             android:name=".MainActivity"

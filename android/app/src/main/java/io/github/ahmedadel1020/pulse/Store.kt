@@ -1,12 +1,19 @@
 package io.github.ahmedadel1020.pulse
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 enum class PictureSize(val label: String) { FIT("Fit"), FILL("Fill"), STRETCH("Stretch") }
 
 /** What happens to a playing file when the user goes to another app. */
 enum class WhenLeaving(val label: String) { SMALL("Small player"), SOUND("Sound only"), PAUSE("Pause") }
+
+/** A file or web link. See MainActivity.id. */
+class SavedFile(val uri: String, val id: String, val name: String)
+
+class Playlist(val name: String, val files: List<SavedFile>)
 
 /** Settings, the file opened last, and where each file was left. */
 class Store(context: Context) {
@@ -56,6 +63,28 @@ class Store(context: Context) {
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()
+
+    var playlists: List<Playlist>
+        get() = try {
+            val all = JSONArray(prefs.getString("playlists", "[]")!!)
+            (0 until all.length()).map { i ->
+                val list = all.getJSONObject(i)
+                val files = list.getJSONArray("files")
+                Playlist(list.getString("name"), (0 until files.length()).map {
+                    val file = files.getJSONObject(it)
+                    SavedFile(file.getString("uri"), file.getString("id"), file.getString("name"))
+                })
+            }
+        } catch (_: JSONException) { emptyList() }
+        set(v) {
+            val all = JSONArray()
+            for (list in v) {
+                val files = JSONArray()
+                for (file in list.files) files.put(JSONObject().put("uri", file.uri).put("id", file.id).put("name", file.name))
+                all.put(JSONObject().put("name", list.name).put("files", files))
+            }
+            prefs.edit().putString("playlists", all.toString()).apply()
+        }
 
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 

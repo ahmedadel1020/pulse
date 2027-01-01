@@ -194,7 +194,7 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Test the sound
+      - name: Test the sound and links
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
 
@@ -240,6 +240,7 @@ jobs:
           ffmpeg -v error $source -c:s srt -disposition:s:0 default -disposition:s:1 0 default.mkv
           ffmpeg -v error $source -c:s ass -disposition:s 0 -default_mode passthrough plain.mkv
           ffmpeg -v error $source -c:s mov_text -disposition:s 0 plain.mp4
+          ffmpeg -v error -i plain.mp4 -map 0:v -map 0:a:0 -c copy -hls_time 4 -hls_playlist_type vod stream.m3u8
 
       - name: Allow the emulator to use KVM
         run: |

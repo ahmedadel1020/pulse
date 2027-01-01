@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Intent
@@ -12,7 +13,9 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
@@ -26,6 +29,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.InputType
 import android.text.TextUtils
 import android.util.Log
 import android.util.Rational
@@ -41,6 +45,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -61,8 +67,12 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.PlayerMessage
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -77,12 +87,13 @@ private const val MUTED = 0xFF9A9AA0.toInt()
 private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, "Cyan" to 0x6EE7FF, "Green" to 0x8CF08C, "Orange" to 0xFFB057, "Gray" to 0xC8C8C8)
 private const val PICK_MEDIA = 1
 private const val PICK_SUBTITLE = 2
+private const val PICK_MORE = 3
 private const val HIDE_AFTER_MS = 3500L
 private const val CLOSE_PANEL_AFTER_MS = 5000L
 
 @OptIn(UnstableApi::class)
 class MainActivity : Activity() {
-    private enum class Panel { AUDIO, SUBTITLES, SETTINGS }
+    private enum class Panel { QUEUE, AUDIO, SUBTITLES, SETTINGS }
     private enum class Swipe { NONE, SEEK, BRIGHTNESS, VOLUME }
 
     private lateinit var store: Store
@@ -117,6 +128,10 @@ class MainActivity : Activity() {
     private var audioChosen: Int? = null
     /** Touches do nothing but offer to unlock. */
     private var locked = false
+    /** The part of the open file that repeats, once both are set. */
+    private var loopFrom: Long? = null
+    private var loopTo: Long? = null
+    private var loopEnd: PlayerMessage? = null
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (player.isPlaying && shownPanel == null) showControls(false) }
@@ -126,6 +141,9 @@ class MainActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             showTime()
+            val to = loopTo
+            // The message at the end does not come after a seek past it.
+            if (to != null && !dragging && player.isPlaying && player.currentPosition > to) loopFrom?.let { player.seekTo(it) }
             if (++ticks % 10 == 0) savePosition()
             ui.postDelayed(this, 500)
         }
@@ -142,9 +160,12 @@ class MainActivity : Activity() {
         }
         renderers = PulseRenderers(this)
         renderers.setEnableDecoderFallback(true)
-        player = ExoPlayer.Builder(this, renderers).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
+        // Many links go on from http to https.
+        val web = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+        player = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, web))).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
+        player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.addListener(events)
         renderers.sound.boost = store.boost / 100f
         preferAudioLanguage()
@@ -282,9 +303,9 @@ class MainActivity : Activity() {
     private fun pick(code: Int) {
         away = true
         prepareSmall()
-        val types = if (code == PICK_MEDIA) arrayOf("video/*", "audio/*", "application/x-matroska") else arrayOf("*/*")
+        val types = if (code != PICK_SUBTITLE) arrayOf("video/*", "audio/*", "application/x-matroska") else arrayOf("*/*")
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES, types).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, code == PICK_MEDIA), code)
+            .putExtra(Intent.EXTRA_MIME_TYPES, types).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, code != PICK_SUBTITLE), code)
     }
 
     @Deprecated("Still the simplest way without another library")
@@ -293,21 +314,22 @@ class MainActivity : Activity() {
         val clip = data.clipData
         val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
         if (uris.isEmpty()) return
-        if (request == PICK_MEDIA) {
+        if (request != PICK_SUBTITLE) {
             for (uri in uris) try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) {}
-            open(uris, play = true)
+            if (request == PICK_MORE) add(uris) else open(uris.map(::item), play = true)
         } else openSubtitle(uris[0])
     }
 
     private fun openFrom(intent: Intent?): Boolean {
         val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return false
-        open(listOf(uri), play = true)
+        open(listOf(item(uri)), play = true)
         return true
     }
 
     private fun name(uri: Uri): String {
+        if (isLink(uri.toString())) return uri.lastPathSegment?.ifEmpty { null } ?: uri.host ?: "Web link"
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0)?.let { name -> return name }
@@ -318,33 +340,61 @@ class MainActivity : Activity() {
 
     /** The same for a file however it was opened: each app that opens it here gives it another address. */
     private fun id(uri: Uri, name: String): String {
+        if (isLink(uri.toString())) return uri.toString()
         val size = try {
             contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0 } ?: 0
         } catch (_: Exception) { 0L }
         return if (size > 0) "$name|$size" else uri.toString()
     }
 
-    private fun open(uris: List<Uri>, play: Boolean) {
+    private fun item(uri: Uri): MediaItem {
+        val name = name(uri)
+        return item(uri, id(uri, name), name)
+    }
+
+    private fun item(uri: Uri, id: String, name: String) =
+        MediaItem.Builder().setUri(uri).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(name).build()).build()
+
+    /** [connect] is false for a link that should wait for the user. */
+    private fun open(items: List<MediaItem>, play: Boolean, connect: Boolean = true) {
         savePosition()
         renderers.delayMs = 0
         forgetAudio()
         forgetSubtitles()
-        val items = uris.map {
-            val name = name(it)
-            MediaItem.Builder().setUri(it).setMediaId(id(it, name)).setMediaMetadata(MediaMetadata.Builder().setTitle(name).build()).build()
-        }
+        forgetLoop()
+        // Otherwise an unconnected link would connect by itself.
+        if (!connect) player.stop()
         player.setMediaItems(items, 0, store.position(items[0].mediaId))
-        player.prepare()
+        if (connect) player.prepare()
         player.playWhenReady = play
         showFile()
+        if (shownPanel == Panel.QUEUE) fillPanel()
+    }
+
+    private fun add(uris: List<Uri>) {
+        if (player.mediaItemCount == 0) return open(uris.map(::item), play = true)
+        player.addMediaItems(uris.map(::item))
+        tell(if (uris.size == 1) "Added 1 file" else "Added ${uris.size} files")
+        if (shownPanel == Panel.QUEUE) fillPanel()
+    }
+
+    /** Whether Android still lets Pulse read it after a restart. */
+    private fun lasts(uri: Uri) = isLink(uri.toString()) || contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+
+    private fun uri(item: MediaItem?) = item?.localConfiguration?.uri ?: Uri.EMPTY
+
+    private fun askLink() = ask("Play a web link", "https://example.com/film.mp4", "", "Play") { typed ->
+        val link = cleanLink(typed)
+        if (link != null) open(listOf(item(Uri.parse(link))), play = true)
+        if (link == null) "Use an address like https://example.com/film.mp4" else null
     }
 
     /** The file from the last time waits, paused where it was left. */
     private fun restoreLast() {
         val last = store.lastUri
         val uri = Uri.parse(last)
-        if (last.isEmpty() || contentResolver.persistedUriPermissions.none { it.uri == uri && it.isReadPermission }) return showFile()
-        open(listOf(uri), play = false)
+        if (last.isEmpty() || !lasts(uri)) return showFile()
+        open(listOf(item(uri)), play = false, connect = !isLink(last))
     }
 
     private fun openSubtitle(uri: Uri) {
@@ -360,6 +410,7 @@ class MainActivity : Activity() {
         items[index] = item.buildUpon().setSubtitleConfigurations(listOf(loaded)).build()
         player.setMediaItems(items, index, at)
         player.prepare()
+        armLoop()
         tell("Subtitles: ${loaded.label}")
     }
 
@@ -434,7 +485,7 @@ class MainActivity : Activity() {
         val id = player.currentMediaItem?.mediaId ?: return
         val at = player.currentPosition
         val length = player.duration
-        if (length == C.TIME_UNSET) return
+        if (length == C.TIME_UNSET || player.isCurrentMediaItemLive) return
         store.setPosition(id, if (at < 5000 || at > length - 10_000) 0 else at)
     }
 
@@ -457,14 +508,27 @@ class MainActivity : Activity() {
             val delayed = renderers.sound.delayMs != 0L
             forgetAudio()
             forgetSubtitles()
+            forgetLoop()
             val at = item?.let { store.position(it.mediaId) } ?: 0
             // The sound keeps its delay until the next seek.
             if (at > 0 || delayed) player.seekTo(at.coerceAtLeast(1))
             showFile()
+            if (shownPanel == Panel.QUEUE) fillPanel()
         }
 
-        override fun onPlayerError(error: PlaybackException) = tell(
-            if (error.errorCode in 2000..2999) "This file cannot be opened any more" else "This phone cannot play this file")
+        override fun onPlaybackStateChanged(state: Int) {
+            val from = loopFrom
+            if (state == Player.STATE_ENDED && loopTo != null && from != null) player.seekTo(from)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val link = isLink(uri(player.currentMediaItem).toString())
+            tell(when (error.errorCode) {
+                in 2000..2999 -> if (link) "The link did not open. Check the address and your connection" else "This file cannot be opened any more"
+                in 3000..3999 -> if (link) "This link does not lead to a video or music file" else "This phone cannot play this file"
+                else -> "This phone cannot play this file"
+            })
+        }
 
         override fun onTracksChanged(tracks: Tracks) {
             val sound = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
@@ -557,6 +621,7 @@ class MainActivity : Activity() {
             homeNote.gravity = Gravity.CENTER
             addView(homeNote, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16); bottomMargin = dp(16) })
             addView(chip("Open file", true) { pick(PICK_MEDIA) }, LinearLayout.LayoutParams(dp(160), dp(44)))
+            addView(chip("Web link", false) { askLink() }, LinearLayout.LayoutParams(dp(160), dp(44)).apply { topMargin = dp(8) })
         }
         root.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
 
@@ -567,13 +632,26 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(8), dp(8), dp(20))
             addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
+            addView(icon(R.drawable.queue, "Queue") { togglePanel(Panel.QUEUE) })
             addView(icon(R.drawable.audio, "Audio") { togglePanel(Panel.AUDIO) })
             addView(icon(R.drawable.cc, "Subtitles") { togglePanel(Panel.SUBTITLES) })
             addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
         }
         controls.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
 
-        seek = SeekBar(this).apply {
+        seek = object : SeekBar(this) {
+            private val mark = Paint().apply { color = Color.WHITE }
+            /** Shows where the repeated part starts and ends. */
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val length = player.duration
+                if (length <= 0) return
+                for (at in listOfNotNull(loopFrom, loopTo)) {
+                    val x = paddingLeft + (width - paddingLeft - paddingRight) * (at.toFloat() / length)
+                    canvas.drawRect(x - dp(1), height / 2f - dp(8), x + dp(1), height / 2f + dp(8), mark)
+                }
+            }
+        }.apply {
             max = 1000
             contentDescription = "Position"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -597,9 +675,9 @@ class MainActivity : Activity() {
             addView(FrameLayout(context).apply {
                 addView(clock, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) })
                 addView(row().apply {
-                    addView(icon(R.drawable.prev, "Previous") { player.seekToPrevious(); showControls(true) })
+                    addView(icon(R.drawable.prev, "Previous") { player.seekToPrevious(); afterError(); showControls(true) })
                     addView(playButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8); marginEnd = dp(8) })
-                    addView(icon(R.drawable.next, "Next") { player.seekToNext(); showControls(true) })
+                    addView(icon(R.drawable.next, "Next") { player.seekToNext(); afterError(); showControls(true) })
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
                 addView(row().apply {
                     addView(icon(R.drawable.lock, "Lock screen") { if (player.currentMediaItem != null) lock(true) })
@@ -661,6 +739,49 @@ class MainActivity : Activity() {
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
         player.play()
+    }
+
+    /** A file that failed stops the player, also for the next one. */
+    private fun afterError() { if (player.playerError != null) player.prepare() }
+
+    // Repeating a part
+
+    /** First sets the start, then the end, and then turns it off. */
+    private fun cycleLoop() {
+        val length = player.duration
+        if (length <= 0) return tell("Play something first")
+        // At the very end, the next file would start first.
+        val at = player.currentPosition.coerceAtMost(length - 300).coerceAtLeast(0)
+        val from = loopFrom
+        if (loopTo != null) {
+            forgetLoop()
+            tell("Repeat off")
+        } else if (from != null && at >= from + 500) {
+            loopTo = at
+            armLoop()
+            tell("Repeating ${time(from)} to ${time(at)}")
+        } else {
+            loopFrom = at
+            tell("Repeat from ${time(at)}. Now go to the end")
+        }
+        seek.invalidate()
+        if (shownPanel == Panel.QUEUE) fillPanel()
+    }
+
+    private fun armLoop() {
+        loopEnd?.cancel()
+        loopEnd = null
+        val from = loopFrom ?: return
+        val to = loopTo ?: return
+        loopEnd = player.createMessage { _, _ -> if (loopFrom == from && loopTo == to && !dragging) player.seekTo(from) }
+            .setLooper(Looper.getMainLooper()).setPosition(player.currentMediaItemIndex, to).setDeleteAfterDelivery(false).send()
+    }
+
+    private fun forgetLoop() {
+        loopFrom = null
+        loopTo = null
+        armLoop()
+        seek.invalidate()
     }
 
     // Swiping over the video
@@ -799,11 +920,40 @@ class MainActivity : Activity() {
     }
 
     private fun tell(message: String) {
+        // Messages are gone again before the emulator test can read the screen.
+        if (BuildConfig.DEBUG) Log.d("PulseNotice", message)
         if (small) return
         notice.text = message
         notice.visibility = View.VISIBLE
         ui.removeCallbacks(hideNotice)
         ui.postDelayed(hideNotice, 3000)
+    }
+
+    /** Asks for one line of text. [act] returns what is wrong with it, or null when it is done. */
+    private fun ask(title: String, example: String, value: String, yes: String, act: (String) -> String?) {
+        ui.removeCallbacks(closePanel)
+        val field = EditText(this).apply {
+            hint = example
+            inputType = InputType.TYPE_CLASS_TEXT or if (value.isEmpty()) InputType.TYPE_TEXT_VARIATION_URI else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            isSingleLine = true
+            setText(value)
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
+            .setView(FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field) })
+            .setPositiveButton(yes, null).setNegativeButton("Cancel", null).create()
+        fun done() {
+            val problem = act(field.text.toString())
+            if (problem == null) dialog.dismiss() else field.error = problem
+        }
+        field.setOnEditorActionListener { _, _, _ -> done(); true }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.setOnDismissListener { showPanel(shownPanel) }
+        dialog.show()
+        // Given to the builder instead, it would close the dialog whatever was typed.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { done() }
+        field.requestFocus()
     }
 
     // The side panel
@@ -831,11 +981,80 @@ class MainActivity : Activity() {
     private fun fillPanel() {
         panelBody.removeAllViews()
         when (shownPanel) {
+            Panel.QUEUE -> fillQueue()
             Panel.AUDIO -> fillAudio()
             Panel.SUBTITLES -> fillSubtitles()
             Panel.SETTINGS -> fillSettings()
             null -> {}
         }
+    }
+
+    private fun fillQueue() {
+        heading("Queue", first = true)
+        for (i in 0 until player.mediaItemCount) {
+            choice(player.getMediaItemAt(i).mediaMetadata.title.toString(), i == player.currentMediaItemIndex) {
+                if (i != player.currentMediaItemIndex) {
+                    savePosition()
+                    player.seekToDefaultPosition(i)
+                }
+                resumePlaying()
+            }
+        }
+        if (player.mediaItemCount == 0) panelBody.addView(text("Nothing is open yet", 13f, MUTED), line(28, 0))
+        panelBody.addView(row().apply {
+            addView(chip("Add files", false) { pick(PICK_MORE) }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+            addView(chip("Web link", false) { askLink() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        }, line(40, 12))
+        if (player.duration > 0) {
+            val from = loopFrom
+            val to = loopTo
+            heading("Repeat a part")
+            panelBody.addView(text(if (from == null) "Go to its start, then tap Start here" else if (to == null) "Starts at ${time(from)}. Now go to its end"
+                else "${time(from)} to ${time(to)}", 14f, INK))
+            panelBody.addView(chip(if (from == null) "Start here" else if (to == null) "End here" else "Stop repeating", to != null) { cycleLoop() }, line(40, 8))
+        }
+        heading("Playlists")
+        for (list in store.playlists) panelBody.addView(row().apply {
+            addView(chip("${list.name} · ${if (list.files.size == 1) "1 file" else "${list.files.size} files"}", false) { playList(list) }
+                .apply { ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, dp(10), 0) }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+            addView(chip("✕", false) { dropList(list) }.apply { contentDescription = "Delete ${list.name}" }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }, line(40, 6))
+        if (player.mediaItemCount > 0) panelBody.addView(chip("Save as playlist", false) { saveList() }, line(40, 8))
+        else if (store.playlists.isEmpty()) panelBody.addView(text("Open files, then save them here as a playlist", 13f, MUTED))
+    }
+
+    private fun saveList() {
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+        val files = items.filter { lasts(uri(it)) }.map { SavedFile(uri(it).toString(), it.mediaId, it.mediaMetadata.title.toString()) }
+        if (files.isEmpty()) return tell("Android lets Pulse keep only files that you opened with its own folder button")
+        val names = store.playlists.map { it.name.lowercase() }
+        val free = generateSequence(1) { it + 1 }.map { "Playlist $it" }.first { it.lowercase() !in names }
+        ask("Save as playlist", "Name", free, "Save") { typed ->
+            val name = typed.trim().take(60)
+            if (name.isEmpty()) return@ask "Type a name"
+            val all = store.playlists.toMutableList()
+            val at = all.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+            if (at >= 0) all[at] = Playlist(name, files) else all.add(Playlist(name, files))
+            store.playlists = all
+            val left = items.size - files.size
+            tell((if (at >= 0) "Replaced the playlist $name" else "Saved the playlist $name") +
+                if (left > 0) ", without $left that Android does not let Pulse keep" else "")
+            null
+        }
+    }
+
+    private fun playList(list: Playlist) {
+        val files = list.files.filter { lasts(Uri.parse(it.uri)) }
+        if (files.isEmpty()) return tell("Android does not let Pulse open the files in ${list.name} any more")
+        open(files.map { item(Uri.parse(it.uri), it.id, it.name) }, play = true)
+    }
+
+    private fun dropList(list: Playlist) {
+        ui.removeCallbacks(closePanel)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Delete ${list.name}?")
+            .setMessage("Your files stay.").setNegativeButton("Keep", null)
+            .setPositiveButton("Delete") { _, _ -> store.playlists = store.playlists.filter { it.name != list.name } }
+            .setOnDismissListener { showPanel(shownPanel) }.show()
     }
 
     /** "English · Commentary", or "Track 2" when the file says nothing. */

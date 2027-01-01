@@ -24,7 +24,7 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. Anime4K, the equalizer, and the color sliders are only on Windows.
+For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. It also plays web links, including `.m3u8` streams. Anime4K, the equalizer, and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
@@ -39,6 +39,8 @@ When you go to another app while a video plays, it goes on in a small window. **
 | **Swipe up or down** on the left half | Screen brightness |
 | **Swipe up or down** on the right half | Volume |
 
+The list button has the queue, where you add files and web links, repeat a part of a video, and save the queue as a playlist. Playlists keep the files that you opened in Pulse itself; Android does not let Pulse open files again that came from another app.
+
 The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, and the audio delay.
 
 Subtitles in a file show by themselves, in the language you chose last or else the phone's language.
@@ -48,6 +50,8 @@ Pulse checks for updates when it starts. The first time you choose **Settings �
 ## Play something
 
 Use **Open file** or **Open folder** on the start screen, click one of your recent files there, or drop files, folders, or subtitles on the window. You can also right-click a file in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
+
+**Web link** plays a video or music file from the web. Use the address of the file itself, such as `https://example.com/film.mp4`, not of the page that shows it. Streams that end in `.m3u8` play only on Android.
 
 Pulse opens these file types; what plays also depends on the codecs installed in Windows:
 
@@ -73,6 +77,8 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Small Player** — The button beside fullscreen keeps the video in front of other apps. Drag it, or resize it at its edges. Point at it for its buttons; double-click to go back.
 - **Picture Colors** — Set brightness, contrast, and saturation in **Picture**. They do not work on HDR video.
 - **Sound Panel** — Choose the audio track, make quiet movies up to twice as loud, and play sound earlier or later when it does not match the picture, by up to 5 seconds. Other files start in the language you chose last when they have it. The delay applies to the current file only.
+- **Repeat a Part** — Press `L` where a part starts and again where it ends, and it repeats until you press `L` once more. **Queue** has a button for it too, and white marks on the seek bar show the part.
+- **Playlists** — **Queue → Playlists** saves the queue under a name and plays it again later. Deleting a playlist leaves your files alone.
 - **Equalizer** — In **Sound**, raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, position, color, and background. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
@@ -103,6 +109,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | `I` | Small player, and back |
 | `C` | Picture size: Fit, Fill, Stretch |
 | `P` | Save the picture |
+| `L` | Repeat a part: set its start, then its end, then stop |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
 | `[` / `]` | Slower / Faster (`0.25x–4x`) |
