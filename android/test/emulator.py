@@ -848,6 +848,7 @@ def main_screen():
     check(f"Back pauses and shows the list ({session()})", session() != "PLAYING" and 'content-desc="Continue plain.mkv"' in xml and 'text="pulse-test.mkv"' in xml)
     shell("input swipe 200 900 800 900 800")
     time.sleep(1)
+    check("swiping sideways over the list opens nothing", 'content-desc="Continue plain.mkv"' in screen())
     continue_last()
     pause()
     # It cannot have played for longer than this took, which depends on the speed of the emulator.
@@ -965,7 +966,7 @@ def search_and_equalizer():
 for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, online_subtitles):
     try:
         part()
-    except (SystemExit, IndexError, AttributeError) as e:
+    except (SystemExit, IndexError, AttributeError, TypeError) as e:
         check(f"{part.__name__} ({e})", False)
         start_again()
 

@@ -1075,7 +1075,7 @@ class MainActivity : Activity() {
             addView(clear)
         }
         adapter = VideoAdapter(this, ::time)
-        grid = GridView(this).apply {
+        grid = VideoGrid(this).apply {
             numColumns = GridView.AUTO_FIT
             columnWidth = dp(140)
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
