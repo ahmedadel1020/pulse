@@ -38,6 +38,20 @@ class Store(context: Context) {
     var subtitleLanguage: String
         get() = prefs.getString("subtitle_language", "")!!
         set(v) = prefs.edit().putString("subtitle_language", v).apply()
+    /** Names from LANGUAGES, the one to show first in front. */
+    var subtitleLanguages: List<String>
+        get() = prefs.getString("subtitle_languages", "")!!.split(',').filter { it in LANGUAGES }
+        set(v) = prefs.edit().putString("subtitle_languages", v.joinToString(",")).apply()
+    /** Search as soon as a video opens that has no subtitles in the first language. */
+    var onlineAuto: Boolean
+        get() = prefs.getBoolean("online_auto", true)
+        set(v) = prefs.edit().putBoolean("online_auto", v).apply()
+    var subtitleAddons: List<SubtitleAddon>
+        get() = try {
+            val all = JSONArray(prefs.getString("subtitle_addons", "[]")!!)
+            (0 until all.length()).map { all.getJSONObject(it) }.map { SubtitleAddon(it.getString("name"), it.getString("url")) }
+        } catch (_: JSONException) { emptyList() }
+        set(v) = prefs.edit().putString("subtitle_addons", JSONArray(v.map { JSONObject().put("name", it.name).put("url", it.url) }).toString()).apply()
     /** Of the audio track chosen last. Other files start with this language when they have it. */
     var audioLanguage: String
         get() = prefs.getString("audio_language", "")!!

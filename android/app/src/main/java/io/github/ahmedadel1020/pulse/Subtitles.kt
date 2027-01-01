@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,6 +15,9 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.text.subrip.SubripParser
+import androidx.media3.extractor.text.webvtt.WebvttParser
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -61,6 +65,23 @@ fun loadSubtitle(context: Context, uri: Uri, name: String): MediaItem.SubtitleCo
 }
 
 const val LOADED = "loaded"
+
+/** The lines of a downloaded .srt or .vtt file, in microseconds. Null when there are none. */
+@OptIn(UnstableApi::class)
+fun readCues(bytes: ByteArray): CueTimeline<Cue>? = try {
+    val text = decode(bytes)
+    val plain = text.toByteArray()
+    val parser = if (text.startsWith("WEBVTT")) WebvttParser() else SubripParser()
+    val lines = CueTimeline<Cue>()
+    var any = false
+    parser.parse(plain, 0, plain.size, SubtitleParser.OutputOptions.allCues()) {
+        if (it.cues.isNotEmpty() && it.startTimeUs != C.TIME_UNSET) {
+            any = true
+            lines.add(it.cues, it.startTimeUs, it.endTimeUs.takeIf { end -> end != C.TIME_UNSET }, alone = false)
+        }
+    }
+    lines.takeIf { any }
+} catch (_: RuntimeException) { null }
 
 private fun decode(bytes: ByteArray): String {
     if (bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, Charsets.UTF_16)

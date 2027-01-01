@@ -34,6 +34,16 @@ test "a file without a title takes that of its folder" {
     assert guessed("D:\\Shows\\Dark\\Season 2\\S02E03.mkv") == "Dark|0|2|3"
 }
 
+test "common folders are not titles" {
+    assert guessed("C:\\Users\\Someone\\Downloads\\S01E11.mkv") == "|0|1|11"
+    assert guessed("D:\\S01E11.mkv") == "|0|1|11"
+}
+
+test "only released videos are searched for by themselves" {
+    assert is_released("Silo.S01E03.mkv", 0) && is_released("Dune.2021.1080p.mkv", 0) && is_released("Your Name.mp4", 6400000)
+    assert !is_released("Birthday 2023.mp4", 90000) && !is_released("VID_20240101_120000.mp4", 600000)
+}
+
 test "links are read without their site" {
     assert guessed("https://example.com/films/Dune.2021.1080p.mp4?key=1") == "Dune|2021|0|0"
 }

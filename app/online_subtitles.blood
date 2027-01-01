@@ -41,6 +41,11 @@ priv fn search_by_itself(mut s: PlayerState) -> bool needs { KinetoWinSys, std.s
     if path.is_empty() || s.online.path == path { return false }
     let .Some(track) = current_track(s) else { return false }
     if track.path != path { return false }
+    if !is_released(path, s.duration_ms) {
+        // The length may not be known yet.
+        if s.duration_ms > 0 { s.online.path = path.clone() }
+        return false
+    }
     s.online.path = path.clone()
     // The user put a subtitle file next to the video for a reason.
     for t in s.subtitle_tracks { if t.source is .File(_) { return false } }

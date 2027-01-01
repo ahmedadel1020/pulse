@@ -29,6 +29,8 @@ pub fn guess_title(path: str) -> TitleGuess {
     // "S01E02.mkv" in a folder with the name of the show, or in "Season 1" below that.
     let up: u64 = 2
     while up <= 3 && up < parts.len() {
+        // What lies above is no title either, and may be the name of the user.
+        if is_common_folder(parts[parts.len() - up]) { break }
         let folder = read_name(parts[parts.len() - up])
         if guess.season == 0 { guess.season = folder.season }
         if !folder.title.is_empty() {
@@ -40,6 +42,25 @@ pub fn guess_title(path: str) -> TitleGuess {
     }
     if guess.episode > 0 && guess.season == 0 { guess.season = 1 }
     guess
+}
+
+const COMMON_FOLDERS: Vec<str> = [
+    "download", "downloads", "movie", "movies", "film", "films", "video", "videos", "desktop", "documents", "pictures", "music", "media"
+    "dcim", "camera", "tv", "tv shows", "shows", "series", "anime", "new folder", "onedrive", "users"
+]
+
+priv fn is_common_folder(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    for known in COMMON_FOLDERS { if known == lower { return true } }
+    // A drive.
+    lower.ends_with(":")
+}
+
+/// Whether the file is a film or an episode and not a video of the user's own, whose name is nobody's business.
+pub fn is_released(path: str, duration_ms: u64) -> bool {
+    if guess_title(path).episode > 0 || duration_ms >= 2400000 { return true }
+    for w in name_words(strip_extension(file_title(path))) { if is_release_word(std.text.ascii_lower_str(w)) { return true } }
+    false
 }
 
 /// The same for a name without folders. The title is empty when the name starts with the episode.

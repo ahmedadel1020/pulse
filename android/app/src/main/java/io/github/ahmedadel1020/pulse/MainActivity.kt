@@ -28,6 +28,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -68,6 +69,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -151,6 +153,25 @@ class MainActivity : Activity() {
     private var wasSmall = false
     /** Subtitles were chosen for the open file, by the user or by [chooseSubtitles]. */
     private var subtitlesChosen = false
+    private val online: OnlineSearch by lazy {
+        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() }, ::tell, ::showOnline)
+    }
+    /** Subtitles from the internet that show instead of those in the file. */
+    private var onlineShown: OnlineSubtitle? = null
+    private var onlineDrawn: List<Cue>? = null
+    /** Draws them over the video without opening the file again. */
+    private val drawOnline = object : Runnable {
+        override fun run() {
+            val lines = onlineShown?.lines ?: return
+            val now = lines.at((player.currentPosition - renderers.delayMs) * 1000)
+            if (now != onlineDrawn) {
+                onlineDrawn = now
+                video.subtitleView?.setCues(now)
+                logCues(now)
+            }
+            ui.postDelayed(this, 50)
+        }
+    }
     /** The place of the audio track that the user chose for the open file. */
     private var audioChosen: Int? = null
     /** Touches do nothing but offer to unlock. */
@@ -182,6 +203,7 @@ class MainActivity : Activity() {
             // The message at the end does not come after a seek past it.
             if (to != null && !dragging && player.isPlaying && player.currentPosition > to) loopFrom?.let(::loopBack)
             if (++ticks % 10 == 0) savePosition()
+            searchByItself()
             ui.postDelayed(this, 500)
         }
     }
@@ -233,6 +255,8 @@ class MainActivity : Activity() {
         notice.visibility = View.GONE
         ui.removeCallbacks(tick)
         ui.post(tick)
+        ui.removeCallbacks(drawOnline)
+        ui.post(drawOnline)
         showControls(true)
         if (shownPanel != null) showPanel(shownPanel)
         if (atHome) readVideos()
@@ -500,6 +524,8 @@ class MainActivity : Activity() {
 
     private fun forgetSubtitles() {
         subtitlesChosen = false
+        online.forget()
+        hideOnline()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !store.subtitles).build()
     }
@@ -515,19 +541,22 @@ class MainActivity : Activity() {
         if (!store.subtitles) return
         val usable = all.flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
         if (usable.isEmpty()) return tell("This phone cannot show the subtitles in this file")
+        val preferred = store.subtitleLanguages
         fun language(tag: String?) = tag?.let { Locale.forLanguageTag(it).language }.orEmpty()
         val wanted = listOf(language(store.subtitleLanguage), Locale.getDefault().language)
         val (group, index) = usable.minByOrNull { (group, i) ->
             val format = group.getTrackFormat(i)
             val spoken = wanted.indexOf(language(format.language))
+            val place = preferred.indexOf(knownLanguage(format.language))
             val flags = format.selectionFlags
             when {
                 isLoaded(format) -> 0
                 // Only for signs and foreign speech, so it looks as if nothing works.
-                flags and C.SELECTION_FLAG_FORCED != 0 -> 9
-                language(format.language).isNotEmpty() && spoken >= 0 -> 1 + spoken
-                flags and C.SELECTION_FLAG_DEFAULT != 0 -> 3
-                else -> 4
+                flags and C.SELECTION_FLAG_FORCED != 0 -> 900
+                place >= 0 -> 1 + place
+                language(format.language).isNotEmpty() && spoken >= 0 -> 100 + spoken
+                flags and C.SELECTION_FLAG_DEFAULT != 0 -> 200
+                else -> 300
             }
         }!!
         showSubtitles(group, index)
@@ -536,6 +565,73 @@ class MainActivity : Activity() {
     private fun showSubtitles(group: Tracks.Group, index: Int) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+    }
+
+    /** The place among the preferred languages of the best one that the file itself has, or their number. */
+    private fun ownPlace(): Int {
+        val preferred = store.subtitleLanguages
+        return player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group.getTrackFormat(it) } }
+            .filter { it.selectionFlags and C.SELECTION_FLAG_FORCED == 0 }
+            .map { preferred.indexOf(knownLanguage(it.language)) }.filter { it >= 0 }.minOrNull() ?: preferred.size
+    }
+
+    /** The folders of a file, the nearest first, as far as Android tells. */
+    private fun folders(uri: Uri): List<String> = try {
+        val path = when {
+            uri.authority == MediaStore.AUTHORITY && Build.VERSION.SDK_INT >= 29 ->
+                contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            uri.authority == "com.android.externalstorage.documents" -> DocumentsContract.getDocumentId(uri).substringAfter(':').substringBeforeLast('/', "")
+            else -> null
+        }
+        path.orEmpty().split('/').filter { it.isNotEmpty() }.reversed()
+    } catch (_: Exception) { emptyList() }
+
+    private fun title(item: MediaItem) = item.mediaMetadata.title.toString()
+
+    private fun guess(item: MediaItem) = guessTitle(title(item), folders(uri(item)))
+
+    /** Looks for subtitles for a video that has just opened, when it has none in the language preferred most. */
+    private fun searchByItself() {
+        val item = player.currentMediaItem ?: return
+        if (atHome || !store.onlineAuto || !store.subtitles || store.subtitleLanguages.isEmpty() || online.file == item.mediaId) return
+        if (!hasVideo() || player.duration <= 0 || item.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) return
+        online.file = item.mediaId
+        val place = ownPlace()
+        if (place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
+    }
+
+    private fun findOnline(guess: TitleGuess? = null) {
+        val item = player.currentMediaItem ?: return tell("Open a video first")
+        if (store.subtitleLanguages.isEmpty()) return chooseLanguages()
+        // A typed title is for what the file itself does not have.
+        val before = if (guess == null) ownPlace() else store.subtitleLanguages.size
+        if (onlineShown != null || !store.subtitles) {
+            // Those in the file show again, in case that nothing better is found.
+            store.subtitles = true
+            forgetSubtitles()
+            chooseSubtitles(player.currentTracks)
+        }
+        online.search(item.mediaId, title(item), guess ?: guess(item), before, byItself = false)
+    }
+
+    private fun showOnline(subtitle: OnlineSubtitle) {
+        store.subtitles = true
+        subtitlesChosen = true
+        onlineShown = subtitle
+        onlineDrawn = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        ui.removeCallbacks(drawOnline)
+        ui.post(drawOnline)
+        if (shownPanel == Panel.SUBTITLES) fillPanel()
+        tell("${subtitle.language} subtitles found online")
+    }
+
+    private fun hideOnline() {
+        if (onlineShown == null) return
+        onlineShown = null
+        ui.removeCallbacks(drawOnline)
+        video.subtitleView?.setCues(emptyList())
     }
 
     // The player puts the number of the source before the name given in loadSubtitle.
@@ -612,12 +708,18 @@ class MainActivity : Activity() {
         }
 
         override fun onCues(cues: CueGroup) {
-            // For the emulator test, which cannot read text in the picture.
-            if (!BuildConfig.DEBUG) return
-            val lines = cues.cues.joinToString("|") { it.text ?: "picture" }
-            Log.d("PulseCue", lines)
-            Log.d("PulseCueAt", "${player.currentPosition} $lines")
+            // These have just replaced what was drawn.
+            onlineDrawn = null
+            if (onlineShown == null) logCues(cues.cues)
         }
+    }
+
+    /** For the emulator test, which cannot read text in the picture. */
+    private fun logCues(cues: List<Cue>) {
+        if (!BuildConfig.DEBUG) return
+        val lines = cues.joinToString("|") { it.text ?: "picture" }
+        Log.d("PulseCue", lines)
+        Log.d("PulseCueAt", "${player.currentPosition} $lines")
     }
 
     // The screen
@@ -1339,24 +1441,99 @@ class MainActivity : Activity() {
         fillPanel()
     }
 
+    private fun fillOnline() {
+        heading("Online")
+        val languages = store.subtitleLanguages
+        choice(if (languages.isEmpty()) "Choose your languages" else languages.joinToString(", "), false) { chooseLanguages() }
+        val match = online.matches.getOrNull(online.matchAt)
+        if (online.guess.title.isNotEmpty()) {
+            val title = if (match == null) online.guess else online.guess.copy(title = match.name, year = match.year.take(4).toIntOrNull() ?: 0)
+            panelBody.addView(text(title.toString(), 14f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, line(22, 10))
+        }
+        for (subtitle in online.found) if (!subtitle.failed) {
+            choice("${subtitle.language} · ${shortRelease(subtitle.label, match?.name.orEmpty())}", subtitle === onlineShown) { online.pick(subtitle) }
+        }
+        val words = online.busy.ifEmpty { online.note }
+        if (words.isNotEmpty()) panelBody.addView(text(words, 13f, MUTED), line(24, 8))
+        // Films of the same name.
+        if (online.busy.isEmpty() && online.found.isEmpty() && online.matches.size > 1) online.matches.forEachIndexed { i, other ->
+            if (i != online.matchAt) choice("${other.name} (${other.year})", false) { online.pickTitle(i) }
+        }
+        if (player.currentMediaItem != null && online.busy.isEmpty()) {
+            panelBody.addView(row().apply {
+                addView(chip(if (online.found.isEmpty()) "Find subtitles" else "Search again", false) { findOnline() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+                addView(chip("Wrong title?", false) { askTitle() }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            }, line(40, 8))
+        }
+        choice(if (store.onlineAuto) "Search when a video opens: on" else "Search when a video opens: off", false) {
+            store.onlineAuto = !store.onlineAuto
+            fillPanel()
+        }
+        for (addon in store.subtitleAddons) panelBody.addView(row().apply {
+            addView(text(addon.name, 14f, INK).apply { gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(chip("✕", false) { store.subtitleAddons = store.subtitleAddons.filter { it.name != addon.name }; fillPanel() }
+                .apply { contentDescription = "Remove ${addon.name}" }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }, line(40, 6))
+        choice("Add SubSource, SubDL, or another", false) { askAddon() }
+        panelBody.addView(text("Sends only the title, and not for your own short videos", 12f, MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+    }
+
+    private fun chooseLanguages() {
+        ui.removeCallbacks(closePanel)
+        val before = store.subtitleLanguages
+        val chosen = before.toMutableList()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Your languages, the preferred one first")
+            .setMultiChoiceItems(LANGUAGES.toTypedArray(), BooleanArray(LANGUAGES.size) { LANGUAGES[it] in chosen }) { _, i, on ->
+                if (on) chosen += LANGUAGES[i] else chosen -= LANGUAGES[i]
+                store.subtitleLanguages = chosen
+            }
+            .setPositiveButton("Done", null)
+            .setOnDismissListener {
+                // Searches again with the new choice, unless something from the last one is in use.
+                if (chosen != before && onlineShown == null) online.forget()
+                showPanel(shownPanel)
+            }.show()
+    }
+
+    private fun askTitle() {
+        val item = player.currentMediaItem ?: return
+        val old = guess(item)
+        ask("Find subtitles for", "Silo S1E3", online.guess.title.ifEmpty { old.title }.ifEmpty { " " }, "Find") { typed ->
+            val guess = guessTitle(typed.trim())
+            if (guess.title.isEmpty()) return@ask "Type the title"
+            // The episode stays when only the name was typed.
+            findOnline(if (guess.episode == 0) guess.copy(season = old.season, episode = old.episode) else guess)
+            null
+        }
+    }
+
+    private fun askAddon() = ask("Add a Stremio add-on", "https://…/manifest.json", "", "Add") { typed ->
+        val url = cleanAddon(typed)
+        if (url != null) online.addAddon(url)
+        if (url == null) "Use the link that ends in manifest.json" else null
+    }
+
     private fun fillSubtitles() {
         heading("Subtitles", first = true)
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-        val off = groups.none { it.isSelected }
+        val off = groups.none { it.isSelected } && onlineShown == null
         choice("Off", off) {
             store.subtitles = false
+            hideOnline()
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         }
         for (group in groups) for (i in 0 until group.length) if (group.isTrackSupported(i)) {
             val format = group.getTrackFormat(i)
             choice(trackName(format, groups.indexOf(group)), group.isTrackSelected(i)) {
                 store.subtitles = true
+                hideOnline()
                 if (!isLoaded(format)) format.language?.let { store.subtitleLanguage = it }
                 showSubtitles(group, i)
             }
         }
         if (groups.isEmpty() && player.currentMediaItem != null) panelBody.addView(text("This file has no subtitles of its own", 13f, MUTED), line(28, 8))
         if (player.currentMediaItem != null) panelBody.addView(chip("Load subtitle file", false) { pick(PICK_SUBTITLE) }, line(40, 8))
+        fillOnline()
         fun label() = "Delay: ${String.format(Locale.ROOT, "%+.1f", renderers.delayMs / 1000f)} s"
         heading(label())
         val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView

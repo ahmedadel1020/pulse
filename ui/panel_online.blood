@@ -25,7 +25,7 @@ priv fn online_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
             }
         }
         chip_button(mut v, "onl_add", "Add SubSource, SubDL, or another add-on…", false, s.accent, inner, Msg.AskAddon)
-        hint(mut v, "onl_privacy", "Sends only the title to these services.")
+        hint(mut v, "onl_privacy", "Sends only the title, and not for your own short videos.")
     }
 }
 

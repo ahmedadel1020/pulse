@@ -18,7 +18,7 @@ A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your vi
 
 ### Updates
 
-Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent.
+Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent with that.
 
 Turn this off with **Settings → Automatic: off**; **Check for updates** still works. The portable zip only tells you about new versions. Versions before 0.5.0 cannot update themselves, so install 0.5.0 by hand.
 
@@ -45,7 +45,7 @@ The list button has the queue, where you add files and web links, repeat a part 
 
 The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, and the audio delay.
 
-Subtitles in a file show by themselves, in the language you chose last or else the phone's language.
+Subtitles in a file show by themselves, in your languages for online subtitles, the one you chose last, or else the phone's language. Pulse finds others on the internet; see [Online subtitles](#online-subtitles).
 
 Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
@@ -60,6 +60,15 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Video:** `.mp4` `.mkv` `.avi` `.wmv` `.mov` `.webm`
 - **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
 - **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4. Picture-based subtitles (PGS, VobSub) are not supported.
+
+## Online subtitles
+
+Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. This works on Windows and Android.
+
+- **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
+- **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
+- **SubSource, SubDL, and others:** set up their Stremio add-on on its own page, copy the link that ends in `manifest.json`, and paste it under **Add SubSource, SubDL, or another add-on**. The link may hold your personal key, so Pulse keeps it only on your device.
+- **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent. Turn off **Search when a video opens** to search only when you press the button.
 
 ## Features
 

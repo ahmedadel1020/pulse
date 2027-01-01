@@ -84,6 +84,7 @@ def version():
 apk = open(new, "rb").read()
 apk_name = f"pulse-v{NEW_VERSION}-android.apk"
 asked = []  # The files that were asked for as web links.
+subtitle_service = []  # What was asked about subtitles.
 sums = {"text": f"{'0' * 64}  {apk_name}\n"}  # Wrong at first: it must be refused.
 
 
@@ -109,7 +110,30 @@ class Releases(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass  # The player has enough.
 
+    def subtitles(self):
+        """Answers like the title and subtitle services, with French and, from an add-on, Spanish lines."""
+        subtitle_service.append(self.path)
+        here = "http://10.0.2.2:8123/releases/"
+        def lines(word):
+            return "".join(f"{i + 1}\n00:00:{i * 2:02},000 --> 00:00:{i * 2 + 1:02},900\n{word} {i + 1}\n\n" for i in range(25))
+        body = {
+            "/releases/titles/catalog/series/top/search=Silo.json": '{"metas":[{"id":"tt1","name":"Silo","releaseInfo":"2023-"}]}',
+            "/releases/subs/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"1","lang":"fre","url":"%ssubs/broken","subtitleFileName":"Silo.S01E03.WEB.1080p.srt"},'
+                '{"id":"2","lang":"fre","url":"%ssubs/fr","subtitleFileName":"Silo.S01E03.BluRay.srt"}]}' % (here, here),
+            "/releases/subs/broken": "<html>",
+            "/releases/subs/fr": lines("Ligne en ligne"),
+            "/releases/addon/manifest.json": '{"name":"Test add-on","resources":["subtitles"]}',
+            "/releases/addon/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"3","lang":"spa","url":"%saddon/es"}]}' % here,
+            "/releases/addon/es": lines("Del complemento"),
+        }.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len((body or "").encode())))
+        self.end_headers()
+        self.wfile.write((body or "").encode())
+
     def do_GET(self):
+        if self.path.startswith(("/releases/titles/", "/releases/subs/", "/releases/addon/")):
+            return self.subtitles()
         if self.path.startswith("/web/"):
             return self.web_file(self.path[5:].split("?")[0])
         release = f"/releases/download/v{NEW_VERSION}/"
@@ -680,6 +704,68 @@ def subtitle_delay():
     time.sleep(7)
 
 
+def online_subtitles():
+    adb("push", f"{files}/plain.mkv", "/sdcard/Movies/Silo.S01E03.1080p.WEB.mkv")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    time.sleep(2)
+    global rows
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+    silo = open_video("Silo.S01E03.1080p.WEB.mkv")
+    shell(silo)
+    time.sleep(5)
+    check(f"nothing is asked before languages are chosen ({subtitle_service})", not subtitle_service)
+    pause()
+    from_panel("Subtitles", "Choose your languages")
+    shot("23-languages")
+    tap("French")
+    tap("DONE")
+    time.sleep(4)
+    shot("23-online")
+    check(f"subtitles are found at once ({subtitle_service}, {logged('PulseNotice')[-2:]})", "French subtitles found online" in logged("PulseNotice"))
+    check("a broken download is skipped", any(p.endswith("/broken") for p in subtitle_service) and any(p.endswith("/fr") for p in subtitle_service))
+    time.sleep(6)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(6)
+    check(f"they show over the video ({lines_shown()[-3:]})", any("Ligne en ligne" in l for l in lines_shown()) and not any("English line" in l for l in lines_shown()))
+    check(f"without opening the file again ({logged('PulseJump')}, {session()})", not logged("PulseJump") and session() == "PLAYING")
+    pause()
+    shot("23-french")
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + find("English", screen()))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(5)
+    check(f"the file's own can be chosen again ({lines_shown()[-3:]})", any("English line" in l for l in lines_shown()) and not any("Ligne" in l for l in lines_shown()))
+    pause()
+
+    # An add-on, and its language first.
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input swipe 800 1600 800 900 300; sleep 0.5")
+    shell("input tap " + find("Add SubSource, SubDL, or another", screen()))
+    time.sleep(1)
+    type_line("http://10.0.2.2:8123/releases/addon/manifest.json")
+    time.sleep(3)
+    check(f"an add-on is added ({logged('PulseNotice')[-2:]})", "Added Test add-on" in logged("PulseNotice"))
+    time.sleep(6)
+    from_panel("Subtitles", "French")
+    tap("Spanish")
+    tap("French")
+    tap("DONE")
+    time.sleep(8)
+    shell("logcat -c")
+    shell(silo)
+    time.sleep(8)
+    shot("23-add-on")
+    check(f"the add-on's subtitles show by themselves ({logged('PulseNotice')}, {lines_shown()[-2:]})", any("Del complemento" in l for l in lines_shown()))
+    subtitle_service.clear()
+    shell(open_video("plain.mkv"))
+    time.sleep(6)
+    check(f"nothing is asked for other videos ({subtitle_service})", not subtitle_service)
+    pause()
+
+
 def the_end():
     shell(OPEN)
     time.sleep(4)
@@ -757,7 +843,7 @@ def main_screen():
     check("then the videos are there", 'text="plain.mkv"' in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen):
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, online_subtitles):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:
