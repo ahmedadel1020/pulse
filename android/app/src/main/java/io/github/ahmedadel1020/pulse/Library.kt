@@ -17,16 +17,20 @@ import android.text.TextUtils
 import android.util.LruCache
 import android.util.Size
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /** A video that Android knows of. [id] is as in MainActivity.id, so that it continues where it was left. [path] is that of its folder. */
 class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String, val path: String) {
@@ -84,6 +88,36 @@ object Library {
         if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(video.uri, Size(384, 216), null)
         else @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(context.contentResolver, video.number, MediaStore.Video.Thumbnails.MINI_KIND, null)
     } catch (_: Exception) { null }
+}
+
+/** Android's grid takes a swipe to the side for a tap, which would open the video under the finger. */
+class VideoGrid(context: Context) : GridView(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var x = 0f
+    private var y = 0f
+    private var decided = false
+    private var sideways = false
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            x = e.x
+            y = e.y
+            decided = false
+            sideways = false
+        } else if (sideways) {
+            return true
+        } else if (e.actionMasked == MotionEvent.ACTION_MOVE && !decided) {
+            decided = abs(e.y - y) > slop || abs(e.x - x) > slop
+            sideways = decided && abs(e.x - x) > abs(e.y - y)
+            if (sideways) {
+                val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                super.onTouchEvent(cancel)
+                cancel.recycle()
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
 }
 
 /** One place in the grid. [picture] has a name in [pictureKey] and takes a moment to read. [seen] is how much was watched, up to 1. */
