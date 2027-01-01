@@ -734,13 +734,23 @@ class MainActivity : Activity() {
         }
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            /** The tap has already jumped, so it does not show or hide the controls. */
+            private var jumped = false
             override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                jumped = side(e.x) != 0 && side(e.x) == jumpSide && SystemClock.uptimeMillis() < jumpUntil
+                if (jumped) jump(jumpSide)
+                return true
+            }
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (jumped) return true
                 if (shownPanel != null) showPanel(null) else showControls(controls.visibility != View.VISIBLE)
                 return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (player.currentMediaItem == null) return true
+                val side = side(e.x)
+                if (side != 0 && player.duration > 0) { jump(side); return true }
                 if (runs()) { player.pause(); tell("Paused") } else { resumePlaying(); tell("Playing") }
                 return true
             }
@@ -1166,6 +1176,27 @@ class MainActivity : Activity() {
         player.setSeekParameters(SeekParameters.EXACT)
         player.seekTo(swipeTo)
         showControls(true)
+    }
+
+    private var jumpSide = 0
+    private var jumpSeconds = 0
+    private var jumpUntil = 0L
+
+    /** -1 for the left third of the screen, 1 for the right one, and 0 between them. */
+    private fun side(x: Float) = if (x < root.width / 3f) -1 else if (x > root.width * 2 / 3f) 1 else 0
+
+    /** Jumps 5 seconds back or forward. Until [jumpUntil], each further tap on the same side does it once more. */
+    private fun jump(side: Int) {
+        val now = SystemClock.uptimeMillis()
+        jumpSeconds = if (side == jumpSide && now < jumpUntil) jumpSeconds + 5 else 5
+        jumpSide = side
+        jumpUntil = now + 800
+        val at = player.currentPosition
+        // Not into the next file: the end still plays.
+        val to = if (side < 0) (at - 5000).coerceAtLeast(0) else minOf(at + 5000, maxOf(at, player.duration - 2000))
+        player.seekTo(to)
+        showTime()
+        tell("${if (side < 0) "−" else "+"}$jumpSeconds s   ${time(to)}")
     }
 
     private val audio get() = getSystemService(AUDIO_SERVICE) as AudioManager

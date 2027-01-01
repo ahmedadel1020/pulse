@@ -277,7 +277,27 @@ time.sleep(1.5)
 shell("input tap 540 900; input tap 540 900")
 time.sleep(1)
 xml = screen()
-expect("double taps play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+expect("double taps in the middle play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+
+
+def session():
+    """Whether Android thinks that Pulse plays, such as PLAYING or PAUSED."""
+    found = re.search(re.escape(PKG) + r"/.*?state=PlaybackState \{state=(\w+)", shell("dumpsys media_session"), re.S)
+    return found and found.group(1)
+
+
+# Double taps on the sides jump, and each further tap once more.
+def taps(x, count):
+    shell("; ".join([f"input tap {x} 900"] * count))
+    time.sleep(1.5)
+    return seconds()
+
+
+was = seconds()
+at = [taps(x, count) - was for x, count in ((930, 2), (150, 2), (930, 3), (150, 4), (930, 2))]
+shot("8-jumped")
+expect(f"double taps on the sides jump 5 seconds ({at})", at == [5, 0, 10, -5, 0])
+expect("they do not start the video", session() == "PAUSED")
 
 # Swiping up and down: brightness on the left, volume on the right.
 def volume():
@@ -400,12 +420,6 @@ def pixels():
 def is_black(x, y):
     w, raw = pixels()
     return max(raw[(y * w + x) * 4:][:3]) < 12
-
-
-def session():
-    """Whether Android thinks that Pulse plays, such as PLAYING or PAUSED."""
-    found = re.search(re.escape(PKG) + r"/.*?state=PlaybackState \{state=(\w+)", shell("dumpsys media_session"), re.S)
-    return found and found.group(1)
 
 
 def pinned():

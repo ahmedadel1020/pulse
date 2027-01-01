@@ -34,7 +34,8 @@ When you go to another app while a video plays, it goes on in a small window. **
 | Gesture on the picture | Effect |
 | --- | --- |
 | **Tap** | Show or hide the controls |
-| **Double-tap** | Play / Pause |
+| **Double-tap** in the middle | Play / Pause |
+| **Double-tap** on the left or right side | 5 seconds back or forward, and 5 more for each further tap |
 | **Swipe left or right**, also after holding | Seek back or forward |
 | **Swipe up or down** on the left half | Screen brightness |
 | **Swipe up or down** on the right half | Volume |
