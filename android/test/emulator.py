@@ -77,8 +77,10 @@ def pause():
     """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
     for attempt in range(5):
         if attempt:
-            time.sleep(4)  # Until the controls are hidden again, so that the first tap shows them.
-        shell("input tap 300 900; sleep 0.7; input tap " + play)
+            # Those taps hid the controls. Waiting for them again could take longer than the rest of the video.
+            shell("cmd media_session dispatch pause")
+        else:
+            shell("input tap 300 900; sleep 0.7; input tap " + play)
         time.sleep(1)
         xml = screen()
         if 'content-desc="Play"' in xml:
@@ -894,6 +896,8 @@ def online_subtitles():
     time.sleep(4)
     shell(OPEN)
     time.sleep(4)
+    # Otherwise it ends before the next steps, and Pulse closes.
+    shell("cmd media_session dispatch pause")
     shot("23-copied")
     check(f"coming back with the copied link connects ({logged('PulseNotice')[-2:]})", connected())
     time.sleep(6)
