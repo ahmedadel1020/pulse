@@ -1,0 +1,43 @@
+/// Repeating a part.
+namespace kineto
+
+test "a part has a start and a later end, and the third press ends it" {
+    let s = initial_state()
+    cycle_loop(mut s)
+    assert s.loop_from.is_none()
+    s.track_open = true
+    s.duration_ms = 60000
+    s.position_ms = 20000
+    cycle_loop(mut s)
+    // Going back first moves the start.
+    s.position_ms = 5000
+    cycle_loop(mut s)
+    assert s.loop_from == .Some(5000) && s.loop_to.is_none()
+    assert loop_back_at(s).is_none()
+    s.position_ms = 9000
+    cycle_loop(mut s)
+    assert loop_line(s) == "00:05 to 00:09"
+    assert loop_back_at(s) == .Some(5000)
+    s.position_ms = 8960
+    s.status = .Playing
+    assert loop_back_at(s).is_none()
+    assert loop_wait_ms(s, 100) == 40
+    s.speed = 2.0
+    assert loop_wait_ms(s, 100) == 20
+    cycle_loop(mut s)
+    assert s.loop_from.is_none() && s.loop_to.is_none() && loop_wait_ms(s, 100) == 100
+}
+
+test "another file plays without the repeated part" {
+    provide { MediaEngine.Memory } {
+        let s = demo_state()
+        apply_msg(mut s, Msg.TogglePlay)
+        s.position_ms = 1000
+        apply_msg(mut s, Msg.CycleLoop)
+        s.position_ms = 3000
+        apply_msg(mut s, Msg.CycleLoop)
+        assert s.loop_to == .Some(3000)
+        apply_msg(mut s, Msg.NextTrack)
+        assert s.loop_from.is_none() && s.loop_to.is_none()
+    }
+}

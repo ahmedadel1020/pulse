@@ -16,7 +16,7 @@ pub struct Track {
 }
 
 pub fn classify_media(path: str) -> MediaKind {
-    let lower = std.text.ascii_lower_str(path)
+    let lower = std.text.ascii_lower_str(link_path(path))
     if lower.ends_with(".flac") ||
         lower.ends_with(".mp3") ||
         lower.ends_with(".wav") ||
@@ -76,6 +76,7 @@ pub fn media_chip(path: str, kind: str) -> str {
 }
 
 pub fn file_title(path: str) -> str {
+    if is_link(path) { return link_title(path) }
     let norm = path.replace("\\", "/")
     let parts = norm.split("/")
     if parts.len() == 0 {
@@ -114,6 +115,7 @@ pub fn strip_extension(path: str) -> str {
 }
 
 pub fn sibling_subtitle_paths(path: str) -> Vec<str> {
+    if is_link(path) { return [] }
     let stem = strip_extension(path)
     [
         "${stem}.srt"

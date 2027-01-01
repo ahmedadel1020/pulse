@@ -9,6 +9,7 @@ pub fn render_shell(mut v: ui.View<Msg>, s: PlayerState) {
             .Minimal => render_minimal(mut v, s)
         }
         if s.seek_hover is .Some(at) { seek_tip(mut v, s, at) }
+        if s.entry is .Some(entry) { entry_box(mut v, s, entry) }
     }
 }
 
@@ -31,6 +32,7 @@ priv fn start_choices(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
         if s.queue.len() > 0 { chip_button(mut v, "start_play", "Continue", true, s.accent, 116.0, Msg.TogglePlay) }
         chip_button(mut v, "start_open", "Open file", s.queue.len() == 0, s.accent, 116.0, Msg.OpenFile)
         chip_button(mut v, "start_folder", "Open folder", false, s.accent, 116.0, Msg.OpenFolder)
+        chip_button(mut v, "start_link", "Web link", false, s.accent, 116.0, Msg.AskLink)
     }
     let current = if current_track(s) is .Some(t) { t.path } else { "" }
     let card_w: f32 = 196.0
@@ -80,6 +82,8 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
     let is_audio = if current_track(s) is .Some(t) { parse_media_kind(t.kind) == .Audio } else { false }
     v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: clear } }) { mut v =>
         v.col("stage_mid", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+            // The box would cover only part of it.
+            if s.entry.is_some() { return }
             if is_audio {
                 mini_spectrum(mut v, s, "stage_viz", 48, 120.0)
             } else if s.track_open || s.recent.len() < 2 {
@@ -90,7 +94,7 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
             put_text(mut v, "stage_title", shown, INK, 18.0, ui.FACE_MEDIUM)
             let note = fit_text(mut v, if s.notice.is_empty() { s.status_message } else { s.notice }, 12.0, ui.FACE_REGULAR, 480.0)
             put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
-            if !s.track_open { start_choices(mut v, s, stage_w) }
+            if !s.track_open && !s.link_wait { start_choices(mut v, s, stage_w) }
         }
         if visible_subtitle(s) is .Some(cue) {
             put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)

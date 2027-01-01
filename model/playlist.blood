@@ -1,0 +1,111 @@
+/// Saved playlists, and web links as entries of the queue.
+namespace kineto
+
+@derive(Eq, Show, std.Json)
+pub struct Playlist {
+    pub name: str
+    pub tracks: Vec<Track> = []
+}
+
+pub const MAX_NAME_BYTES: u64 = 80
+
+/// Saves `tracks` under `name`, in the place of a playlist that has that name. Returns whether there was one.
+pub fn save_playlist(mut lists: Vec<Playlist>, name: str, tracks: [Track]) -> bool {
+    let copy: Vec<Track> = []
+    for t in tracks { copy.push(t.clone()) }
+    for i in 0..lists.len() {
+        if std.text.eq_ignore_ascii_case(lists[i].name, name) {
+            lists[i] = Playlist { name: name.clone(), tracks: move copy }
+            return true
+        }
+    }
+    lists.push(Playlist { name: name.clone(), tracks: move copy })
+    false
+}
+
+/// A name that no playlist has yet, to start with.
+pub fn free_playlist_name(lists: [Playlist]) -> str {
+    let n: u64 = 1
+    loop {
+        let name = "Playlist $n"
+        let taken = false
+        for p in lists { if std.text.eq_ignore_ascii_case(p.name, name) { taken = true } }
+        if !taken { return name }
+        n += 1
+    }
+}
+
+/// What the user typed, without spaces around it, as a name that fits.
+pub fn clean_name(typed: str) -> str {
+    let name = typed.trim()
+    if name.len() <= MAX_NAME_BYTES { return name }
+    name[0..name.floor_char_boundary(MAX_NAME_BYTES)].clone()
+}
+
+pub fn is_link(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// The web address in what the user typed or pasted. An address without a scheme gets https.
+pub fn clean_link(typed: str) -> Option<str> {
+    let text = typed.trim()
+    if text.is_empty() || text.contains(" ") || text.contains("\\") { return .None }
+    let link = if text.contains("://") { text.clone() } else { "https://$text" }
+    if !is_link(link) { return .None }
+    let host = link[(link.find("://") ?? 0) + 3..link.len()].clone()
+    // At least "a.b/c", or a name on the home network with a port.
+    if host.is_empty() || host.starts_with("/") || (!host.contains(".") && !host.contains(":") && !text.contains("://")) { return .None }
+    .Some(link)
+}
+
+/// The part of a link that names the file, without what follows a `?` or `#`. Other paths stay as they are.
+pub fn link_path(path: str) -> str {
+    if !is_link(path) { return path.clone() }
+    let end = path.len()
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if (b == 63u8 || b == 35u8) && i < end { end = i }
+    }
+    path[0..end].clone()
+}
+
+/// The name to show for a link: the file at its end, or else the site.
+pub fn link_title(link: str) -> str {
+    let path = link_path(link)
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        let part = parts[parts.len() - 1 - i]
+        if !part.is_empty() { return plain_text(part) }
+    }
+    path
+}
+
+/// Turns `%20` and the like into what they stand for.
+priv fn plain_text(text: str) -> str {
+    let out: Vec<u8> = []
+    let skip: u64 = 0
+    for i in 0..text.len() {
+        if skip > 0 { skip -= 1; continue }
+        let b = text.byte(i)
+        if b == 37u8 && i + 2 < text.len() {
+            let high = hex_digit(text.byte(i + 1))
+            let low = hex_digit(text.byte(i + 2))
+            if high < 16 && low < 16 {
+                out.push((high * 16 + low).to_u8())
+                skip = 2
+                continue
+            }
+        }
+        out.push(b)
+    }
+    std.text.from_utf8(out) catch { _ => text.clone() }
+}
+
+/// 16 for anything else.
+priv fn hex_digit(b: u8) -> u64 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_u64() }
+    if b >= 65u8 && b <= 70u8 { return (b - 55u8).to_u64() }
+    if b >= 97u8 && b <= 102u8 { return (b - 87u8).to_u64() }
+    16
+}

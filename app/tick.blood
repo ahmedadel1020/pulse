@@ -32,6 +32,7 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
             }
         }
     }
+    if loop_back_at(s) is .Some(from) { jump_back(mut s, from) }
     push_overlay_subtitle(s)
     watch_anime4k(mut s)
     // Windows may shut down without closing the app first.
@@ -42,8 +43,19 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
     }
 }
 
+/// Plays the repeated part again, without bringing up the controls in fullscreen or keeping a menu open.
+priv fn jump_back(mut s: PlayerState, from: u64) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let visible = s.controls_visible
+    let touched = s.panel_touched_ms
+    dispatch_native(mut s, .SeekMs(from))
+    s.controls_visible = visible
+    s.panel_touched_ms = touched
+}
+
 /// Goes on to the next track without bringing up the controls in fullscreen.
 priv fn finish_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    // The end of the part was at the very end of the file.
+    if s.loop_to.is_some() { if s.loop_from is .Some(from) { jump_back(mut s, from); return } }
     let visible = s.controls_visible
     dispatch_native(mut s, .TrackEnded)
     s.controls_visible = visible

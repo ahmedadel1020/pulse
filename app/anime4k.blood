@@ -17,7 +17,17 @@ priv fn reopen_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
     let .Some(idx) = s.current_index else { return }
     let status = s.status
     let at = s.position_ms
+    if is_link(s.queue[idx].path) {
+        let url = std.bytes.of_str(s.queue[idx].path)
+        KinetoWinSys.link_prepare(url.view_of())
+    }
     if !load_track_at(mut s, idx) {
+        if s.link_wait {
+            // The server is slow, so it goes on later.
+            s.position_ms = at
+            s.link_play = status == .Playing
+            return
+        }
         settle_fallback(mut s)
         return
     }

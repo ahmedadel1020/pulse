@@ -1,0 +1,30 @@
+/// Plays web links. They open on a worker thread, so a track that is a link starts a little later.
+namespace kineto
+
+priv fn open_link(mut s: PlayerState, link: str) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    add_and_open_media(mut s, link)
+    set_native_video_title("Pulse — ${file_title(link)}")
+    persist_state_native(s)
+}
+
+/// Starts the current track once its link is open, or says why it is not. Returns whether either happened.
+priv fn watch_link(mut s: PlayerState) -> bool needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if !s.link_wait || KinetoWinSys.link_busy() != 0 { return false }
+    let .Some(idx) = s.current_index else { s.link_wait = false; return true }
+    let at = s.position_ms
+    let play = s.link_play
+    if load_track_at(mut s, idx) {
+        s.queue[idx].duration_ms = s.duration_ms
+        if at > 0 && at < s.duration_ms && at != s.position_ms {
+            s.position_ms = at
+            MediaEngine.seek_ms(at)
+        }
+        s.status = if play { .Playing } else { .Paused }
+        if play { MediaEngine.play() }
+        s.status_message = "Playing ${s.queue[idx].title}"
+    }
+    settle_fallback(mut s)
+    persist_state_native(s)
+    push_overlay_subtitle(s)
+    true
+}

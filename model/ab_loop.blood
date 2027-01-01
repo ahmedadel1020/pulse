@@ -1,0 +1,48 @@
+/// Repeats a part of the open file, from one chosen place to another.
+namespace kineto
+
+/// Two presses closer together than this do not make a part.
+pub const LOOP_MIN_MS: u64 = 500
+
+/// First sets the start, then the end, and then turns it off.
+pub fn cycle_loop(mut s: PlayerState) {
+    if !s.track_open || s.duration_ms == 0 { return }
+    let .Some(from) = s.loop_from else {
+        s.loop_from = .Some(s.position_ms)
+        return
+    }
+    if s.loop_to.is_some() {
+        clear_loop(mut s)
+    } else if s.position_ms >= from + LOOP_MIN_MS {
+        s.loop_to = .Some(s.position_ms)
+    } else {
+        // The end cannot be before the start, so this is a new start.
+        s.loop_from = .Some(s.position_ms)
+    }
+}
+
+pub fn clear_loop(mut s: PlayerState) {
+    s.loop_from = .None
+    s.loop_to = .None
+}
+
+/// Where to go back to, once playback has reached the end of the part.
+pub fn loop_back_at(s: PlayerState) -> Option<u64> {
+    let .Some(from) = s.loop_from else { return .None }
+    let .Some(to) = s.loop_to else { return .None }
+    if s.position_ms >= to { .Some(from) } else { .None }
+}
+
+/// How long until the part ends, when that is sooner than `most`.
+pub fn loop_wait_ms(s: PlayerState, most: u64) -> u64 {
+    if s.status != .Playing || s.loop_from.is_none() { return most }
+    let .Some(to) = s.loop_to else { return most }
+    let left = (to.saturating_sub(s.position_ms).to_f32() / std.num.max(s.speed, 0.25)).to_u64()
+    std.num.clamp(left, 5, most)
+}
+
+pub fn loop_line(s: PlayerState) -> str {
+    let .Some(from) = s.loop_from else { return "Press L at its start, and again at its end." }
+    let .Some(to) = s.loop_to else { return "Starts at ${format_timecode(from)}. Now go to its end." }
+    "${format_timecode(from)} to ${format_timecode(to)}"
+}

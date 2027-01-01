@@ -2,7 +2,7 @@
 // `platform/win_sys.blood`; `kw_*` names are internal to this folder.
 //
 // State lives in one `kw_ctx`, without locks: Blood calls every entry point from the UI thread.
-// The thumbnail worker uses only its own state in `thumbnails.c`.
+// The workers in `thumbnails.c` and `web_link.c` use only their own state.
 #ifndef KINETO_INTERNAL_H
 #define KINETO_INTERNAL_H
 
@@ -149,8 +149,9 @@ typedef struct KinetoWinCtx {
     KwEqualizer wasapi_eq;
 
     // Global media key edge tracking (works even when the EVR video window has focus).
-    uint8_t prev_key_state[20];
-    ULONGLONG key_repeat_at[20];
+    uint8_t prev_key_state[21];
+    ULONGLONG key_repeat_at[21];
+    int typed; // Keys that are still down were typed into a text field.
     int hotkeys_init;
 } KinetoWinCtx;
 
@@ -186,6 +187,11 @@ int kw_mini_mouse(UINT msg);
 // subtitle_overlay.c
 void kw_update_subtitle_overlay_bounds(int force_repaint);
 void kw_ensure_subtitle_window(void);
+
+// web_link.c
+int kw_is_link(const wchar_t *path);
+HRESULT kw_take_link(const wchar_t *url, IMFMediaSource **out);
+void kw_forget_link(void);
 
 // wasapi.c
 void kw_apply_wasapi_volume(void);

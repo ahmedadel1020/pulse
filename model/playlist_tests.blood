@@ -1,0 +1,39 @@
+/// Playlists and links.
+namespace kineto
+
+test "a playlist with the same name is replaced, and survives a restart" {
+    let s = demo_state()
+    assert !save_playlist(mut s.playlists, "Anime", s.queue.view_of())
+    assert !save_playlist(mut s.playlists, "Playlist 1", s.queue.view_of())
+    assert save_playlist(mut s.playlists, "anime", s.queue.slice(0, 1).view_of())
+    assert s.playlists.len() == 2
+    assert free_playlist_name(s.playlists.view_of()) == "Playlist 2"
+    let saved = decode_state(encode_state(to_persisted(s))) catch { _ => PersistedState {} }
+    let later = initial_state()
+    apply_persisted(mut later, saved)
+    assert later.playlists.len() == 2
+    assert later.playlists[0].name == "anime"
+    assert later.playlists[0].tracks[0].path == s.queue[0].path
+    assert later.playlists[1].tracks.len() == s.queue.len()
+}
+
+test "settings from before playlists still load" {
+    let old = decode_state("{\"volume\":0.5,\"queue\":[]}") catch { _ => PersistedState {} }
+    assert old.volume == 0.5 && old.playlists.len() == 0
+}
+
+test "links are told from files and get readable names" {
+    assert is_link("HTTPS://a.b/c.mp4") && !is_link("C:\\http\\c.mp4")
+    assert (clean_link("  example.com/a.mp4 ") ?? "") == "https://example.com/a.mp4"
+    assert (clean_link("http://nas:8080/a.mkv") ?? "") == "http://nas:8080/a.mkv"
+    assert clean_link("").is_none() && clean_link("film").is_none() && clean_link("C:\\a.mp4").is_none()
+    assert clean_link("ftp://a.b/c.mp4").is_none() && clean_link("https://").is_none()
+    assert clean_link("javascript://a.b/c").is_none()
+    assert file_title("https://a.b/x/My%20Film%201.mkv?key=a/b.mp3") == "My Film 1.mkv"
+    assert file_title("https://a.b/") == "a.b"
+    assert file_title("https://a.b/100%.mp4") == "100%.mp4"
+    assert classify_media("https://a.b/song.mp3?x=1") == .Audio
+    assert classify_media("https://a.b/film.mp4?x=a.mp3") == .Video
+    assert media_chip("https://a.b/film.mkv?x=1", "video") == "MKV"
+    assert sibling_subtitle_paths("https://a.b/film.mkv").len() == 0
+}
