@@ -1,0 +1,128 @@
+/// Side panel library tab: what was not finished, all shows or films, or the page of one.
+namespace kineto
+
+priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    for show in s.shows {
+        if show.key == s.show_open {
+            show_page(mut v, s, show, width)
+            return
+        }
+    }
+    for film in s.films {
+        if film.key == s.show_open {
+            film_page(mut v, s, film, width)
+            return
+        }
+    }
+    unfinished_list(mut v, s, width)
+    v.row("shw_kind", segments_box(mut v)) { mut v =>
+        segment(mut v, "shows", "Shows", !s.films_shown, s.accent, 2.0, width, Msg.ShowFilms(false))
+        segment(mut v, "films", "Films", s.films_shown, s.accent, 2.0, width, Msg.ShowFilms(true))
+    }
+    if s.films_shown { film_grid(mut v, s, width) } else { show_list(mut v, s, width) }
+    v.col("shw_settings", card_box(mut v, 8.0)) { mut v =>
+        switch_row(mut v, "shw_posters", "Show posters", s.show_posters, s.accent, Msg.TogglePosters)
+        hint(mut v, "shw_posters_hint", "Sends the names of your shows and films to Cinemeta, a public service.")
+    }
+    v.col("shw_folders", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Folders")
+        hint(mut v, "shw_folders_hint", "Pulse also looks where the files you played are.")
+        for i in 0..s.show_folders.len() {
+            let dir = s.show_folders[i]
+            v.row("shw_dir_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                put_text(mut v, "name", fit_text(mut v, dir, 12.0, ui.FACE_REGULAR, width - CARD_PAD * 2.0 - 34.0), INK_SOFT, 12.0)
+                icon_button(mut v, "rm", ICON_REMOVE, "Stop looking in $dir", 26.0, 10.0, INK_SOFT, Msg.DropShowFolder(i))
+            }
+        }
+        chip_button(mut v, "shw_add", "Add a folder", false, s.accent, width - CARD_PAD * 2.0, Msg.AddShowFolder)
+    }
+}
+
+priv fn show_list(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.shows.len() == 0 {
+        v.col("shw_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "No shows yet")
+            hint(mut v, "shw_empty_hint", "Play an episode, such as Silo.S01E03.mkv, or add the folder with your shows.")
+        }
+    }
+    for i in 0..s.shows.len() { show_row(mut v, s, i, width) }
+}
+
+priv fn show_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let show = s.shows[i]
+    let plain = media_row_box(mut v, false)
+    v.row("shw_$i", ui.Box { style: plain.style, w: .Fill, h: .Fixed { pt: 92.0 }, gap: 14.0, align: .Center }) { mut v =>
+        v.on_click(Msg.OpenShow(show.key.clone()))
+        v.describe_label("Episodes of ${show.title}")
+        poster(mut v, s, show.key, ICON_SHOWS, 52.0, 78.0)
+        v.col("info", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, show.title, 14.0, ui.FACE_SEMIBOLD, width - 86.0), INK, 14.0, ui.FACE_SEMIBOLD)
+            hint(mut v, "about", shows_line(show, s.watched.view_of()))
+            if next_to_watch(show, s.watched.view_of(), s.resume.view_of()) is .Some(next) {
+                let e = show.episodes[next]
+                put_text(mut v, "next", "Next: S${e.season} E${e.number}", accent_text_hex(s.accent), 11.5, ui.FACE_MEDIUM)
+            }
+        }
+    }
+}
+
+/// The poster, or a glyph in its place.
+priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, glyph: str, w: f32, h: f32) {
+    let clip = v.style(ui.Style { bg: .Some(rgb(0x26262au32)), radius: 6.0, clip_children: true })
+    v.stack("poster", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        v.decorative()
+        if s.show_posters {
+            for p in s.poster_images {
+                if p.show == show {
+                    v.image_styled("picture", ui.Size { w, h }, p.image, v.style(ui.Style { radius: 6.0, clip_children: true }))
+                    return
+                }
+            }
+        }
+        v.col("blank", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            put_text(mut v, "glyph", glyph, 0x77777eu32, w * 0.36, ICON_FACE)
+        }
+    }
+}
+
+priv fn show_page(mut v: ui.View<Msg>, s: PlayerState, show: TvShow, width: f32) {
+    text_button(mut v, "shp_back", "All shows", s.accent, 78.0, Msg.CloseShow)
+    v.row("shp_head", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+        poster(mut v, s, show.key, ICON_SHOWS, 92.0, 138.0)
+        let room = width - 106.0
+        v.col("about", ui.Box { w: .Fixed { pt: room }, gap: 9.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, show.title, 18.0, ui.FACE_SEMIBOLD, room), INK, 18.0, ui.FACE_SEMIBOLD)
+            hint(mut v, "count", shows_line(show, s.watched.view_of()))
+            let next = next_to_watch(show, s.watched.view_of(), s.resume.view_of())
+            let e = show.episodes[next ?? 0]
+            let begun = left_at(s.resume.view_of(), e.path) > 0
+            let word = if next.is_none() { "Watch again" } else if begun { "Continue" } else { "Play" }
+            chip_button(mut v, "play", "$word S${e.season} E${e.number}", true, s.accent, std.num.min(room, 160.0), Msg.PlayFile(e.path.clone()))
+        }
+    }
+    let season: u64 = 0
+    for i in 0..show.episodes.len() {
+        let e = show.episodes[i]
+        if i == 0 || e.season != season {
+            season = e.season
+            put_text(mut v, "shp_season_$season", "Season $season", INK, 13.0, ui.FACE_SEMIBOLD)
+        }
+        episode_row(mut v, s, e, i, width)
+    }
+}
+
+priv fn episode_row(mut v: ui.View<Msg>, s: PlayerState, e: Episode, i: u64, width: f32) {
+    let now = if current_track(s) is .Some(track) { track.path == e.path } else { false }
+    let seen = is_one_of(e.key, s.watched.view_of())
+    v.row("shp_$i", media_row_box(mut v, now)) { mut v =>
+        v.on_click(Msg.PlayFile(e.path.clone()))
+        v.describe_label(if seen { "Play episode ${e.number}, watched" } else { "Play episode ${e.number}" })
+        media_art(mut v, s, e.path, 80.0, 45.0, if seen { 0.0 } else { watched_part(s, e.path) })
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            put_text(mut v, "title", "Episode ${e.number}", if now { accent_text_hex(s.accent) } else if seen { INK_MUTED } else { INK }, 12.5, ui.FACE_MEDIUM)
+            let at = left_at(s.resume.view_of(), e.path)
+            hint(mut v, "about", fit_text(mut v, if seen { "Watched" } else if at > 0 { "Continue at ${format_timecode(at)}" } else { file_title(e.path) }, 11.5, ui.FACE_REGULAR, width - 148.0))
+        }
+        icon_button(mut v, "seen", ICON_CHECK, if seen { "Mark episode ${e.number} as not watched" } else { "Mark episode ${e.number} as watched" }, 28.0, 13.0, if seen { accent_text_hex(s.accent) } else { 0x4a4a50u32 }, Msg.ToggleWatched(e.key.clone()))
+    }
+}

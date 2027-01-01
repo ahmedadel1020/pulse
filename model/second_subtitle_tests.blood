@@ -1,0 +1,110 @@
+/// The second subtitles, and timing by a heard line.
+namespace kineto
+
+fn numbered_cues(count: u64) -> Vec<SubtitleCue> {
+    let out: Vec<SubtitleCue> = []
+    for i in 0..count { out.push(SubtitleCue { start_ms: i * 2000 + 1000, end_ms: i * 2000 + 2500, text: "Line ${i + 1}" }) }
+    out
+}
+
+test "pressing the line that is heard sets the delay" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_cues = numbered_cues(30)
+        s.position_ms = 21500
+        apply_msg(mut s, Msg.MatchTiming(true))
+        let lines = lines_from(timed_cues(s), s.match_from ?? 0, MATCH_LINES)
+        // The line that shows now is the fourth.
+        assert lines.len() == MATCH_LINES && lines[0].text == "Line 8" && lines[3].text == "Line 11"
+        apply_msg(mut s, Msg.PageMatch(true))
+        assert lines_from(timed_cues(s), s.match_from ?? 0, 1)[0].text == "Line 16"
+        apply_msg(mut s, Msg.PageMatch(false))
+        assert lines_from(timed_cues(s), s.match_from ?? 0, 1)[0].text == "Line 8"
+        // Line 9 starts at 17 seconds.
+        apply_msg(mut s, Msg.MatchLine(17000))
+        assert s.subtitle_delay_ms == 4300 && s.match_from.is_none()
+        assert visible_subtitle(s) == .Some("Line 9")
+        // It counts from the file's own times, whatever the delay was.
+        apply_msg(mut s, Msg.MatchLine(21000))
+        assert s.subtitle_delay_ms == 300
+    }
+}
+
+test "the list of lines has edges" {
+    let cues = numbered_cues(3)
+    assert start_before(cues.view_of(), 1000, 1) == 0 && start_before(cues.view_of(), 3001, 1) == 3000
+    assert start_before(cues.view_of(), 9000, 8) == 0
+    assert lines_from(cues.view_of(), 5001, 4).len() == 0
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_cues = move cues
+        open_match(mut s)
+        page_match(mut s, true)
+        assert s.match_from == .Some(0)
+    }
+}
+
+test "the second subtitles have a delay of their own" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_cues = numbered_cues(10)
+        s.second.cues = numbered_cues(10)
+        s.position_ms = 3100
+        assert visible_second(s).is_none()
+        s.second.track = .Some(1)
+        assert visible_second(s) == .Some("Line 2")
+        apply_msg(mut s, Msg.TimeSecond(true))
+        apply_msg(mut s, Msg.ShiftSubtitles(2000))
+        assert visible_second(s) == .Some("Line 1") && visible_subtitle(s) == .Some("Line 2")
+        apply_msg(mut s, Msg.HideSecond)
+        assert visible_second(s).is_none() && s.second_language.is_empty()
+        // Without a second one, the buttons are for the first again.
+        apply_msg(mut s, Msg.ShiftSubtitles(2000))
+        assert s.subtitle_delay_ms == 2000
+        clear_subtitles(mut s)
+        assert s.second.delay_ms == 0
+    }
+}
+
+test "the second language is found again in other files" {
+    let tracks: Vec<SubtitleTrack> = [
+        SubtitleTrack { label: "English", format: "SRT", language: "English", source: .Mkv(3) }
+        SubtitleTrack { label: "Signs", format: "ASS", language: "Arabic", forced: true, source: .Mkv(4) }
+        SubtitleTrack { label: "Arabic", format: "SRT", language: "Arabic", source: .Mkv(5) }
+    ]
+    assert second_in_language(tracks.view_of(), .Some(0), "Arabic") == .Some(2)
+    assert second_in_language(tracks.view_of(), .Some(2), "Arabic").is_none()
+    assert second_in_language(tracks.view_of(), .Some(0), "").is_none()
+}
+
+test "the subtitles menu stays open while a line is awaited" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_cues = numbered_cues(3)
+        apply_msg(mut s, Msg.OpenSubtitles)
+        assert should_close_menu(s, MENU_CLOSE_AFTER_MS)
+        apply_msg(mut s, Msg.MatchTiming(true))
+        assert !should_close_menu(s, 60000)
+        hide_panel(mut s)
+        assert s.match_from.is_none()
+    }
+}
+
+test "choosing the second subtitles as the first swaps them" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        s.subtitle_tracks = [
+            SubtitleTrack { label: "English", format: "SRT", language: "English", source: .Mkv(3) }
+            SubtitleTrack { label: "Arabic", format: "SRT", language: "Arabic", source: .Mkv(5) }
+        ]
+        s.subtitle_track = .Some(0)
+        s.subtitle_cues = numbered_cues(3)
+        s.subtitle_delay_ms = 100
+        s.second = SecondSubtitle { track: .Some(1), cues: numbered_cues(5), delay_ms: 700 }
+        s.second_language = "Arabic"
+        swap_subtitles(mut s)
+        assert s.subtitle_track == .Some(1) && s.subtitle_cues.len() == 5 && s.subtitle_delay_ms == 700
+        assert s.second.track == .Some(0) && s.second.cues.len() == 3 && s.second.delay_ms == 100
+        assert s.second_language == "English"
+    }
+}

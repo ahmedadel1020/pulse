@@ -40,6 +40,16 @@ pub enum Msg {
     HideSubtitles
     /// Show an entry of the subtitle list.
     SelectSubtitle(u64)
+    /// The second subtitles: a track, something found online, or none. Then their list, and whether the delay is theirs.
+    SelectSecond(u64)
+    PickSecondOnline(u64)
+    HideSecond
+    ChooseSecond(bool)
+    TimeSecond(bool)
+    /// The list of lines to press the heard one in, its next or previous part, and the heard line by its start.
+    MatchTiming(bool)
+    PageMatch(bool)
+    MatchLine(u64)
     /// Show subtitles this many milliseconds later, or earlier when negative.
     ShiftSubtitles(i64)
     ResetSubtitleDelay
@@ -50,8 +60,39 @@ pub enum Msg {
     /// An entry of `SUBTITLE_COLORS`.
     SetSubtitleColor(u64)
     SetSubtitleBackground(f32)
+    /// An entry of `SUBTITLE_BACK_COLORS`.
+    SetSubtitleBackColor(u64)
+    /// An entry of `SUBTITLE_EDGES`.
+    SetSubtitleEdge(u64)
+    SetSubtitleBold(bool)
     ResetSubtitleStyle
     OpenSubtitles
+    /// Look for subtitles on the internet now.
+    FindOnline
+    /// Show an entry of `OnlineSearch.found`.
+    PickOnline(u64)
+    /// Search again with an entry of `OnlineSearch.matches`.
+    PickTitle(u64)
+    ToggleOnlineAuto
+    /// Show all languages to choose from.
+    ShowLanguages(bool)
+    /// An entry of `LANGUAGES`.
+    ToggleLanguage(u64)
+    DropAddon(u64)
+    /// Open the box for the title of the video, or for the link of an add-on.
+    AskSubtitleTitle
+    AskAddon
+    /// Open the setup page of an entry of `SUBTITLE_SITES`, and wait for its link.
+    ConnectSite(u64)
+    CancelConnect
+    /// Add the add-on whose link was copied, or ask for it.
+    PasteAddon
+    /// The card that says which episode starts soon.
+    PlayNextUp
+    CancelNextUp
+    ToggleAutoNext
+    /// `SLEEP_OFF`, `SLEEP_AT_END`, or a number of minutes.
+    SetSleep(u64)
     OpenSettings
     /// Check for an update, or install the one that is ready.
     UseUpdate
@@ -77,6 +118,23 @@ pub enum Msg {
     ToggleMini
     /// Set the start of the part to repeat, then its end, and then stop repeating it.
     CycleLoop
+    SkipIntro
+    /// Mark the start of the intro of this show, then its end, and then forget it.
+    MarkIntro
+    /// The library: its films or its shows, all unfinished files or the first ones.
+    ShowFilms(bool)
+    ShowUnfinished(bool)
+    /// Takes a file off the unfinished ones.
+    ForgetPlace(str)
+    StartOver(str)
+    /// A show or film by its key, and an episode by its file or key.
+    OpenShow(str)
+    CloseShow
+    PlayFile(str)
+    ToggleWatched(str)
+    TogglePosters
+    AddShowFolder
+    DropShowFolder(u64)
     /// Show the playlists in the queue tab, or the queue.
     ShowPlaylists(bool)
     PlayPlaylist(u64)

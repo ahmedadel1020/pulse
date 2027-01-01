@@ -9,19 +9,20 @@ pub fn tab_name(tab: DrawerTab) -> str {
         .Subtitles => "Subtitles"
         .Look => "Settings"
         .Recent => "Recent"
+        .Shows => "Library"
     }
 }
 
 /// Tab strip above the side panel in themes without an icon rail.
 pub fn panel_tabs(mut v: ui.View<Msg>, s: PlayerState) {
-    let tabs: Vec<(DrawerTab, str)> = [(.Queue, ICON_QUEUE), (.Equalizer, ICON_EQ), (.Color, ICON_COLOR), (.Subtitles, ICON_CC), (.Recent, ICON_RECENT), (.Look, ICON_SETTINGS)]
+    let tabs: Vec<(DrawerTab, str)> = [(.Queue, ICON_QUEUE), (.Equalizer, ICON_EQ), (.Color, ICON_COLOR), (.Subtitles, ICON_CC), (.Shows, ICON_SHOWS), (.Recent, ICON_RECENT), (.Look, ICON_SETTINGS)]
     v.row("panel_tabs", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
         for i in 0..tabs.len() {
             let (tab, glyph) = tabs[i]
             let on = s.drawer_tab == tab
             let pill = v.style(ui.Style { bg: .Some(if on { rgb(CONTROL) } else { ui.Color.clear() }), radius: 9.0 })
             v.col("pill_$i", ui.Box { style: pill, w: .Hug }) { mut v =>
-                icon_button(mut v, "tab_${tab_name(tab)}", glyph, tab_name(tab), 36.0, 15.0, if on { accent_text_hex(s.accent) } else { INK_MUTED }, Msg.SelectTab(tab))
+                icon_button(mut v, "tab_${tab_name(tab)}", glyph, tab_name(tab), 34.0, 15.0, if on { accent_text_hex(s.accent) } else { INK_MUTED }, Msg.SelectTab(tab))
             }
         }
         v.spacer("tabs_fill", .Fill, .Fixed { pt: 1.0 })
@@ -47,6 +48,7 @@ pub fn panel_body(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             .Subtitles => subtitles_tab(mut v, s, width)
             .Look => look_tab(mut v, s, width)
             .Recent => recent_tab(mut v, s, width)
+            .Shows => shows_tab(mut v, s, width)
         }
     }
 }

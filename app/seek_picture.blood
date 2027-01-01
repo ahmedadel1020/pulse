@@ -1,0 +1,36 @@
+/// The scene under the pointer on the seek bar.
+namespace kineto
+
+/// Asks for the picture where a click would land, and collects the newest. Returns finished RGBA pixels.
+fn watch_seek_picture(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } {
+    let .Some(track) = current_track(s) else { return .None }
+    if s.seek_picture.path != track.path || !s.track_open {
+        // The uploaded picture stays, so that the next one takes its place.
+        s.seek_picture = SeekPicture { path: if s.track_open { track.path.clone() } else { "" }, image: s.seek_picture.image }
+        if !s.track_open { return .None }
+    }
+    let .Some(hover) = s.seek_hover else {
+        // What it showed last is another scene than where the pointer comes back.
+        s.seek_picture.fresh = false
+        s.seek_picture.asked = .None
+        s.seek_picture.due = false
+        return .None
+    }
+    if s.seek_picture.state == .Without { return .None }
+    let spot = landing_spot(s, hover.ms, .None)
+    if s.seek_picture.asked != .Some(spot) {
+        s.seek_picture.asked = .Some(spot)
+        s.seek_picture.due = true
+        KinetoWinSys.seek_picture_want(spot)
+    }
+    let size = THUMB_W * THUMB_H * 4
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let at: u64 = 0
+    let rc = KinetoWinSys.seek_picture_take(mut buf.items.slice_mut(0, size), mut at)
+    if rc < 0 || (rc > 0 && at == spot) { s.seek_picture.due = false }
+    if rc < 0 { s.seek_picture.state = .Without }
+    if rc <= 0 { return .None }
+    s.seek_picture.state = .With
+    s.seek_picture.fresh = true
+    .Some(move buf)
+}

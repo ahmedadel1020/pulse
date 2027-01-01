@@ -45,12 +45,14 @@ static int key_repeat(int slot, int vk, int every_ms) {
 //  18 = picture size (C)
 //  19 = save picture (P)
 //  20 = repeat a part (L)
+//  21 = skip the intro (K)
 // With `typing`, a text field has the keyboard and the app shortcuts rest.
 int32_t kineto_poll_media_key(int32_t typing) {
     // Mouse shortcuts queued by the docked video window.
     if (kw_ctx.pending_mouse_action != 0) {
         int32_t act = kw_ctx.pending_mouse_action;
-        kw_ctx.pending_mouse_action = 0;
+        kw_ctx.pending_mouse_action = kw_ctx.next_mouse_action;
+        kw_ctx.next_mouse_action = 0;
         return act;
     }
 
@@ -97,6 +99,7 @@ int32_t kineto_poll_media_key(int32_t typing) {
     if (key_edge(18, 'C')) return 18;
     if (key_edge(19, 'P')) return 19;
     if (key_edge(20, 'L')) return 20;
+    if (key_edge(21, 'K')) return 21;
     if (kw_ctx.fullscreen && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) return 10; // Esc exits fullscreen
     return 0;
 }

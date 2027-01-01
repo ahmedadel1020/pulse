@@ -9,10 +9,36 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenSubtitle => {}
         .OpenRecent(_) => {}
         .UseUpdate | .SavePicture | .ToggleMini => {}
+        .PlayNextUp => {}
+        .CancelNextUp => { s.next_up = .None }
+        .ToggleAutoNext => {
+            s.auto_next = !s.auto_next
+            s.next_up = .None
+        }
+        .SetSleep(choice) => {
+            s.sleep_choice = choice
+            // `dispatch_native` notes the time of every message.
+            s.sleep_at_ms = if choice > SLEEP_AT_END { s.last_activity_ms + choice * 60000 } else { 0 }
+            s.sleep_left_min = choice
+        }
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
-        .SelectSubtitle(_) => {}
+        .SelectSubtitle(_) | .SelectSecond(_) | .PickSecondOnline(_) => {}
+        .HideSecond => {
+            s.second = SecondSubtitle { choosing: s.second.choosing }
+            s.second_language = ""
+            s.match_from = .None
+        }
+        .ChooseSecond(open) => { s.second.choosing = open }
+        .TimeSecond(on) => {
+            s.second.timing = on
+            if s.match_from.is_some() { open_match(mut s) }
+        }
+        .MatchTiming(open) => { if open { open_match(mut s) } else { s.match_from = .None } }
+        .PageMatch(later) => page_match(mut s, later)
+        .MatchLine(start) => match_line(mut s, start)
         .SelectAudio(_) => {}
         .PlayPlaylist(_) | .AskLink | .AskPlaylistName | .SubmitEntry => {}
+        .FindOnline | .PickOnline(_) | .PickTitle(_) | .AskSubtitleTitle | .AskAddon | .ConnectSite(_) | .CancelConnect | .PasteAddon => {}
         .CloseEntry => { s.entry = .None }
         .EditEntry(edit) => {
             if std.mem.take(mut s.entry) is .Some(entry) {
@@ -22,6 +48,28 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             }
         }
         .CycleLoop => cycle_loop(mut s)
+        .SkipIntro => {
+            if offers_intro(s) { if s.intro.place is .Some(intro) { apply_msg(mut s, .SeekMs(intro.to_ms)) } }
+        }
+        .MarkIntro => mark_intro(mut s)
+        .OpenShow(key) => { s.show_open = move key }
+        .CloseShow => { s.show_open = "" }
+        .ToggleWatched(key) => {
+            let on = !is_one_of(key, s.watched.view_of())
+            set_watched(mut s.watched, key, on)
+        }
+        .TogglePosters => { s.show_posters = !s.show_posters }
+        .DropShowFolder(idx) => {
+            if idx < s.show_folders.len() { let _ = s.show_folders.remove(idx) ?? "" }
+            s.shows_fresh = false
+        }
+        .ShowFilms(on) => { s.films_shown = on }
+        .ShowUnfinished(all) => { s.unfinished_all = all }
+        .ForgetPlace(path) => {
+            forget_place(mut s.resume, path)
+            s.unfinished = s.unfinished.filter { p => p != path }
+        }
+        .PlayFile(_) | .StartOver(_) | .AddShowFolder => {}
         .ShowPlaylists(on) => {
             s.playlists_shown = on
             s.playlist_doomed = .None
@@ -94,7 +142,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             // It starts from the beginning the next time.
             s.position_ms = 0
             save_current_resume(mut s)
-            if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase) is .Some(idx) {
+            if s.sleep_choice == SLEEP_AT_END {
+                s.sleep_choice = SLEEP_OFF
+                s.status = .Stopped
+                MediaEngine.stop()
+                s.status_message = "Stopped by the sleep timer"
+            } else if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase) is .Some(idx) {
                 play_track_at(mut s, idx)
             } else {
                 s.status = .Stopped
@@ -224,10 +277,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             s.subtitles_enabled = false
         }
         .ShiftSubtitles(ms) => {
-            s.subtitle_delay_ms = clamp_subtitle_delay(s.subtitle_delay_ms + ms)
+            set_timed_delay(mut s, timed_delay(s) + ms)
         }
         .ResetSubtitleDelay => {
-            s.subtitle_delay_ms = 0
+            set_timed_delay(mut s, 0)
         }
         .SetSubtitleFont(idx) => {
             if idx < SUBTITLE_FONTS.len() { s.subtitle_style.font = SUBTITLE_FONTS[idx].clone() }
@@ -243,6 +296,19 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         }
         .SetSubtitleBackground(percent) => {
             s.subtitle_style.background = std.num.clamp(percent, 0.0, 100.0)
+        }
+        .SetSubtitleBackColor(idx) => {
+            if idx < SUBTITLE_BACK_COLORS.len() {
+                s.subtitle_style.background_color = SUBTITLE_BACK_COLORS[idx].0.clone()
+                // Otherwise nothing would change on the video.
+                if s.subtitle_style.background <= 0.0 { s.subtitle_style.background = SUBTITLE_BACK_START }
+            }
+        }
+        .SetSubtitleEdge(idx) => {
+            if idx < SUBTITLE_EDGES.len() { s.subtitle_style.edge = SUBTITLE_EDGES[idx].clone() }
+        }
+        .SetSubtitleBold(on) => {
+            s.subtitle_style.bold = on
         }
         .ResetSubtitleStyle => {
             s.subtitle_style = SubtitleStyle {}
@@ -286,12 +352,28 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             MediaEngine.set_eq(s.eq)
             s.status_message = "Equalizer: ${eq_preset_name(preset)}"
         }
+        .ToggleOnlineAuto => { s.online_auto = !s.online_auto }
+        .ShowLanguages(open) => {
+            s.online.languages_open = open
+            // Search again with the new choice, unless something from the last one is in use.
+            let used = false
+            for t in s.subtitle_tracks { if t.source is .Online(_) { used = true } }
+            if !open && !used && s.online.step == .Idle { s.online.path = "" }
+        }
+        .ToggleLanguage(idx) => {
+            if idx < LANGUAGES.len() { toggle_language(mut s.subtitle_languages, LANGUAGES[idx]) }
+        }
+        .DropAddon(idx) => {
+            if idx < s.subtitle_addons.len() && s.online.step == .Idle { let _ = s.subtitle_addons.remove(idx) catch { _ => return } }
+        }
         .ToggleAnime4K => {
             s.anime4k = !s.anime4k
+            s.anime4k_ready = true
             s.anime4k_slow_told = false
         }
         .SetAnime4KMode(mode) => {
             s.anime4k = true
+            s.anime4k_ready = true
             s.anime4k_mode = mode
             s.anime4k_slow_told = false
         }
@@ -356,6 +438,13 @@ priv fn fail_track(mut s: PlayerState, idx: u64, message: str) {
 /// Opens queue entry `idx` at its saved position without starting it. Returns whether it opened.
 priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine } {
     if idx >= s.queue.len() { return false }
+    let saved = find_resume_ms(s.resume.view_of(), s.queue[idx].path)
+    load_track_from(mut s, idx, saved)
+}
+
+/// Opens a track to play from `start`. Returns whether it is open.
+priv fn load_track_from(mut s: PlayerState, idx: u64, start: u64) -> bool needs { MediaEngine } {
+    if idx >= s.queue.len() { return false }
     let t = s.queue[idx].clone()
     s.smear.active = false
     s.needs_fallback = false
@@ -394,8 +483,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
     s.check_audio = true
     s.anime4k_slow_told = false
     s.duration_ms = if opened_dur > 0 { opened_dur } else { t.duration_ms }
-    let saved = find_resume_ms(s.resume.view_of(), t.path)
-    s.position_ms = if saved < s.duration_ms { saved } else { 0 }
+    s.position_ms = if start < s.duration_ms { start } else { 0 }
     if s.position_ms > 0 {
         MediaEngine.seek_ms(s.position_ms)
     }

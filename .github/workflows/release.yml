@@ -194,7 +194,7 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Test the sound and links
+      - name: Test the sound, links, and subtitles
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
 
@@ -240,6 +240,8 @@ jobs:
           ffmpeg -v error $source -c:s srt -disposition:s:0 default -disposition:s:1 0 default.mkv
           ffmpeg -v error $source -c:s ass -disposition:s 0 -default_mode passthrough plain.mkv
           ffmpeg -v error $source -c:s mov_text -disposition:s 0 plain.mp4
+          printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=6\ntitle=Recap\n[CHAPTER]\nTIMEBASE=1/1\nSTART=6\nEND=36\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1\nSTART=36\nEND=50\ntitle=Part A\n' > chapters.txt
+          ffmpeg -v error -i plain.mkv -i chapters.txt -map 0 -map_chapters 1 -c copy -default_mode passthrough chapters.mkv
           ffmpeg -v error -i plain.mp4 -map 0:v -map 0:a:0 -c copy -hls_time 4 -hls_playlist_type vod stream.m3u8
 
       - name: Allow the emulator to use KVM

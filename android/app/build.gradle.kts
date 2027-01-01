@@ -18,6 +18,9 @@ android {
         versionName = version
         versionCode = version.split(".").fold(0) { n, part -> n * 1000 + part.toInt() }
         buildConfigField("String", "RELEASES", "\"https://github.com/ahmedadel1020/pulse/releases\"")
+        buildConfigField("String", "TITLES", "\"https://v3-cinemeta.strem.io\"")
+        buildConfigField("String", "SUBTITLES", "\"https://opensubtitles-v3.strem.io\"")
+        buildConfigField("String", "SUBSOURCE", "\"https://subsource.strem.top/configure\"")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
@@ -36,8 +39,13 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
         debug {
-            // The emulator test serves its own releases.
-            providers.gradleProperty("releasesUrl").orNull?.let { buildConfigField("String", "RELEASES", "\"$it\"") }
+            // The emulator test serves its own releases and subtitles.
+            providers.gradleProperty("releasesUrl").orNull?.let {
+                buildConfigField("String", "RELEASES", "\"$it\"")
+                buildConfigField("String", "TITLES", "\"$it/titles\"")
+                buildConfigField("String", "SUBTITLES", "\"$it/subs\"")
+                buildConfigField("String", "SUBSOURCE", "\"$it/setup\"")
+            }
         }
     }
     compileOptions {
@@ -55,4 +63,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
     testImplementation("junit:junit:4.13.2")
+    // Android's own is empty outside of a phone.
+    testImplementation("org.json:json:20240303")
 }

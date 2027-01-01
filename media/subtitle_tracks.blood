@@ -10,6 +10,8 @@ pub enum SubtitleSource {
     Mkv(u64)
     /// A track of the open MP4, by its place in the list of tracks.
     Mp4(u64)
+    /// Downloaded: its place in the list of what was found.
+    Online(u64)
 }
 
 pub struct SubtitleTrack {
@@ -17,6 +19,8 @@ pub struct SubtitleTrack {
     /// Short format name, such as "SRT".
     pub format: str
     pub source: SubtitleSource
+    /// English name, or nothing when the file does not say.
+    pub language: str = ""
     /// The file asks for this track to be shown.
     pub main: bool = false
     /// Holds only signs and foreign speech.
@@ -67,6 +71,7 @@ priv fn list_mkv_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } 
             label: track_label(t.language, t.name, out.tracks.len() + 1)
             format: match title_form(t.codec_id) { .Srt => "SRT", .Ass => "ASS", .Vtt | .OldVtt => "VTT" }
             source: .Mkv(t.number)
+            language: language_name(t.language)
             main: t.main
             forced: t.forced
         })
@@ -91,6 +96,7 @@ priv fn list_mp4_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } 
             label: track_label(unpack_language(t.language), "", out.tracks.len() + 1)
             format: "TX3G"
             source: .Mp4(i)
+            language: language_name(unpack_language(t.language))
         })
     }
     out
@@ -157,13 +163,13 @@ pub fn language_name(code: str) -> str {
         "ger" | "deu" | "de" => "German"
         "spa" | "es" => "Spanish"
         "ita" | "it" => "Italian"
-        "por" | "pt" => "Portuguese"
+        "por" | "pt" | "pob" | "pb" => "Portuguese"
         "tur" | "tr" => "Turkish"
         "rus" | "ru" => "Russian"
         "ukr" | "uk" => "Ukrainian"
         "jpn" | "ja" => "Japanese"
         "kor" | "ko" => "Korean"
-        "chi" | "zho" | "zh" => "Chinese"
+        "chi" | "zho" | "zh" | "zht" | "zhe" | "zhc" => "Chinese"
         "hin" | "hi" => "Hindi"
         "urd" | "ur" => "Urdu"
         "per" | "fas" | "fa" => "Persian"

@@ -1,0 +1,45 @@
+/// Telling films from other files, and what was not finished.
+namespace kineto
+
+test "films are told from episodes and the user's own videos" {
+    let files: Vec<str> = [
+        "D:\\Films\\Dune.2021.2160p.mkv", "D:\\Films\\Silo.S01E02.mkv", "D:\\Films\\IMG_2044.mp4", "D:\\Films\\Heat (1995).mp4"
+        "D:\\Films\\Dune 2021 720p.mkv", "D:\\Films\\Dune.1984.1080p.mkv", "D:\\Films\\Dune.2021.Sample.mkv", "D:\\Films\\Long one.mkv"
+        "D:\\Films\\Heat 1995.mp3", "https://a.b/Heat.1995.mkv"
+    ]
+    let resume: Vec<ResumeEntry> = [ResumeEntry { path: "D:\\Films\\Long one.mkv", position_ms: 0, duration_ms: 5400000 }]
+    let films = group_films(files.view_of(), resume.view_of())
+    assert films.len() == 4
+    assert films[0].title == "Dune" && films[0].year == 1984
+    assert films[1].year == 2021 && films[1].path == "D:\\Films\\Dune.2021.2160p.mkv" && films[1].key == "film dune 2021"
+    assert films[2].title == "Heat" && films[3].title == "Long one" && films[3].year == 0
+    assert film_line(films[1], 9300000) == "2021 · 2 h 35 min" && film_line(films[3], 5400000) == "1 h 30 min" && film_line(films[3], 0) == ""
+}
+
+test "what was begun and not finished is listed, the last one first" {
+    let resume: Vec<ResumeEntry> = []
+    upsert_resume(mut resume, "D:\\Heat.1995.mkv", 600000, 9000000)
+    upsert_resume(mut resume, "D:\\Silo.S01E01.mkv", 600000, 3000000)
+    upsert_resume(mut resume, "D:\\Done.2020.mkv", 8900000, 9000000)
+    upsert_resume(mut resume, "D:\\Opened.2020.mkv", 2000, 9000000)
+    upsert_resume(mut resume, "D:\\song.mp3", 60000, 200000)
+    upsert_resume(mut resume, "D:\\holiday.mp4", 60000, 200000)
+    upsert_resume(mut resume, "D:\\Heat.1995.mkv", 700000, 9000000)
+    assert unfinished_files(resume.view_of(), []) == ["D:\\Heat.1995.mkv", "D:\\holiday.mp4", "D:\\Silo.S01E01.mkv"]
+    let watched: Vec<str> = []
+    set_watched(mut watched, watch_key("D:\\Silo.S01E01.mkv", 3000000), true)
+    forget_place(mut resume, "D:\\holiday.mp4")
+    assert unfinished_files(resume.view_of(), watched.view_of()) == ["D:\\Heat.1995.mkv"]
+    assert library_title("D:\\Heat.1995.mkv", 0) == "Heat (1995)" && library_title("D:\\holiday.mp4", 200000) == "holiday.mp4"
+}
+
+priv fn poster_id(text: str, g: TitleGuess) -> str { if read_poster(text, "k", g) is .Some(p) { p.id.clone() } else { "no answer" } }
+
+test "a film's poster comes from the film of that year" {
+    let text = "{\"metas\":[{\"id\":\"tt1\",\"name\":\"Dune\",\"releaseInfo\":\"1984\",\"poster\":\"https://a/1\"},{\"id\":\"tt3\",\"name\":\"Dune\",\"releaseInfo\":\"2020\",\"poster\":\"https://a/3\"},{\"id\":\"tt2\",\"name\":\"Dune\",\"releaseInfo\":\"2021\",\"poster\":\"https://a/2\"}]}"
+    assert poster_id(text, TitleGuess { title: "Dune", year: 2021 }) == "tt2"
+    // Services do not always agree on the year.
+    assert poster_id(text, TitleGuess { title: "Dune", year: 1985 }) == "tt1"
+    assert poster_id(text, TitleGuess { title: "Dune" }) == "tt1"
+    assert poster_id(text, TitleGuess { title: "Dune", year: 2000 }) == ""
+}

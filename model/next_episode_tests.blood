@@ -1,0 +1,31 @@
+/// The episode that follows another one.
+namespace kineto
+
+priv fn after(path: str, files: Vec<str>) -> str { next_episode(path, files.view_of()) ?? "" }
+
+test "the next episode comes from the same show" {
+    let files: Vec<str> = ["D:\\TV\\Dark.S01E04.mkv", "D:\\TV\\Silo.S01E03.1080p.mkv", "D:\\TV\\Silo.S01E05.1080p.mkv", "D:\\TV\\Silo.S01E04.720p.mkv", "D:\\TV\\Silo.S01E04.1080p.mkv", "D:\\TV\\Silo.S02E01.1080p.mkv"]
+    assert after("D:\\TV\\Silo.S01E03.1080p.mkv", files) == "D:\\TV\\Silo.S01E04.1080p.mkv"
+    // A missing episode is not skipped silently, but the next season may follow.
+    assert after("D:\\TV\\Silo.S01E01.1080p.mkv", files) == "D:\\TV\\Silo.S02E01.1080p.mkv"
+    assert after("D:\\TV\\Silo.S02E01.1080p.mkv", files) == ""
+}
+
+test "episodes without a title or with two in a file have a next one" {
+    assert after("D:\\Frieren\\S01E11.mkv", ["D:\\Frieren\\S01E12.mkv", "D:\\Frieren\\S01E11.mkv"]) == "D:\\Frieren\\S01E12.mkv"
+    assert after("D:\\A\\[X] Frieren - 05.mkv", ["D:\\A\\[X] Frieren - 06 [1080p].mkv"]) == "D:\\A\\[X] Frieren - 06 [1080p].mkv"
+    assert after("D:\\W\\Who.S04E10E11.mkv", ["D:\\W\\Who.S04E11.mkv", "D:\\W\\Who.S04E12.mkv"]) == "D:\\W\\Who.S04E12.mkv"
+    assert after("D:\\W\\Who.S04E10-E11.mkv", ["D:\\W\\Who.S04E12.mkv"]) == "D:\\W\\Who.S04E12.mkv"
+}
+
+test "films have no next episode" {
+    assert after("D:\\F\\Dune.2021.mkv", ["D:\\F\\Dune.Part.Two.2024.mkv"]) == ""
+    assert after("https://a.b/Silo.S01E01.mkv", ["https://a.b/Silo.S01E02.mkv"]) == ""
+}
+
+test "the sleep timer says what is left" {
+    assert sleep_line(SLEEP_OFF, 0) == "Plays on until you stop it."
+    assert sleep_line(SLEEP_AT_END, 0) == "Stops when this file ends."
+    assert sleep_line(30, 29) == "Pauses in 29 min."
+    assert sleep_line(30, 0) == "Pauses in less than a minute."
+}

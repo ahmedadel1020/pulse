@@ -25,6 +25,7 @@ priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             }
         }
     }
+    services_card(mut v, s, inner)
     v.col("set_playback", card_box(mut v, 8.0)) { mut v =>
         card_title(mut v, "Playback")
         v.row("frames", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
@@ -37,6 +38,15 @@ priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             put_text(mut v, "stop_name", "Stop and go to the start", INK_SOFT, 12.5)
             chip_button(mut v, "btn_stop", "Stop", false, s.accent, 68.0, Msg.Stop)
         }
+        switch_row(mut v, "auto_next", "Play the next episode", s.auto_next, s.accent, Msg.ToggleAutoNext)
+    }
+    v.col("set_sleep", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Sleep timer")
+        v.row("sleep", segments_box(mut v)) { mut v =>
+            let choices: Vec<(u64, str)> = [(SLEEP_OFF, "Off"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (SLEEP_AT_END, "At end")]
+            for (choice, label) in choices { segment(mut v, "sleep_$choice", label, s.sleep_choice == choice, s.accent, 5.0, inner, Msg.SetSleep(choice)) }
+        }
+        hint(mut v, "sleep_line", sleep_line(s.sleep_choice, s.sleep_left_min))
     }
     v.col("set_updates", card_box(mut v, 10.0)) { mut v =>
         card_title(mut v, "Updates")

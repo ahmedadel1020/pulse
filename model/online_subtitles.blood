@@ -1,0 +1,363 @@
+/// Subtitles from the internet: what is asked, what the services answer, and which answer fits best.
+///
+/// The services are add-ons for Stremio, which all answer in the same way. Cinemeta, also from Stremio,
+/// knows the number that IMDb gives to a title, and the add-ons are asked with that.
+namespace kineto
+
+pub const TITLE_SERVICE: str = "https://v3-cinemeta.strem.io"
+pub const SUBTITLE_SERVICE: str = "https://opensubtitles-v3.strem.io"
+
+/// Languages to choose from, by the names of `language_name`.
+pub const LANGUAGES: Vec<str> = [
+    "Arabic", "English", "French", "German", "Spanish", "Italian", "Portuguese", "Turkish", "Russian", "Ukrainian"
+    "Japanese", "Korean", "Chinese", "Hindi", "Urdu", "Persian", "Hebrew", "Dutch", "Swedish", "Norwegian"
+    "Danish", "Finnish", "Polish", "Czech", "Slovak", "Hungarian", "Romanian", "Bulgarian", "Greek", "Croatian"
+    "Serbian", "Indonesian", "Malay", "Thai", "Vietnamese"
+]
+
+/// A service that gives a link of their own to each user, on its setup page.
+pub struct SubtitleSite {
+    pub name: str
+    /// Stands for its picture.
+    pub badge: str
+    pub color: u32
+    pub setup: str
+    pub host: str
+}
+
+pub const SUBTITLE_SITES: Vec<SubtitleSite> = [
+    SubtitleSite { name: "SubSource", badge: "SS", color: 0x1f7ae0u32, setup: "https://subsource.strem.top/configure", host: "subsource.strem.top" }
+    SubtitleSite { name: "SubDL", badge: "DL", color: 0x5b45e0u32, setup: "https://stremio.subdl.com/configure", host: "subdl.com" }
+]
+
+/// A Stremio add-on that the user added. The address may hold a personal key, so it is never shown.
+@derive(Eq, Show, std.Json)
+pub struct SubtitleAddon {
+    pub name: str
+    pub url: str
+}
+
+@derive(Eq, Show)
+pub struct TitleMatch {
+    pub id: str
+    pub name: str
+    pub year: str
+}
+
+@derive(Eq, Show)
+pub struct OnlineSubtitle {
+    pub language: str
+    /// The release it was made for, or the name of the service.
+    pub label: str
+    pub url: str
+    pub score: i64
+    /// Downloading it gave nothing that can be shown.
+    pub failed: bool = false
+    /// The whole file, once it was downloaded.
+    pub text: str = ""
+}
+
+@derive(Eq, Show, Copy)
+pub enum OnlineStep {
+    Idle
+    /// Asking which title this is.
+    Title
+    /// Asking the services one after another.
+    List
+    /// Downloading `picked`.
+    File
+    /// Asking a new add-on for its name.
+    Addon
+}
+
+pub struct OnlineSearch {
+    pub step: OnlineStep = .Idle
+    /// The file that was searched for.
+    pub path: str = ""
+    pub guess: TitleGuess = TitleGuess {}
+    pub matches: Vec<TitleMatch> = []
+    pub match_at: u64 = 0
+    /// Which service is being asked: 0 for the built-in one, and then the add-ons.
+    pub service: u64 = 0
+    pub found: Vec<OnlineSubtitle> = []
+    pub picked: u64 = 0
+    /// Nobody asked for this search, so it stays quiet when it finds nothing.
+    pub by_itself: bool = false
+    /// Show the best result without being asked which.
+    pub show_best: bool = false
+    /// What is being downloaded is for the second subtitles.
+    pub for_second: bool = false
+    /// The address of the add-on that is being added.
+    pub addon: str = ""
+    /// What the panel says about the last search.
+    pub note: str = ""
+    pub languages_open: bool = false
+}
+
+/// The name in `LANGUAGES` for a code or a name, or nothing.
+pub fn known_language(tag: str) -> str {
+    let plain = tag.trim()
+    let named = language_name(plain)
+    for known in LANGUAGES {
+        if known == named || std.text.eq_ignore_ascii_case(known, plain) { return known.clone() }
+    }
+    ""
+}
+
+/// Adds the language, or removes it when it is there. The first one is preferred most.
+pub fn toggle_language(mut chosen: Vec<str>, name: str) {
+    for i in 0..chosen.len() {
+        if chosen[i] == name {
+            let _ = chosen.remove(i) ?? ""
+            return
+        }
+    }
+    chosen.push(name.clone())
+}
+
+pub fn valid_languages(saved: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in saved {
+        let known = known_language(name)
+        if !known.is_empty() && !out.contains(known) { out.push(move known) }
+    }
+    out
+}
+
+/// Text as part of a web address.
+pub fn escape_part(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let plain = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if plain {
+            out.push(text[i..i + 1])
+        } else {
+            let hi = (b >> 4).to_u64()
+            let lo = (b & 15u8).to_u64()
+            out.push("%")
+            out.push(hex[hi..hi + 1])
+            out.push(hex[lo..lo + 1])
+        }
+    }
+    out
+}
+
+pub fn title_query(g: TitleGuess) -> str {
+    let kind = if g.episode > 0 { "series" } else { "movie" }
+    "$TITLE_SERVICE/catalog/$kind/top/search=${escape_part(g.title)}.json"
+}
+
+pub fn subtitle_query(service: str, g: TitleGuess, id: str) -> str {
+    if g.episode > 0 { return "$service/subtitles/series/$id:${g.season}:${g.episode}.json" }
+    "$service/subtitles/movie/$id.json"
+}
+
+/// The address of an add-on without "/manifest.json", from what its page gives to copy.
+pub fn clean_addon(typed: str) -> Option<str> {
+    let text = typed.trim()
+    if text.starts_with("stremio://") { text = "https://${text[10..text.len()]}" }
+    let .Some(link) = clean_link(text) else { return .None }
+    let end = link.find("/manifest.json") ?? 0
+    if end == 0 { return .None }
+    .Some(link[0..end].clone())
+}
+
+/// The entry of `SUBTITLE_SITES` that an address belongs to.
+pub fn site_of(url: str) -> Option<u64> {
+    let start = (url.find("://") ?? 0) + 3
+    let end = start
+    while end < url.len() && url.byte(end) != 47u8 && url.byte(end) != 63u8 && url.byte(end) != 35u8 { end += 1 }
+    if end <= start { return .None }
+    let host = url[start..end].clone()
+    for i in 0..SUBTITLE_SITES.len() {
+        if host == SUBTITLE_SITES[i].host || host.ends_with(".${SUBTITLE_SITES[i].host}") { return .Some(i) }
+    }
+    .None
+}
+
+/// The address of the add-on in a text that was copied, if it is a finished link of `site`. Other texts are
+/// none of Pulse's business.
+pub fn copied_addon(text: str, site: u64) -> Option<str> {
+    let .Some(url) = clean_addon(text) else { return .None }
+    if !url.starts_with("https://") || site_of(url) != .Some(site) { return .None }
+    // Without the user's settings in it, the service does not answer.
+    if url[8..url.len()].contains("/") { .Some(url) } else { .None }
+}
+
+/// The name of an add-on from its manifest, or nothing when it has no subtitles.
+pub fn read_manifest(text: str) -> Option<str> {
+    try { read_manifest_name(text)? } catch { _ => .None }
+}
+
+priv fn read_manifest_name(text: str) -> Option<str> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let doc = std.json.Cursor.new(bytes.view_of())
+    let name = doc.str_or("name", "")?
+    let .Some(list) = doc.opt_field("resources")? else { return .None }
+    let gives = false
+    // Each is a name, or an object with one.
+    while list.next_elem()? is .Some(item) {
+        let what = match item.kind()? {
+            .Str => item.as_str()?
+            .Object => item.str_or("name", "")?
+            _ => ""
+        }
+        if what == "subtitles" { gives = true }
+    }
+    if gives && !name.trim().is_empty() { .Some(clean_name(name)) } else { .None }
+}
+
+/// The titles that fit, the best one first.
+pub fn read_matches(text: str, g: TitleGuess) -> Vec<TitleMatch> {
+    let all: Vec<TitleMatch> = []
+    try { read_metas(text, mut all)? } catch { _ => {} }
+    let out: Vec<TitleMatch> = []
+    for want in 0..4u64 {
+        for m in all {
+            let same = simple(m.name) == simple(g.title)
+            let year = g.year > 0 && m.year.starts_with("${g.year}")
+            let rank: u64 = if same && (year || g.year == 0) { 0 } else if year { 1 } else if same { 2 } else { 3 }
+            if rank == want && out.len() < 5 { out.push(TitleMatch { id: m.id.clone(), name: m.name.clone(), year: m.year.clone() }) }
+        }
+    }
+    out
+}
+
+priv fn read_metas(text: str, mut out: Vec<TitleMatch>) fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let list = std.json.Cursor.new(bytes.view_of()).field("metas")?
+    while list.next_elem()? is .Some(item) {
+        let id = item.str_or("id", "")?
+        if id.starts_with("tt") { out.push(TitleMatch { id, name: item.str_or("name", "")?, year: item.str_or("releaseInfo", "")? }) }
+    }
+}
+
+/// Small letters and digits only, and without "the", to compare titles.
+priv fn simple(title: str) -> str {
+    let out = ""
+    for w in title_words(title) { if w != "the" { out.push(w) } }
+    out
+}
+
+/// Words in small letters. Everything but letters and digits is a gap; letters of other scripts stay.
+priv fn title_words(text: str) -> Vec<str> {
+    let lower = std.text.ascii_lower_str(text).replace("'", "").replace("’", "")
+    let gaps = std.bytes.Bytes.new()
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        gaps.push_byte(if is_digit(b) || (b >= 97u8 && b <= 122u8) || b >= 128u8 { b } else { 32u8 })
+    }
+    let out: Vec<str> = []
+    let plain = gaps.to_str() ?? ""
+    for w in plain.split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+/// Adds the subtitles in `languages` from the answer of `service`.
+pub fn read_listing(text: str, service: str, file: str, languages: [str], mut out: Vec<OnlineSubtitle>) {
+    try { read_subtitles(text, service, file, languages, mut out)? } catch { _ => {} }
+}
+
+priv fn read_subtitles(text: str, service: str, file: str, languages: [str], mut out: Vec<OnlineSubtitle>) fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let list = std.json.Cursor.new(bytes.view_of()).field("subtitles")?
+    let mine = title_words(strip_extension(file_title(file)))
+    while list.next_elem()? is .Some(item) {
+        let url = item.str_or("url", "")?
+        let language = known_language(item.str_or("lang", "")?)
+        if !is_link(url) || language.is_empty() || !is_one_of(language, languages) { continue }
+        let release = item.str_or("subtitleFileName", "")?
+        if release.is_empty() { release = item.str_or("title", "")? }
+        let score = release_score(mine.view_of(), title_words(release).view_of())
+        out.push(OnlineSubtitle { language, label: if release.is_empty() { service.clone() } else { release }, url, score })
+    }
+}
+
+priv fn is_one_of(name: str, all: [str]) -> bool {
+    for x in all { if x == name { return true } }
+    false
+}
+
+/// How well a subtitle made for one release fits another: the lines are on time when both come from the same source.
+priv fn release_score(mine: [str], theirs: [str]) -> i64 {
+    let score: i64 = 0
+    let source = source_of(mine)
+    let other = source_of(theirs)
+    if source != "" && other != "" { score += if source == other { 12 } else { -6 } }
+    for i in 0..mine.len() {
+        let same = false
+        for w in theirs { if w == mine[i] { same = true } }
+        // The last word is mostly the group that made the release.
+        if same { score += if i + 1 == mine.len() { 8 } else { 1 } }
+    }
+    score
+}
+
+priv fn source_of(words: [str]) -> str {
+    for w in words {
+        match w {
+            "bluray" | "blu" | "bdrip" | "brrip" | "remux" | "bdremux" | "bd" => return "disc"
+            "web" | "webrip" | "webdl" | "amzn" | "nf" | "atvp" | "dsnp" | "hmax" => return "web"
+            "hdtv" | "pdtv" => return "tv"
+            "dvdrip" | "dvd" => return "dvd"
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// A release name without the title, year, and episode, which are the same in all results.
+pub fn short_release(label: str, title: str) -> str {
+    let known = title_words(title)
+    let words = name_words(if label.len() > 4 && label.byte(label.len() - 4) == 46u8 { strip_extension(label) } else { label.clone() })
+    let out: Vec<str> = []
+    for w in words {
+        let parts = title_words(w)
+        let same = w == "-" || read_episode(std.text.ascii_lower_str(w)).is_some()
+        if !same && w.len() == 4 { same = (std.num.parse_u64(w) catch { _ => 0 }) >= 1900 }
+        if !same {
+            same = true
+            for p in parts { if !is_one_of(p, known.view_of()) { same = false } }
+        }
+        if out.len() > 0 || !same { out.push(w.clone()) }
+    }
+    if out.len() == 0 { label.clone() } else { std.text.join(out, " ") }
+}
+
+/// In the order of `languages`, the best first, and at most `each` for a language.
+pub fn sort_listing(all: Vec<OnlineSubtitle>, languages: [str], each: u64) -> Vec<OnlineSubtitle> {
+    let out: Vec<OnlineSubtitle> = []
+    for language in languages {
+        let used: Vec<u64> = []
+        for _n in 0..each {
+            let best: Option<u64> = .None
+            for i in 0..all.len() {
+                if all[i].language != language || used.contains(i) { continue }
+                let better = if best is .Some(b) { all[i].score > all[b].score } else { true }
+                if better { best = .Some(i) }
+            }
+            let .Some(i) = best else { break }
+            used.push(i)
+            out.push(OnlineSubtitle { language: all[i].language.clone(), label: all[i].label.clone(), url: all[i].url.clone(), score: all[i].score })
+        }
+    }
+    out
+}
+
+/// The entry to show without being asked: the first that is not known to fail.
+pub fn best_online(found: [OnlineSubtitle]) -> Option<u64> {
+    for i in 0..found.len() { if !found[i].failed { return .Some(i) } }
+    .None
+}
+
+/// The file's own track in the most preferred language that it has, with the place of that language.
+pub fn own_in_languages(tracks: [SubtitleTrack], languages: [str]) -> Option<(u64, u64)> {
+    for place in 0..languages.len() {
+        for i in 0..tracks.len() {
+            if tracks[i].language == languages[place] && !tracks[i].forced { return .Some((i, place)) }
+        }
+    }
+    .None
+}

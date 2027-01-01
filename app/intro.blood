@@ -1,0 +1,16 @@
+/// Reads where the intro is when a file opens, and shows the button that skips it.
+namespace kineto
+
+/// Returns whether the button appeared or went.
+priv fn watch_intro(mut s: PlayerState) -> bool needs { std.sys.Fs } {
+    if s.track_open && s.duration_ms > 0 {
+        if current_track(s) is .Some(track) && track.path != s.intro.path {
+            let chapters = read_chapters(track.path)
+            note_intro(mut s, track.path, chapters.view_of())
+        }
+    }
+    let offered = offers_intro(s)
+    let changed = offered != s.intro.offered
+    s.intro.offered = offered
+    changed
+}

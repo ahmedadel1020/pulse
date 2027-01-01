@@ -18,13 +18,13 @@ A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your vi
 
 ### Updates
 
-Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent.
+Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent with that.
 
 Turn this off with **Settings → Automatic: off**; **Check for updates** still works. The portable zip only tells you about new versions. Versions before 0.5.0 cannot update themselves, so install 0.5.0 by hand.
 
 ## Android
 
-For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. It also plays web links, including `.m3u8` streams. Anime4K, the equalizer, and the color sliders are only on Windows.
+For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles, also in two languages at once, with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
@@ -34,16 +34,20 @@ When you go to another app while a video plays, it goes on in a small window. **
 | Gesture on the picture | Effect |
 | --- | --- |
 | **Tap** | Show or hide the controls |
-| **Double-tap** | Play / Pause |
+| **Drag the seek bar** | Show the scene and the time under your finger |
+| **Double-tap** in the middle | Play / Pause |
+| **Double-tap** on the left or right side | 5 seconds back or forward, and 5 more for each further tap |
 | **Swipe left or right**, also after holding | Seek back or forward |
 | **Swipe up or down** on the left half | Screen brightness |
 | **Swipe up or down** on the right half | Volume |
 
+The main screen lists the videos on your phone, the newest first, with a line that shows how far you watched each. Android asks once whether Pulse may see them. **Back** returns from a video to this list. Type a few words of the name or folder in the search field to find a video.
+
 The list button has the queue, where you add files and web links, repeat a part of a video, and save the queue as a playlist. Playlists keep the files that you opened in Pulse itself; Android does not let Pulse open files again that came from another app.
 
-The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, and the audio delay.
+The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, the equalizer with its presets, and the audio delay.
 
-Subtitles in a file show by themselves, in the language you chose last or else the phone's language.
+Subtitles in a file show by themselves, in your languages for online subtitles, the one you chose last, or else the phone's language. Pulse finds others on the internet; see [Online subtitles](#online-subtitles).
 
 Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
@@ -59,6 +63,37 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
 - **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4. Picture-based subtitles (PGS, VobSub) are not supported.
 
+### Next episode and sleep timer
+
+When a file such as `Silo.S01E03.mkv` ends and nothing else is in the queue, Pulse plays `Silo.S01E04.mkv` from the same folder. A card shows it for 8 seconds first, with **Cancel** and **Play now**. The **Next** button goes there at once. Turn this off with **Settings → Play the next episode**.
+
+**Settings → Sleep timer** pauses after 15, 30, or 60 minutes, or stops when the file ends. Both work on Windows and Android. On Android, Pulse finds the next episode only when it may see your videos.
+
+### Skip the intro
+
+While the intro of an episode plays, **Skip intro** goes to where the episode starts. On Windows, `K` does the same. Pulse knows the place from files that name their chapters, such as "Opening". For other files, mark it once: open **Queue**, press **Start here** beside **Intro of** the show where the intro starts, and **End here** where it ends. All episodes of that show then have the button. This works on Windows and Android.
+
+### Shows, films, and what you have not finished
+
+Episodes are grouped by show, and films have a page of their own, where you can go on, start over, or mark the film as watched. An episode or a film counts as watched once you have played nine tenths of it. **Continue watching** lists everything you began and did not finish, the last one first.
+
+- **Windows:** open **Library** in the side panel. Pulse looks in the folders of the files you have played; **Add a folder** adds others, with the folders inside them. Click the check mark of an episode to change whether it was watched. The start screen shows what you have not finished, too; **×** in the Library takes a file off that list.
+- **Android:** choose **Shows** or **Films** on the main screen. Hold an episode to change whether it was watched, or hold a video under **Continue watching** to take it off the list.
+- **Posters** are off at first. When you turn them on, Pulse sends the names of your shows and films, and nothing else, to Cinemeta, a public service that Pulse does not run. It keeps the posters on your device.
+
+Films are found by a year or release words in the name, such as `Dune.2021.mkv`, or because they are at least 40 minutes long. Shows are found by file names such as `Silo.S01E03.mkv`, or by the folder when the file is only named `S01E03`.
+
+## Online subtitles
+
+Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. This works on Windows and Android.
+
+- **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
+- **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
+- **SubSource and SubDL:** open **Settings**, and click one under **Online subtitles**. Its setup page opens in your browser. Enter your free key from that service there, and choose your languages. At the end, press **Copy**, and Pulse connects by itself. On Android, **Install** works too.
+- **Other Stremio add-ons for subtitles:** choose **Add another Stremio add-on** in the same place, and paste the link that ends in `manifest.json`.
+- **Your key:** the link holds it, so Pulse keeps the link only on your device and never shows it. Pulse looks at what you copy only while you connect a service, and for half an hour at most.
+- **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent for subtitles. Turn off **Search when a video opens** to search only when you press the button.
+
 ## Features
 
 - **Native Pure Black UI** — Built with Blood's GPU `ui` + `ui.kit` stack (Direct3D 12 / DirectWrite), hairline dark borders, rounded control deck, and zero background console window (`/SUBSYSTEM:WINDOWS`).
@@ -72,6 +107,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
   - Embedded SRT / WebVTT / ASS / SSA subtitles from files of any size, read in the background through the file's index when it has one
   - Bounded `2 MB` streaming MKV cluster reader with persistent `ac3` (AC-3 / E-AC-3 / DDP 5.1) → **WASAPI** PCM playback
   - Background `scope` / `fork` HEVC decoder & BT.709 8-bit/10-bit YUV 4:2:0 → BGRA32 converter
+- **DTS Sound** — Plays DTS, DTS-ES, DTS 96/24, and DTS-HD tracks of MKV files, which Windows cannot, in stereo with [dcadec](https://github.com/foo86/dcadec).
 - **Anime4K** — Click **A4K** beside **CC** to sharpen and upscale anime with [Anime4K](https://github.com/bloc97/Anime4K) on the graphics card. **Picture** has its modes A, B, and C, and Fast or High quality. It does not run on HDR video.
 - **Picture Size & Saved Pictures** — **Picture** shows the whole video (**Fit**), removes black bars by cutting off the edges (**Fill**), or stretches it. **Save this picture** puts a PNG, without subtitles, in the folder `Pulse` of your pictures.
 - **Small Player** — The button beside fullscreen keeps the video in front of other apps. Drag it, or resize it at its edges. Point at it for its buttons; double-click to go back.
@@ -80,9 +116,11 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Repeat a Part** — Press `L` where a part starts and again where it ends, and it repeats until you press `L` once more. **Queue** has a button for it too, and white marks on the seek bar show the part.
 - **Playlists** — **Queue → Playlists** saves the queue under a name and plays it again later. Deleting a playlist leaves your files alone.
 - **Equalizer** — In **Sound**, raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
-- **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, position, color, and background. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
+- **Subtitle Timing** — When subtitles are early or late, choose **Match a line I hear** in the subtitles panel and press the line at the moment you hear it. Also on Android.
+- **Two Languages at Once** — Add **Second subtitles** in the same panel, such as English below and Arabic above. Each has a delay of its own. Other files with both languages then show both. Also on Android.
+- **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the color, background, font, size, position, weight, and edge. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Library**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls
@@ -94,7 +132,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | **Double left-click** | Toggle Fullscreen |
 | **Right-click** | Open / Toggle Settings |
 | **Wheel** | Volume ±5% |
-| **Point at the seek bar** | Show the time there |
+| **Point at the seek bar** | Show the scene and the time there |
 | **Drop files, a folder, or subtitles** | Play or load them |
 | **Top / Bottom edge hover** | Reveal fullscreen controls |
 
@@ -110,6 +148,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | `C` | Picture size: Fit, Fill, Stretch |
 | `P` | Save the picture |
 | `L` | Repeat a part: set its start, then its end, then stop |
+| `K` | Skip the intro |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
 | `[` / `]` | Slower / Faster (`0.25x–4x`) |
@@ -151,7 +190,7 @@ gradle assembleDebug
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.6.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.8.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.
@@ -170,20 +209,21 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `main.blood` | Opens the window and runs the `Runner` event loop |
 | `app/` | What happens on each message or tick: `Msg`, the pure reducer, native dispatch, opening files, hotkeys, saved session |
 | `model/` | Plain data and rules with no I/O: player state, queue, themes, formatting, and window geometry (`chrome.blood`) |
-| `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
+| `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, DTS, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, updater |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, posters, updater, and the filter and held picture that make Anime4K switch smoothly |
 | `android/` | The Android app (Kotlin and Media3) and its emulator test |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |
 | `*_tests.blood` | Unit tests, next to the code they cover |
-| `vendor/` | Vendored pure-Blood `mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc` from `smear` |
+| `vendor/` | Vendored pure-Blood `mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc` from `smear`, and the C library `dcadec` |
 
 ## Credits
 
 - Built with **[Blood](https://github.com/anomalyco/blood)** (`v0.0.28`)
 - Upscaling by **[Anime4K](https://github.com/bloc97/Anime4K)** (MIT)
+- DTS decoding by **[dcadec](https://github.com/foo86/dcadec)** (LGPL 2.1 or later), unchanged in `vendor/dcadec`
 - Android playback by **[AndroidX Media3](https://github.com/androidx/media)** (Apache 2.0)
 - Pure-Blood media libraries vendored from **[alecharmon/smear](https://github.com/alecharmon/smear)**
 

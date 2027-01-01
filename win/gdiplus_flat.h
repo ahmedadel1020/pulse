@@ -25,6 +25,8 @@ int WINAPI GdipDrawImageRectI(GpGraphics *g, GpImage *image, INT x, INT y, INT w
 int WINAPI GdipSetInterpolationMode(GpGraphics *g, int mode);
 int WINAPI GdipSetPixelOffsetMode(GpGraphics *g, int mode);
 int WINAPI GdipDeleteGraphics(GpGraphics *g);
+int WINAPI GdipTranslateWorldTransform(GpGraphics *g, float dx, float dy, int order);
+int WINAPI GdipResetWorldTransform(GpGraphics *g);
 int WINAPI GdipSetSmoothingMode(GpGraphics *g, int mode);
 int WINAPI GdipCreatePath(int fill_mode, GpPath **out);
 int WINAPI GdipCreatePath2(const GpPointF *points, const BYTE *types, INT count, int fill_mode, GpPath **out);

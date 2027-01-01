@@ -92,3 +92,28 @@ test "a menu used in fullscreen does not replace the queue in the window" {
         assert panel_shown(s) && s.drawer_tab == .Queue
     }
 }
+
+test "a background color shows at once and the style survives a restart" {
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        assert is_plain_subtitle_style(s.subtitle_style)
+        apply_msg(mut s, Msg.SetSubtitleBackColor(3))
+        assert s.subtitle_style.background_color == "Navy" && s.subtitle_style.background == SUBTITLE_BACK_START
+        // A strength that the user chose stays.
+        apply_msg(mut s, Msg.SetSubtitleBackground(25.0))
+        apply_msg(mut s, Msg.SetSubtitleBackColor(2))
+        assert s.subtitle_style.background == 25.0 && subtitle_back_hex(s.subtitle_style.background_color) == 0xffffffu32
+        apply_msg(mut s, Msg.SetSubtitleEdge(2))
+        apply_msg(mut s, Msg.SetSubtitleBold(false))
+        let back = decode_state(encode_state(PersistedState { subtitle_style: valid_subtitle_style(s.subtitle_style) }))?
+        assert back.subtitle_style.background_color == "White" && back.subtitle_style.edge == "Shadow" && !back.subtitle_style.bold
+        apply_msg(mut s, Msg.ResetSubtitleStyle)
+        assert is_plain_subtitle_style(s.subtitle_style)
+    }
+}
+
+test "unknown colors and edges fall back" {
+    let s = valid_subtitle_style(SubtitleStyle { background_color: "Plaid", edge: "Glow" })
+    assert s.background_color == "Black" && s.edge == "Outline" && s.bold
+    assert subtitle_edge_index("None") == 0 && subtitle_edge_index("Shadow") == 2
+}

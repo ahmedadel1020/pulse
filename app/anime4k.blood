@@ -2,7 +2,9 @@
 namespace kineto
 
 priv fn sync_native_anime4k(s: PlayerState) needs { KinetoWinSys } {
-    KinetoWinSys.set_anime4k(anime4k_code(s.anime4k, s.anime4k_mode), if s.anime4k_high { 1 } else { 0 })
+    let high = if s.anime4k_high { 1 } else { 0 }
+    let ready = if s.anime4k_ready { 1 } else { 0 }
+    KinetoWinSys.set_anime4k(anime4k_code(s.anime4k, s.anime4k_mode), high, ready)
 }
 
 /// Whether the current track shows video that Pulse's own renderer may draw.
@@ -16,12 +18,15 @@ priv fn has_open_video(s: PlayerState) -> bool {
 priv fn reopen_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     let .Some(idx) = s.current_index else { return }
     let status = s.status
-    let at = s.position_ms
+    // Exactly where it is now, so that no part plays twice.
+    let now = if status == .Playing && !s.smear.active { MediaEngine.position_ms() } else { 0 }
+    let at = if now > 0 { now } else { s.position_ms }
     if is_link(s.queue[idx].path) {
         let url = std.bytes.of_str(s.queue[idx].path)
         KinetoWinSys.link_prepare(url.view_of())
     }
-    if !load_track_at(mut s, idx) {
+    KinetoWinSys.mf_hold_picture()
+    if !load_track_from(mut s, idx, at) {
         if s.link_wait {
             // The server is slow, so it goes on later.
             s.position_ms = at
@@ -31,8 +36,8 @@ priv fn reopen_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
         settle_fallback(mut s)
         return
     }
-    s.position_ms = at
-    MediaEngine.seek_ms(at)
+    // A new session shows nothing until it starts or jumps.
+    if at == 0 && status != .Playing { MediaEngine.seek_ms(0) }
     settle_fallback(mut s)
     s.status = status
     if status == .Playing { MediaEngine.play() }
@@ -87,6 +92,10 @@ priv fn watch_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std
         s.anime4k = false
         sync_native_anime4k(s)
         reopen_track(mut s)
-        show_notice(mut s, if was_on { "Anime4K was turned off: the graphics card failed" } else { "Colors were not changed: the graphics card failed" })
+        if was_on {
+            show_notice(mut s, "Anime4K was turned off: the graphics card failed")
+        } else if s.video_adjust != VideoAdjust.neutral() {
+            show_notice(mut s, "Colors were not changed: the graphics card failed")
+        }
     }
 }

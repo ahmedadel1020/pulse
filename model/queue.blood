@@ -92,8 +92,9 @@ pub fn upsert_resume(mut entries: Vec<ResumeEntry>, path: str, pos_ms: u64, dur_
     if path.is_empty() { return }
     for i in 0..entries.len() {
         if entries[i].path == path {
-            entries[i] = ResumeEntry { path: path.clone(), position_ms: pos_ms, duration_ms: dur_ms }
-            return
+            // The file played last stays at the end.
+            let _ = entries.remove(i) catch { _ => return }
+            break
         }
     }
     entries.push(ResumeEntry { path: path.clone(), position_ms: pos_ms, duration_ms: dur_ms })

@@ -58,6 +58,12 @@ pub struct ChromeInput {
     pub seek_x: Option<f32> = .None
     /// The box that asks for a web address or a name shows over the video.
     pub entry_open: bool = false
+    /// The card with the episode that starts soon shows over the video.
+    pub next_open: bool = false
+    /// The box over the seek bar has a picture of the scene.
+    pub seek_picture: bool = false
+    /// The button that skips the intro shows over the video.
+    pub skip_open: bool = false
     pub w: f32
     pub h: f32
 }
@@ -87,7 +93,7 @@ pub fn panel_width(layout: UiLayout, drawer_open: bool) -> f32 {
 /// The native video window draws above the UI, so docked chrome is kept out of its bounds and
 /// floating chrome is cut out of it.
 pub fn chrome_layout(input: ChromeInput) -> Chrome {
-    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, seek_x, entry_open, w, h } = input
+    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, seek_x, entry_open, next_open, skip_open, seek_picture, w, h } = input
     let panel = panel_width(layout, drawer_open)
     let c = Chrome {
         left: 0.0, top: 0.0, right: panel, bottom: 0.0, radius: 0.0, subtitle_lift: 18.0
@@ -96,6 +102,14 @@ pub fn chrome_layout(input: ChromeInput) -> Chrome {
     if entry_open {
         let (left, top) = entry_box_at(w, h)
         push_all(mut c.holes, [left, top, ENTRY_W, ENTRY_H, ENTRY_RADIUS])
+    }
+    if next_open {
+        let (left, top) = next_box_at(input)
+        push_all(mut c.holes, [left, top, NEXT_W, NEXT_H, ENTRY_RADIUS])
+    }
+    if skip_open {
+        let (left, top) = skip_box_at(input)
+        push_all(mut c.holes, [left, top, SKIP_W, SKIP_H, SKIP_H * 0.5])
     }
     if !fullscreen {
         match layout {
@@ -137,10 +151,11 @@ pub fn chrome_layout(input: ChromeInput) -> Chrome {
         c.subtitle_lift = bar.gap + bar.h + 8.0
     }
     if seek_x is .Some(x) {
-        let (left, top) = seek_tip_at(seek_line(input), x, w)
-        push_all(mut c.holes, [left, top, SEEK_TIP_W, SEEK_TIP_H, 7.0])
+        let (left, top) = seek_tip_at(seek_line(input), x, w, seek_picture)
+        let (tip_w, tip_h) = seek_tip_size(seek_picture)
+        push_all(mut c.holes, [left, top, tip_w, tip_h, 7.0])
         // Subtitles are drawn above everything, so they make room.
-        c.subtitle_lift += SEEK_TIP_H + 12.0
+        c.subtitle_lift += tip_h + 12.0
     }
     c
 }
@@ -158,6 +173,26 @@ pub fn entry_box_at(w: f32, h: f32) -> (f32, f32) {
     (std.f32.round((w - ENTRY_W) * 0.5), std.f32.round((h - ENTRY_H) * 0.38))
 }
 
+pub const NEXT_W: f32 = 340.0
+pub const NEXT_H: f32 = 112.0
+
+/// Left and top of the card with the next episode: at the right, over the controls.
+pub fn next_box_at(input: ChromeInput) -> (f32, f32) {
+    let rim = if input.layout == .Minimal && !input.fullscreen { RIM_INSET } else { 0.0 }
+    (input.w - panel_width(input.layout, input.drawer_open) - rim - NEXT_W - 20.0, std.f32.round(seek_line(input).top - NEXT_H - 14.0))
+}
+
+pub const SKIP_W: f32 = 124.0
+pub const SKIP_H: f32 = 40.0
+
+/// Left and top of the button that skips the intro, where the card with the next episode shows later.
+pub fn skip_box_at(input: ChromeInput) -> (f32, f32) {
+    let (left, top) = next_box_at(input)
+    (left + NEXT_W - SKIP_W, top + NEXT_H - SKIP_H)
+}
+
+pub const SEEK_PICTURE_W: f32 = 224.0
+pub const SEEK_PICTURE_H: f32 = 126.0
 pub const SEEK_TIP_W: f32 = 78.0
 pub const SEEK_TIP_H: f32 = 26.0
 
@@ -195,6 +230,11 @@ pub fn seek_ratio_at(line: SeekLine, x: f32, y: f32) -> Option<f32> {
 }
 
 /// Left and top of the time box over the pointer.
-pub fn seek_tip_at(line: SeekLine, x: f32, w: f32) -> (f32, f32) {
-    (std.num.clamp(x - SEEK_TIP_W * 0.5, 4.0, w - SEEK_TIP_W - 4.0), line.top - SEEK_TIP_H - 8.0)
+pub fn seek_tip_at(line: SeekLine, x: f32, w: f32, picture: bool) -> (f32, f32) {
+    let (tip_w, tip_h) = seek_tip_size(picture)
+    (std.num.clamp(x - tip_w * 0.5, 4.0, std.num.max(w - tip_w - 4.0, 4.0)), line.top - tip_h - 8.0)
+}
+
+pub fn seek_tip_size(picture: bool) -> (f32, f32) {
+    if picture { (SEEK_PICTURE_W + 8.0, SEEK_PICTURE_H + SEEK_TIP_H + 4.0) } else { (SEEK_TIP_W, SEEK_TIP_H) }
 }

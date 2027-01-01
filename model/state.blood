@@ -17,6 +17,28 @@ pub enum DrawerTab {
     Subtitles
     Look
     Recent
+    Shows
+}
+
+/// What the web is being asked for a poster.
+@derive(Copy, Eq, Show)
+pub enum PosterStep { Idle, Title, Picture }
+
+/// Whether the open file gives pictures for the seek bar.
+@derive(Copy, Eq, Show)
+pub enum GivesPictures { Unknown, With, Without }
+
+/// The scene under the pointer on the seek bar.
+pub struct SeekPicture {
+    pub path: str = ""
+    pub state: GivesPictures = .Unknown
+    /// Kept between files, as each picture replaces the one before.
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// `image` is from this visit of the pointer.
+    pub fresh: bool = false
+    pub asked: Option<u64> = .None
+    /// The one asked for is still to come.
+    pub due: bool = false
 }
 
 /// Queue card artwork. `image` is empty when the shell has no thumbnail for the file.
@@ -60,8 +82,20 @@ pub struct PlayerState {
     pub subtitles_unsupported: u64 = 0
     /// Reads the chosen embedded track of an MKV bit by bit.
     pub subtitle_scan: TitleScan = TitleScan {}
+    /// The search for subtitles on the internet, and what it is made with.
+    pub online: OnlineSearch = OnlineSearch {}
+    /// Names from `LANGUAGES`, the one to show first in front.
+    pub subtitle_languages: Vec<str> = []
+    pub subtitle_addons: Vec<SubtitleAddon> = []
+    /// Search as soon as a video opens that has none in the first language.
+    pub online_auto: bool = true
     /// Above zero, subtitles show later. Kept only for the current file.
     pub subtitle_delay_ms: i64 = 0
+    /// Other subtitles above those, and the language to choose them by in other files, or nothing.
+    pub second: SecondSubtitle = SecondSubtitle {}
+    pub second_language: str = ""
+    /// The list of lines to press the heard one in starts with the first line from this time.
+    pub match_from: Option<u64> = .None
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     /// A sample line shows until then, so that style changes can be seen between lines.
     pub subtitle_preview_until_ms: u64 = 0
@@ -83,6 +117,8 @@ pub struct PlayerState {
     pub anime4k: bool = false
     pub anime4k_mode: Anime4kMode = .A
     pub anime4k_high: bool = false
+    /// Anime4K was used before, so videos open in a way that lets it be switched on without a break.
+    pub anime4k_ready: bool = false
     /// Whether it was said that the graphics card is too slow, for the current setting and file.
     pub anime4k_slow_told: bool = false
     pub recent: Vec<str> = []
@@ -113,6 +149,34 @@ pub struct PlayerState {
     /// The part of the current file that repeats. It repeats once both are set.
     pub loop_from: Option<u64> = .None
     pub loop_to: Option<u64> = .None
+    /// Where the open file has its intro, and the ones marked for whole shows.
+    pub intro: IntroState = IntroState {}
+    pub intros: Vec<ShowIntro> = []
+    /// Shows in the folders of played episodes and in `show_folders`, as of the last look.
+    pub shows: Vec<TvShow> = []
+    /// Films in the same folders and in those of played films.
+    pub films: Vec<Film> = []
+    /// What was begun and not finished, and whether the panel lists all of it.
+    pub unfinished: Vec<str> = []
+    pub unfinished_as_of: str = ""
+    pub unfinished_all: bool = false
+    /// The library lists films and not shows.
+    pub films_shown: bool = false
+    pub shows_fresh: bool = false
+    pub show_folders: Vec<str> = []
+    /// The key of the show or film whose page is open, or empty.
+    pub show_open: str = ""
+    /// From `watch_key`.
+    pub watched: Vec<str> = []
+    /// Get posters from the internet, which tells the service the names of the shows and films.
+    pub show_posters: bool = false
+    pub posters: Vec<ShowPoster> = []
+    pub poster_images: Vec<PosterImage> = []
+    /// Not tried again until Pulse starts anew.
+    pub posters_failed: Vec<str> = []
+    pub poster_step: PosterStep = .Idle
+    pub poster_show: str = ""
+    pub poster_title: TitleGuess = TitleGuess {}
     pub playlists: Vec<Playlist> = []
     /// The queue tab shows the playlists.
     pub playlists_shown: bool = false
@@ -125,8 +189,17 @@ pub struct PlayerState {
     pub link_play: bool = true
     /// Check when Pulse starts, and install when it closes.
     pub auto_update: bool = true
+    /// Go on with the next episode in the folder when the queue ends, and the one that starts soon.
+    pub auto_next: bool = true
+    pub next_up: Option<NextUp> = .None
+    /// The sleep timer: `SLEEP_OFF`, `SLEEP_AT_END`, or minutes. Then when it pauses, on the system clock.
+    pub sleep_choice: u64 = 0
+    pub sleep_at_ms: u64 = 0
+    pub sleep_left_min: u64 = 0
     /// Pointer over the seek bar, and the time there.
+    pub connecting: Option<Connecting> = .None
     pub seek_hover: Option<SeekHover> = .None
+    pub seek_picture: SeekPicture = SeekPicture {}
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
 }
@@ -141,6 +214,8 @@ pub struct SeekHover {
 pub enum EntryKind {
     Link
     PlaylistName
+    SubtitleTitle
+    Addon
 }
 
 pub struct Entry {
@@ -179,6 +254,7 @@ pub fn open_panel_tab(mut s: PlayerState, tab: DrawerTab) {
 
 /// Closes the side panel. It opens on the queue or another kept tab the next time, not on a menu.
 pub fn hide_panel(mut s: PlayerState) {
+    s.match_from = .None
     show_panel(mut s, false)
     if is_menu_tab(s.drawer_tab) { s.drawer_tab = s.tab_before_menu }
 }
@@ -191,10 +267,20 @@ pub fn close_menu(mut s: PlayerState) {
     show_panel(mut s, back)
 }
 
+/// The user is on the setup page of entry `site` of `SUBTITLE_SITES`, and Pulse waits for the link.
+@derive(Copy)
+pub struct Connecting {
+    pub site: u64
+    /// `copied_number` when it was last looked at.
+    pub copied: u32
+    /// When it counts as given up.
+    pub until_ms: u64
+}
+
 pub const MENU_CLOSE_AFTER_MS: u64 = 5000
 
 pub fn should_close_menu(s: PlayerState, now_ms: u64) -> bool {
-    panel_shown(s) && is_menu_tab(s.drawer_tab) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
+    panel_shown(s) && is_menu_tab(s.drawer_tab) && !(s.drawer_tab == .Subtitles && s.match_from.is_some()) && !(s.drawer_tab == .Look && s.connecting.is_some()) && now_ms >= s.panel_touched_ms + MENU_CLOSE_AFTER_MS
 }
 
 /// The subtitle lines to show now, with the delay applied.
@@ -203,6 +289,20 @@ pub fn visible_subtitle(s: PlayerState) -> Option<str> {
     let at = s.position_ms.to_i64() - s.subtitle_delay_ms
     if at < 0 { return .None }
     active_cue_text(s.subtitle_cues.view_of(), at.to_u64())
+}
+
+/// How long the event loop may wait, at most `most`, so that the next line appears and goes on time.
+pub fn subtitle_wait_ms(s: PlayerState, most: u64) -> u64 {
+    if s.status != .Playing || !s.subtitles_enabled { return most }
+    let at = s.position_ms.to_i64() - s.subtitle_delay_ms
+    let left: Option<i64> = .None
+    if next_cue_change(s.subtitle_cues.view_of(), at) is .Some(next) { left = .Some(next - at) }
+    if s.second.track.is_some() {
+        let second_at = s.position_ms.to_i64() - s.second.delay_ms
+        if next_cue_change(s.second.cues.view_of(), second_at) is .Some(next) { left = .Some(std.num.min(next - second_at, left ?? std.i64.MAX)) }
+    }
+    let .Some(ms) = left else { return most }
+    std.num.clamp((ms.to_f32() / std.num.max(s.speed, 0.25)).to_u64(), 5, most)
 }
 
 /// Forgets the subtitles of the current file and their delay.
@@ -214,6 +314,9 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitles_unsupported = 0
     s.subtitle_scan = TitleScan {}
     s.subtitle_delay_ms = 0
+    s.second = SecondSubtitle {}
+    s.match_from = .None
+    if s.online.step != .Addon { s.online = OnlineSearch {} }
 }
 
 /// Starts over with the audio track, delay, and repeated part when `path` is another file than before.
@@ -257,6 +360,9 @@ pub struct PersistedState {
     pub playlist_open: bool = true
     pub subtitles_enabled: bool = true
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
+    pub subtitle_languages: Vec<str> = []
+    pub subtitle_addons: Vec<SubtitleAddon> = []
+    pub online_auto: bool = true
     pub layout: str = "obsidian"
     pub accent: str = "crimson"
     pub audio_language: str = ""
@@ -267,11 +373,19 @@ pub struct PersistedState {
     pub anime4k: bool = false
     pub anime4k_mode: str = "a"
     pub anime4k_high: bool = false
+    pub anime4k_ready: bool = false
     pub auto_update: bool = true
+    pub auto_next: bool = true
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
     pub playlists: Vec<Playlist> = []
+    pub intros: Vec<ShowIntro> = []
+    pub show_folders: Vec<str> = []
+    pub watched: Vec<str> = []
+    pub show_posters: bool = false
+    pub posters: Vec<ShowPoster> = []
+    pub second_language: str = ""
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
@@ -292,6 +406,9 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         playlist_open: s.playlist_open
         subtitles_enabled: s.subtitles_enabled
         subtitle_style: valid_subtitle_style(s.subtitle_style)
+        subtitle_languages: s.subtitle_languages.clone()
+        subtitle_addons: s.subtitle_addons.clone()
+        online_auto: s.online_auto
         layout: layout_tag(s.layout)
         accent: accent_tag(s.accent)
         audio_language: s.audio_language.clone()
@@ -302,11 +419,19 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         anime4k: s.anime4k
         anime4k_mode: anime4k_mode_tag(s.anime4k_mode)
         anime4k_high: s.anime4k_high
+        anime4k_ready: s.anime4k_ready
         auto_update: s.auto_update
+        auto_next: s.auto_next
         queue: move queue
         recent: s.recent.clone()
         resume: move resume
         playlists: s.playlists.clone()
+        intros: s.intros.clone()
+        show_folders: s.show_folders.clone()
+        watched: s.watched.clone()
+        show_posters: s.show_posters
+        posters: s.posters.clone()
+        second_language: s.second_language.clone()
     }
 }
 
@@ -320,6 +445,9 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.playlist_open = saved.playlist_open
     s.subtitles_enabled = saved.subtitles_enabled
     s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
+    s.subtitle_languages = valid_languages(saved.subtitle_languages)
+    s.subtitle_addons = saved.subtitle_addons.clone()
+    s.online_auto = saved.online_auto
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)
     s.audio_language = saved.audio_language.clone()
@@ -330,10 +458,18 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.anime4k = saved.anime4k
     s.anime4k_mode = parse_anime4k_mode(saved.anime4k_mode)
     s.anime4k_high = saved.anime4k_high
+    s.anime4k_ready = saved.anime4k_ready || saved.anime4k
     s.auto_update = saved.auto_update
+    s.auto_next = saved.auto_next
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
     s.playlists = saved.playlists.clone()
+    s.intros = saved.intros.clone()
+    s.show_folders = saved.show_folders.clone()
+    s.watched = saved.watched.clone()
+    s.show_posters = saved.show_posters
+    s.posters = saved.posters.clone()
+    s.second_language = saved.second_language.clone()
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)

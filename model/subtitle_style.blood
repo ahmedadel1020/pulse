@@ -5,7 +5,16 @@ namespace kineto
 pub const SUBTITLE_FONTS: [str; 8] = ["Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana", "Times New Roman", "Georgia", "Consolas"]
 
 /// Colors offered for the text, by the name in the settings file.
-pub const SUBTITLE_COLORS: [(str, u32); 6] = [("White", 0xffffffu32), ("Yellow", 0xffe14du32), ("Cyan", 0x6ee7ffu32), ("Green", 0x8cf08cu32), ("Orange", 0xffb057u32), ("Gray", 0xc8c8c8u32)]
+pub const SUBTITLE_COLORS: [(str, u32); 10] = [("White", 0xffffffu32), ("Yellow", 0xffe14du32), ("Cyan", 0x6ee7ffu32), ("Green", 0x8cf08cu32), ("Orange", 0xffb057u32), ("Gray", 0xc8c8c8u32), ("Pink", 0xff9ad5u32), ("Red", 0xff5c5cu32), ("Blue", 0x7aa7ffu32), ("Black", 0x000000u32)]
+
+/// Colors offered behind the text.
+pub const SUBTITLE_BACK_COLORS: [(str, u32); 8] = [("Black", 0x000000u32), ("Gray", 0x3c3c42u32), ("White", 0xffffffu32), ("Navy", 0x10235cu32), ("Red", 0x7a1018u32), ("Green", 0x0f4a26u32), ("Purple", 0x43206bu32), ("Yellow", 0xffe14du32)]
+
+/// What sets the letters off from the picture.
+pub const SUBTITLE_EDGES: [str; 3] = ["None", "Outline", "Shadow"]
+
+/// How strong a background starts when its color is chosen while there is none.
+pub const SUBTITLE_BACK_START: f32 = 60.0
 
 pub const SUBTITLE_SIZE_MIN: f32 = 14.0
 pub const SUBTITLE_SIZE_MAX: f32 = 72.0
@@ -20,8 +29,11 @@ pub struct SubtitleStyle {
     /// 0 is the bottom of the video, just above the controls, and 100 the top.
     pub position: f32 = 0.0
     pub color: str = "White"
-    /// Percent of black behind the text.
+    /// How much of the picture the color behind the text covers, in percent.
     pub background: f32 = 0.0
+    pub background_color: str = "Black"
+    pub edge: str = "Outline"
+    pub bold: bool = true
 }
 
 /// `style` with every value inside what the panel offers.
@@ -32,12 +44,32 @@ pub fn valid_subtitle_style(style: SubtitleStyle) -> SubtitleStyle {
     out.position = clamp_subtitle_position(style.position)
     for i in 0..SUBTITLE_COLORS.len() { if SUBTITLE_COLORS[i].0 == style.color { out.color = style.color.clone() } }
     out.background = std.num.clamp(style.background, 0.0, 100.0)
+    for i in 0..SUBTITLE_BACK_COLORS.len() { if SUBTITLE_BACK_COLORS[i].0 == style.background_color { out.background_color = style.background_color.clone() } }
+    for name in SUBTITLE_EDGES { if name == style.edge { out.edge = name.clone() } }
+    out.bold = style.bold
     out
 }
 
 pub fn subtitle_color_hex(name: str) -> u32 {
     for i in 0..SUBTITLE_COLORS.len() { if SUBTITLE_COLORS[i].0 == name { return SUBTITLE_COLORS[i].1 } }
     0xffffffu32
+}
+
+pub fn subtitle_back_hex(name: str) -> u32 {
+    for i in 0..SUBTITLE_BACK_COLORS.len() { if SUBTITLE_BACK_COLORS[i].0 == name { return SUBTITLE_BACK_COLORS[i].1 } }
+    0x000000u32
+}
+
+/// The place of an edge in `SUBTITLE_EDGES`.
+pub fn subtitle_edge_index(name: str) -> u64 {
+    for i in 0..SUBTITLE_EDGES.len() { if SUBTITLE_EDGES[i] == name { return i } }
+    1
+}
+
+/// Whether every value is as a new Pulse has it.
+pub fn is_plain_subtitle_style(s: SubtitleStyle) -> bool {
+    let plain = SubtitleStyle {}
+    s.font == plain.font && s.size == plain.size && s.position == plain.position && s.color == plain.color && s.background == plain.background && s.background_color == plain.background_color && s.edge == plain.edge && s.bold == plain.bold
 }
 
 pub fn clamp_subtitle_size(size: f32) -> f32 { std.num.clamp(size, SUBTITLE_SIZE_MIN, SUBTITLE_SIZE_MAX) }

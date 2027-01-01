@@ -48,15 +48,19 @@ test "following sound waits for the clock to run and finds its place after a jum
     assert sess.cursor == 0 && sess.skip_until_ms == 1000
 }
 
-test "the asked Dolby track plays, or else the first one" {
+test "the asked track plays when Pulse decodes it, or else the first one" {
     let tracks: Vec<mkv.Track> = [
         mkv.Track { kind: 1 }
         mkv.Track { kind: 2, codec: .Other }
         mkv.Track { kind: 2, codec: .Ac3 }
         mkv.Track { kind: 2, codec: .Eac3 }
     ]
-    assert pick_dolby_track(tracks.view_of(), 3) == .Some(3)
-    assert pick_dolby_track(tracks.view_of(), 0) == .Some(2)
-    assert pick_dolby_track(tracks.view_of(), 1) == .Some(2)
-    assert pick_dolby_track(tracks.view_of()[0..2], 1) == .None
+    assert pick_own_track(tracks.view_of(), 3) == .Some(3)
+    assert pick_own_track(tracks.view_of(), 0) == .Some(2)
+    assert pick_own_track(tracks.view_of(), 1) == .Some(2)
+    assert pick_own_track(tracks.view_of()[0..2], 1) == .None
+    // DTS has no codec of its own in the MKV reader.
+    tracks.push(mkv.Track { kind: 2, codec: .Other, codec_id: "A_DTS" })
+    assert pick_own_track(tracks.view_of(), 4) == .Some(4)
+    assert pick_own_track(tracks.view_of()[4..5], 0) == .Some(0)
 }

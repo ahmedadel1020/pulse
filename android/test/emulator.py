@@ -4,7 +4,7 @@ Usage: emulator.py OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for r
 FILES is the folder with the test videos, stream.m3u8 with its parts, and loaded.srt.
 SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
 """
-import hashlib, http.server, os, re, subprocess, sys, threading, time
+import hashlib, http.server, os, re, struct, subprocess, sys, threading, time, zlib
 
 old, new, files, shots = sys.argv[1:5]
 signed = sys.argv[5:]
@@ -54,10 +54,33 @@ def tap(label):
     shell(f"input tap {find(label)}")
 
 
+def reach(label, across=0.5):
+    """Scrolls the open panel until something in it can be tapped, and returns the place `across` its width. The
+    panel closes 5 seconds after the last touch, so tap there without reading the screen again."""
+    global seen
+    for _ in range(6):
+        seen = screen()
+        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), seen)
+        if m and int(m[4]) < 2200:
+            return f"{int(int(m[1]) + (int(m[3]) - int(m[1])) * across)} {(int(m[2]) + int(m[4])) // 2}"
+        shell("input swipe 800 1700 800 1100 600; sleep 0.4")
+    shot("missing")
+    raise SystemExit(f"'{label}' is not in the panel")
+
+
+def quick(at, count):
+    """Taps like a fast finger. Android takes two taps within 40 ms for one."""
+    return "; sleep 0.07; ".join([f"input tap {at}"] * count)
+
+
 def pause():
     """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
-    for _ in range(5):
-        shell("input tap 300 900; sleep 0.7; input tap " + play)
+    for attempt in range(5):
+        if attempt:
+            # Those taps hid the controls. Waiting for them again could take longer than the rest of the video.
+            shell("cmd media_session dispatch pause")
+        else:
+            shell("input tap 300 900; sleep 0.7; input tap " + play)
         time.sleep(1)
         xml = screen()
         if 'content-desc="Play"' in xml:
@@ -82,6 +105,7 @@ def version():
 apk = open(new, "rb").read()
 apk_name = f"pulse-v{NEW_VERSION}-android.apk"
 asked = []  # The files that were asked for as web links.
+subtitle_service = []  # What was asked about subtitles.
 sums = {"text": f"{'0' * 64}  {apk_name}\n"}  # Wrong at first: it must be refused.
 
 
@@ -107,7 +131,47 @@ class Releases(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass  # The player has enough.
 
+    def subtitles(self):
+        """Answers like the title and subtitle services, with French and, from an add-on, Spanish lines."""
+        subtitle_service.append(self.path)
+        here = "http://10.0.2.2:8123/releases/"
+        def lines(word):
+            return "".join(f"{i + 1}\n00:00:{i * 2:02},000 --> 00:00:{i * 2 + 1:02},900\n{word} {i + 1}\n\n" for i in range(25))
+        body = {
+            "/releases/titles/catalog/series/top/search=Silo.json": '{"metas":[{"id":"tt1","name":"Silo","releaseInfo":"2023-"}]}',
+            "/releases/titles/catalog/series/top/search=Page%20Show.json": '{"metas":[{"id":"tt7","name":"Page Show","poster":"%stitles/poster"}]}' % here,
+            "/releases/titles/catalog/movie/top/search=Test%20Film.json": '{"metas":[{"id":"tt8","name":"Test Film","releaseInfo":"2021","poster":"%stitles/poster"},'
+                '{"id":"tt9","name":"Test Film","releaseInfo":"1999","poster":"%stitles/poster"}]}' % (here, here),
+            "/releases/subs/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"1","lang":"fre","url":"%ssubs/broken","subtitleFileName":"Silo.S01E03.WEB.1080p.srt"},'
+                '{"id":"2","lang":"fre","url":"%ssubs/fr","subtitleFileName":"Silo.S01E03.BluRay.srt"}]}' % (here, here),
+            "/releases/subs/broken": "<html>",
+            "/releases/subs/fr": lines("Ligne en ligne"),
+            "/releases/addon/manifest.json": '{"name":"Test add-on","resources":["subtitles"]}',
+            "/releases/addon/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"3","lang":"spa","url":"%saddon/es"}]}' % here,
+            "/releases/addon/es": lines("Del complemento"),
+        }.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Length", str(len((body or "").encode())))
+        self.end_headers()
+        self.wfile.write((body or "").encode())
+
+    def poster(self):
+        """A plain blue picture."""
+        subtitle_service.append(self.path)
+        def part(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        body = (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 200, 300, 8, 2, 0, 0, 0))
+                + part(b"IDAT", zlib.compress((b"\0" + b"\x20\x60\xe0" * 200) * 300)) + part(b"IEND", b""))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path == "/releases/titles/poster":
+            return self.poster()
+        if self.path.startswith(("/releases/titles/", "/releases/subs/", "/releases/addon/")):
+            return self.subtitles()
         if self.path.startswith("/web/"):
             return self.web_file(self.path[5:].split("?")[0])
         release = f"/releases/download/v{NEW_VERSION}/"
@@ -132,8 +196,12 @@ shell("settings put secure immersive_mode_confirmations confirmed")
 shell(f"am start -W -n {PKG}/.MainActivity")
 time.sleep(3)
 shot("1-home")
-expect("the empty screen offers to open a file", "Open a file to start watching" in screen())
-play = find("Play")
+xml = screen()
+expect("the first start asks for the videos", "ALLOW ALL" in xml)
+shell("input tap " + find("ALLOW ALL", xml))
+time.sleep(3)
+shot("1-allowed")
+expect("the empty screen offers to open a file", "No videos on this phone yet" in screen())
 
 adb("push", f"{files}/default.mkv", "/sdcard/Movies/pulse-test.mkv")
 for name in ("plain.mkv", "plain.mp4"):
@@ -155,10 +223,26 @@ def lines_shown():
     return [l.split("PulseCue: ", 1)[1].strip() for l in shell("logcat -d -s PulseCue").splitlines() if "PulseCue: " in l]
 
 
+def continue_last():
+    """Plays the file at the top of the main screen."""
+    shell("input tap " + find(re.search(r'content-desc="((?:Continue|Play again) [^"]*)"', screen())[1]))
+    time.sleep(1)
+
+
+time.sleep(3)
+shot("1-videos")
+xml = screen()
+print(rows, shell("logcat -d -s PulseVideos"))
+expect("the main screen lists the videos", all(f'text="{n}"' in xml for n in ("pulse-test.mkv", "plain.mkv", "plain.mp4")) and 'text="00:50"' in xml)
+
 OPEN = open_video("pulse-test.mkv")
 print(shell(OPEN))
 time.sleep(8)
 shot("2-playing")
+# The controls stay up while it is paused.
+shell("cmd media_session dispatch pause")
+time.sleep(1)
+play = find("Play")
 xml = pause()
 shot("2-paused")
 clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
@@ -178,7 +262,8 @@ expect("a download with the wrong checksum is refused", version() == "0.0.1")
 
 sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
 tap("Settings")
-tap("Check for updates")
+time.sleep(1)
+shell("input tap " + reach("Check for updates"))
 time.sleep(5)
 shot("4-settings")
 expect("nothing is installed while Pulse is open", version() == "0.0.1")
@@ -209,10 +294,15 @@ time.sleep(3)
 shot("7-reopened")
 again = re.search(r'text="00:(\d+) / 00:50"', screen())
 expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
+continue_last()
+pause()
 
 # Swiping and tapping on the video, which is paused now.
 def seconds():
-    return int(re.search(r'text="00:(\d+) / 00:50"', screen()).group(1))
+    found = re.search(r'text="00:(\d+) / 00:50"', screen())
+    if not found:
+        expect("the clock is on the screen", False)
+    return int(found.group(1))
 
 
 was = seconds()
@@ -224,12 +314,32 @@ expect(f"swiping right goes forward ({was} to {now})", now >= was + 8)
 shell("input swipe 800 900 400 900 800")
 time.sleep(1)
 expect("swiping left goes back", abs(seconds() - was) <= 3)
-shell("input tap 540 900; input tap 540 900")
+shell(quick("540 900", 2))
 time.sleep(1.5)
-shell("input tap 540 900; input tap 540 900")
+shell(quick("540 900", 2))
 time.sleep(1)
 xml = screen()
-expect("double taps play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+expect("double taps in the middle play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+
+
+def session():
+    """Whether Android thinks that Pulse plays, such as PLAYING or PAUSED."""
+    found = re.search(re.escape(PKG) + r"/.*?state=PlaybackState \{state=(\w+)", shell("dumpsys media_session"), re.S)
+    return found and found.group(1)
+
+
+# Double taps on the sides jump, and each further tap once more.
+def taps(x, count):
+    shell(quick(f"{x} 900", count))
+    time.sleep(1.5)
+    return seconds()
+
+
+was = seconds()
+at = [taps(x, count) - was for x, count in ((930, 2), (150, 2), (930, 3), (150, 4), (930, 2))]
+shot("8-jumped")
+expect(f"double taps on the sides jump 5 seconds ({at})", at == [5, 0, 10, -5, 0])
+expect("they do not start the video", session() == "PAUSED")
 
 # Swiping up and down: brightness on the left, volume on the right.
 def volume():
@@ -325,7 +435,7 @@ shell("logcat -c")
 tap("loaded.srt")
 time.sleep(4)
 pause()
-shell("input tap 540 900; input tap 540 900")
+tap("Play")
 time.sleep(5)
 shot("11-loaded")
 print(shell("logcat -d -s PulseCue", check=False))
@@ -340,6 +450,8 @@ def check(what, ok):
     if not ok:
         failed.append(what)
         shot(f"failed-{len(failed)}")
+        # Why Pulse closed the last times, such as by itself or by a crash.
+        print("\n".join(l.strip() for l in shell(f"dumpsys activity exit-info {PKG}", check=False).splitlines() if "reason=" in l or "timestamp=" in l)[:1500], flush=True)
 
 
 def pixels():
@@ -352,12 +464,6 @@ def pixels():
 def is_black(x, y):
     w, raw = pixels()
     return max(raw[(y * w + x) * 4:][:3]) < 12
-
-
-def session():
-    """Whether Android thinks that Pulse plays, such as PLAYING or PAUSED."""
-    found = re.search(re.escape(PKG) + r"/.*?state=PlaybackState \{state=(\w+)", shell("dumpsys media_session"), re.S)
-    return found and found.group(1)
 
 
 def pinned():
@@ -383,26 +489,32 @@ check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/"
 adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
 tap("Settings")
 time.sleep(1)
-shell("input tap " + find("Fit", screen()))
+shell("input tap " + reach("Fit"))
 time.sleep(1)
 check("Fit brings the bars back", is_black(90, 600))
 time.sleep(6)
 
 tap("Subtitles")
 time.sleep(1)
-xml = screen()
-shell("input tap " + find("Yellow text", xml) + "; sleep 1; input tap " + find("Background", xml))
+shell("input tap " + reach("Yellow text"))
+shell("input tap " + reach("Navy background"))
 time.sleep(1)
 shot("13-subtitle-colors")
-check("the background changes", re.search(r"Background: [3-7]\d%", screen()))
+at = reach("Background strength", 0.97)
+shell("input tap " + at)
+time.sleep(0.5)
+check("a background color shows at once", "Background strength: 60%" in seen)
+check("the background gets stronger", "Background strength: 100%" in screen())
 time.sleep(6)
 tap("Play")
-yellow = 0
+yellow = navy = 0
 for _ in range(4):
     time.sleep(1)
-    yellow = max(yellow, pixels()[1].count(bytes([0xFF, 0xE1, 0x4D])))
+    now = pixels()[1]
+    yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
+    navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
 shot("13-yellow")
-check(f"subtitles are yellow ({yellow} pixels)", yellow > 200)
+check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
 
 # Leaving while it plays: the small window by default.
 shell("input keyevent KEYCODE_HOME")
@@ -417,7 +529,7 @@ shot("14-back")
 
 tap("Settings")
 time.sleep(1)
-shell("input tap " + find("Sound only", screen()))
+shell("input tap " + reach("Sound only"))
 time.sleep(7)
 shell("input swipe 1000 900 100 900 800")
 time.sleep(1)
@@ -443,7 +555,7 @@ check("the picture is back", not is_black(150, 1200))
 # Closing the small window ends the sound.
 tap("Settings")
 time.sleep(1)
-shell("input tap " + find("Small player", screen()))
+shell("input tap " + reach("Small player"))
 time.sleep(7)
 shell("input swipe 1000 900 100 900 800")
 time.sleep(1)
@@ -528,11 +640,13 @@ def repeated_part():
     tap("Play")
     time.sleep(17)
     jumps = [int(j.split()[1]) / 1000 for j in logged("PulseLoop")]
-    for _ in range(4):
+    check(f"the controls stay hidden meanwhile ({len(jumps)} jumps)", 'content-desc="Pause"' not in screen())
+    for i in range(4):
         pause()
         places.append(seconds())
         tap("Play")
-        time.sleep(0.5)
+        # Pausing can take as long as the part, which would then always stop at the same place.
+        time.sleep(0.5 + 1.5 * i)
     pause()
     shot("18-looped")
     # Stuck at either end, it would jump all the time or never.
@@ -568,8 +682,8 @@ def playlists():
     before = len(asked)
     shell(f"am start -W -n {PKG}/.MainActivity")
     time.sleep(4)
-    check(f"the last link waits without connecting ({asked[before:]})", 'text="plain.mp4"' in screen() and len(asked) == before)
-    tap("Play")
+    check(f"the last link waits without connecting ({asked[before:]})", re.search(r'content-desc="(Continue|Play again) plain.mp4"', screen()) and len(asked) == before)
+    continue_last()
     time.sleep(5)
     xml = pause()
     check("it connects when it plays", len(asked) > before and "00:50" in xml)
@@ -602,10 +716,560 @@ def streams():
     check(f"a stream plays ({asked[-3:]})", any(n.endswith(".ts") for n in asked) and re.search(r'text="00:(0[2-9]|[1-4]\d) / 00:', xml))
 
 
-for part in (links, repeated_part, playlists, streams):
+def to_the_end(back=True):
+    """Goes to the end of the open video while paused, and then a few seconds back."""
+    pause()
+    for _ in range(4):
+        shell("input swipe 100 900 1000 900 500")
+    if back:
+        shell("input swipe 800 900 500 900 800")
+    time.sleep(1)
+    return seconds()
+
+
+def is_open():
+    return any("Hist" in l and PKG in l for l in shell("dumpsys activity activities").splitlines())
+
+
+def subtitle_delay():
+    shell(open_video("plain.mkv"))
+    time.sleep(4)
+    pause()
+    shell("input swipe 1000 900 100 900 800")
+    # The controls hide while it plays, so find out first where everything is.
+    button = find("Subtitles")
+    shell(f"input tap {button}; sleep 1")
+    later = find("+0.5", screen())
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}; sleep 1; input tap {button}; sleep 1; input tap {later}; sleep 0.3; input tap {later}; sleep 0.5")
+    check(f"the delay does not jump while playing ({logged('PulseJump')}, {session()})", not logged("PulseJump") and session() == "PLAYING")
+    shell("sleep 1; logcat -c")
+    time.sleep(8)
+    places = [(int(l.split(" ", 1)[0]), l) for l in logged("PulseCueAt") if "line" in l]
+    off = [at - ((int(l.rsplit(" ", 1)[1]) - 1) * 2000 + 1000) for at, l in places]
+    shot("21-delay")
+    check(f"lines come a second later ({places}, {off})", len(off) >= 2 and all(-100 <= o <= 400 for o in off))
+    pause()
+    shell("logcat -c")
+    shell(f"input tap {button}; sleep 1")
+    # A whole line further, back to one that has passed, without a jump of the picture.
+    shell(f"input tap {later}; " * 3 + f"input tap {later}; sleep 1")
+    numbers = [int(l.rsplit(" ", 1)[1]) for l in lines_shown() if "line" in l]
+    check(f"paused, the line before shows at once ({numbers})", numbers and numbers[-1] in (int(places[-1][1].rsplit(" ", 1)[1]) - 1, int(places[-1][1].rsplit(" ", 1)[1])))
+    check(f"the delay does not jump while paused ({logged('PulseJump')})", not logged("PulseJump"))
+    time.sleep(7)
+
+
+def second_subtitles():
+    def second():
+        return [l for l in logged("PulseSecond") if l]
+    shell(open_video("plain.mkv"))
+    time.sleep(4)
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Choose second subtitles") + "; sleep 0.5")
+    shell("input tap " + reach("Second: Arabic"))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(6)
+    shot("22-two")
+    check(f"two languages show ({lines_shown()[-2:]}, {second()[-2:]})", any("English line" in l for l in lines_shown()) and any("\u0633\u0637\u0631" in l for l in second()))
+    check(f"and it plays on ({session()}, {logged('PulseJump')})", session() == "PLAYING" and not logged("PulseJump"))
+
+    # A line that is two after the current one is heard now.
+    pause()
+    at = seconds()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Match a line I hear"))
+    time.sleep(6)
+    xml = screen()
+    shot("22-match")
+    heard = re.findall(r'text="(00:\d+  English line (\d+))"', xml)
+    check(f"the panel waits with the lines around the current one ({at}, {heard})", len(heard) >= 4)
+    label, number = heard[-1]
+    shell("logcat -c; input tap " + find(label, xml))
+    time.sleep(1)
+    delay = re.search(r'text="Delay: ([-+][\d.]+) s"', screen())
+    wanted = at - (int(number) - 1) * 2
+    check(f"the line shows at once ({number}, {lines_shown()})", lines_shown()[-1:] == [f"English line {number}"])
+    check(f"the delay fits ({delay and delay[1]}, about {wanted})", delay and abs(float(delay[1]) - wanted) < 1.5)
+
+    # The first and the second change places.
+    shell("input swipe 800 1100 800 1700 600; sleep 0.4")  # Keeps the panel open, and goes back to its top.
+    shell("logcat -c; input tap " + reach("Arabic"))
+    time.sleep(3)
+    check(f"they change places ({lines_shown()}, {second()})", any("\u0633\u0637\u0631" in l for l in lines_shown()) and any("English line" in l for l in second()))
+    time.sleep(5)
+    shell("logcat -c")
+    shell(OPEN)
+    time.sleep(6)
+    check(f"another file shows two as well ({lines_shown()[-1:]}, {second()[-1:]})", lines_shown() and any("English line" in l for l in second()))
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("English"))
+    shell("sleep 1; input tap " + reach("Choose second subtitles") + "; sleep 0.5")
+    shell("input tap " + reach("Second: None"))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(5)
+    check(f"without the second, only one shows ({second()})", not second() and any("English line" in l for l in lines_shown()))
+    pause()
+
+
+def online_subtitles():
+    adb("push", f"{files}/plain.mkv", "/sdcard/Movies/Silo.S01E03.1080p.WEB.mkv")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    time.sleep(2)
+    global rows
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+    silo = open_video("Silo.S01E03.1080p.WEB.mkv")
+    shell(silo)
+    time.sleep(5)
+    check(f"nothing is asked before languages are chosen ({subtitle_service})", not subtitle_service)
+    pause()
+    from_panel("Subtitles", "Choose your languages")
+    shot("23-languages")
+    tap("French")
+    tap("DONE")
+    time.sleep(4)
+    shot("23-online")
+    check(f"subtitles are found at once ({subtitle_service}, {logged('PulseNotice')[-2:]})", "French subtitles found online" in logged("PulseNotice"))
+    check("a broken download is skipped", any(p.endswith("/broken") for p in subtitle_service) and any(p.endswith("/fr") for p in subtitle_service))
+    time.sleep(6)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(6)
+    check(f"they show over the video ({lines_shown()[-3:]})", any("Ligne en ligne" in l for l in lines_shown()) and not any("English line" in l for l in lines_shown()))
+    check(f"without opening the file again ({logged('PulseJump')}, {session()})", not logged("PulseJump") and session() == "PLAYING")
+    pause()
+    shot("23-french")
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + find("English", screen()))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(5)
+    check(f"the file's own can be chosen again ({lines_shown()[-3:]})", any("English line" in l for l in lines_shown()) and not any("Ligne" in l for l in lines_shown()))
+    pause()
+
+    # An add-on, and its language first.
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Connect SubSource or SubDL"))
+    time.sleep(1)
+    shot("23-services")
+    addon = "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d stremio://10.0.2.2:8123/releases/addon/manifest.json"
+    connected = lambda: "SubSource is connected" in logged("PulseNotice")
+    def in_front():
+        return PKG in shell("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'", check=False)
+    shell("input tap " + find("Connect SubSource", screen()))
+    time.sleep(5)
+    shot("23-setup-page")
+    check("connecting opens the setup page in a browser", not in_front())
+    shell(f"logcat -c; {addon}")
+    time.sleep(4)
+    xml = screen()
+    shot("23-connected")
+    check(f"its Install button comes back and connects ({logged('PulseNotice')[-2:]})", in_front() and connected() and 'content-desc="SubSource, connected"' in xml)
+    time.sleep(6)
+    check("the panel closes again after that", 'content-desc="SubSource, connected"' not in screen())
+    shell(f"logcat -c; {addon}")
+    time.sleep(3)
+    xml = screen()
+    shot("23-stray-add-on")
+    check("a link that the user did not ask for is not taken by itself", not connected() and "Add this add-on for subtitles?" in xml)
+    tap("CANCEL")
+    time.sleep(1)
+    # Copies the link in Pulse itself, as the browser of the emulator has no Copy button to press.
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("Remove Test add-on"))
+    time.sleep(1)
+    shell("input tap " + reach("Add another Stremio add-on"))
+    time.sleep(1)
+    shell("input text 'http://10.0.2.2:8123/releases/addon/manifest.json'; sleep 1; input keycombination 113 29; sleep 0.5; input keycombination 113 31; sleep 0.5")
+    tap("CANCEL")
+    time.sleep(1)
+    check("a copied link is left alone until the user connects", not connected())
+    shell("input tap " + reach("Connect SubSource"))
+    time.sleep(4)
+    shell(OPEN)
+    time.sleep(4)
+    # Otherwise it ends before the next steps, and Pulse closes.
+    shell("cmd media_session dispatch pause")
+    shot("23-copied")
+    check(f"coming back with the copied link connects ({logged('PulseNotice')[-2:]})", connected())
+    time.sleep(6)
+    from_panel("Subtitles", "French")
+    tap("Spanish")
+    tap("French")
+    tap("DONE")
+    time.sleep(8)
+    shell("logcat -c")
+    shell(silo)
+    time.sleep(8)
+    shot("23-add-on")
+    check(f"the add-on's subtitles show by themselves ({logged('PulseNotice')}, {lines_shown()[-2:]})", any("Del complemento" in l for l in lines_shown()))
+    subtitle_service.clear()
+    shell(open_video("plain.mkv"))
+    time.sleep(6)
+    check(f"nothing is asked for other videos ({subtitle_service})", not subtitle_service)
+    pause()
+
+
+def the_end():
+    shell(OPEN)
+    time.sleep(4)
+    at = to_the_end(back=False)
+    check(f"going to the end by hand does not close Pulse ({at})", at >= 49 and is_open())
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    shot("22-closed")
+    check(f"Pulse closes after the last video (from {at})", 30 <= at <= 48 and not is_open())
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    from_panel("Queue", "Add files")
+    time.sleep(3)
+    tap("plain.mkv")
+    time.sleep(9)
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    xml = pause()
+    check("with another file in the queue it goes on", is_open() and 'text="plain.mkv"' in xml)
+    at = to_the_end()
+    tap("Play")
+    time.sleep(1)  # A video that does not run yet gets no small window.
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    small = bool(pinned())
+    time.sleep(53 - at)
+    shot("22-small-closed")
+    check(f"the small window closes at the end, too ({small}, from {at})", small and not is_open() and not pinned())
+
+
+def main_screen():
+    start_again()
+    shell("logcat -c")
+    xml = screen()
+    # The card above the list has the name, too.
+    names = [m for m in re.finditer(r'text="plain.mkv"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)]
+    left, top, right, bottom = map(int, names[-1].groups())
+    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+    time.sleep(4)
+    check(f"a video in the list plays ({session()})", session() == "PLAYING" and any(lines_shown()))
+    xml = pause()
+    check("it is the one that was tapped", 'text="plain.mkv"' in xml and "/ 00:50" in xml)
+    # It opens where it was left, which may be near its end, where Pulse closes.
+    shell("input swipe 1000 900 100 900 500; input swipe 1000 900 100 900 500; input swipe 200 900 500 900 800")
+    time.sleep(1)
+    at = seconds()
+    started = time.time()
+    tap("Play")
+    time.sleep(2)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(3)
+    xml = screen()
+    shot("23-back-to-list")
+    check(f"Back pauses and shows the list ({session()})", session() != "PLAYING" and 'content-desc="Continue plain.mkv"' in xml and 'text="pulse-test.mkv"' in xml)
+    shell("input swipe 200 900 800 900 800")
+    time.sleep(1)
+    check("swiping sideways over the list opens nothing", 'content-desc="Continue plain.mkv"' in screen())
+    continue_last()
+    pause()
+    # It cannot have played for longer than this took, which depends on the speed of the emulator.
+    took = time.time() - started
+    now = seconds()
+    check(f"it continues where it was ({at} to {now} in {took:.0f} s)", at <= now <= at + took)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    check("Back in the list leaves Pulse", PKG not in shell("dumpsys activity activities | grep -i topResumed"))
+    shell(f"am force-stop {PKG}; pm revoke {PKG} android.permission.READ_MEDIA_VIDEO; pm revoke {PKG} android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+    start_again()
+    xml = screen()
+    shot("23-not-allowed")
+    check("without permission it offers to ask", "Show my videos" in xml and 'text="plain.mkv"' not in xml)
+    tap("Show my videos")
+    time.sleep(2)
+    shot("23-asks")
+    tap("ALLOW ALL")
+    time.sleep(3)
+    check("then the videos are there", 'text="plain.mkv"' in screen())
+
+
+def add_videos(*names, source="plain.mkv"):
+    """Puts copies of a video on the phone, in a folder of their own."""
+    global rows
+    shell("mkdir -p /sdcard/Movies/Show")
+    for name in names:
+        adb("push", f"{files}/{source}", f"/sdcard/Movies/Show/{name}")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    time.sleep(2)
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+
+
+def next_episode():
+    first, second = "Test.Show.S01E01.mkv", "Test.Show.S01E02.mkv"
+    add_videos(first, second)
+
+    def play_the_end():
+        shell(open_video(first))
+        time.sleep(4)
+        at = to_the_end()
+        tap("Play")
+        return at
+
+    def card():
+        for _ in range(20):
+            xml = screen()
+            if "Next episode in" in xml:
+                return xml
+        return ""
+
+    play_the_end()
+    xml = card()
+    shot("24-next")
+    check("a card names the next episode", f'text="{second}"' in xml)
+    shell("input tap " + find("Cancel", xml))
+    time.sleep(10)
+    xml = screen()
+    check("Cancel stays at the end of this one", is_open() and f'text="{first}"' in xml and second not in xml and session() != "PLAYING")
+    play_the_end()
+    check("the card shows again", card())
+    time.sleep(10)
+    check(f"the next episode plays by itself ({session()})", session() == "PLAYING" and f'text="{second}"' in pause())
+    at = play_the_end()
+    time.sleep(1)  # As above, until it runs.
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(55 - at)
+    check(f"in the small window, too ({session()})", pinned() and session() == "PLAYING")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(2)
+    check("it is the next one there", f'text="{second}"' in pause())
+    shell(open_video(first))
+    time.sleep(4)
+    pause()
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("At end"))
+    time.sleep(1.5)
+    shot("24-sleep")
+    check("the sleep timer says when it stops", "Stops when this file ends" in screen())
+    time.sleep(7)
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    check("with the sleep timer, the next episode does not start", not is_open())
+
+
+def search_and_equalizer():
+    start_again()
+    tap("Search your videos")
+    time.sleep(1)
+    shell("input text 's01e02'")
+    time.sleep(1.5)
+    xml = screen()
+    shot("25-search")
+    check("searching shows only what fits", 'text="Test.Show.S01E02.mkv"' in xml and 'text="plain.mkv"' not in xml)
+    shell("input text 'zzz'")
+    time.sleep(1.5)
+    check("it says when nothing fits", "No video is called" in screen())
+    tap("Clear search")
+    time.sleep(1.5)
+    xml = screen()
+    check("clearing it shows all videos again", "No video is called" not in xml and 'text="Test.Show.S01E01.mkv"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    from_panel("Audio", "Bass")
+    xml = screen()
+    shot("25-equalizer")
+    check("a preset sets the equalizer", 'text="60 Hz: +7 dB"' in xml)
+    shell("input tap " + find("Flat", xml))
+    time.sleep(1)
+    check("Flat sets it back", 'text="60 Hz: 0 dB"' in screen())
+
+
+def skip_intro():
+    """The video with chapters has its intro from 6 to 36 seconds."""
+    add_videos("Chap.Show.S01E01.mkv", source="chapters.mkv")
+    add_videos("Mark.Show.S01E01.mkv", "Mark.Show.S01E02.mkv")
+
+    def offered():
+        for _ in range(12):
+            xml = screen()
+            if 'text="Skip intro"' in xml:
+                return xml
+        return ""
+
+    shell("logcat -c")
+    shell(open_video("Chap.Show.S01E01.mkv"))
+    xml = offered()
+    shot("26-skip")
+    check(f"the chapters say where the intro is ({logged('PulseIntro')})", xml)
+    shell("input tap " + find("Skip intro", xml))
+    time.sleep(1)
+    pause()
+    at = seconds()
+    check(f"the button goes to the end of the intro ({at})", 36 <= at <= 48)
+    shell(open_video("Mark.Show.S01E01.mkv"))
+    time.sleep(3)
+    pause()
+    from_panel("Queue", "Intro starts here")
+    time.sleep(7)
+    shell("input swipe 300 900 700 900 800")
+    time.sleep(1)
+    from_panel("Queue", "Intro ends here")
+    shot("26-marked")
+    check(f"an intro can be marked ({logged('PulseNotice')[-1:]})", "Intro from" in logged("PulseNotice")[-1] and "in all episodes" in screen())
+    shell(open_video("Mark.Show.S01E02.mkv"))
+    check("the next episode has it, too", offered())
+
+
+def seek_scene():
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    x, y = map(int, find("Position").split())
+    shell("logcat -c")
+    shell(f"input motionevent DOWN {x - 300} {y}; input motionevent MOVE {x - 100} {y}; input motionevent MOVE {x} {y}; sleep 2; input motionevent MOVE {x + 200} {y}; sleep 2")
+    shot("27-scene")
+    made = [int(line.split()[1]) / 1000 for line in logged("PulseScene")]
+    xml = screen()
+    shell(f"input motionevent UP {x + 200} {y}")
+    time.sleep(1)
+    at = seconds()
+    check(f"dragging the bar shows the scene there ({made}, then {at})", 'content-desc="Scene"' in xml and made and abs(made[-1] - at) <= 2)
+    check("it goes when the finger lifts", 'content-desc="Scene"' not in screen())
+
+
+def show_pages():
+    add_videos("Page.Show.S02E01.mkv", "Page.Show.S01E02.mkv", "Page.Show.S01E01.mkv")
+    start_again()
+    before = len(subtitle_service)
+    tap("Shows")
+    time.sleep(2)
+    xml = screen()
+    shot("28-shows")
+    check("episodes are grouped by show", 'text="Page Show"' in xml and 'text="3 episodes"' in xml and 'text="plain.mkv"' not in xml.split('text="Posters: off"')[-1])
+    shell("input tap " + find("Page Show", xml))
+    time.sleep(2)
+    xml = screen()
+    shot("28-show")
+    places = [xml.find(f'text="{e}"') for e in ("S1 E1", "S1 E2", "S2 E1")]
+    check(f"a show lists its episodes in order ({places})", -1 < places[0] < places[1] < places[2] and 'text="Play S1 E1"' in xml)
+    check("the page has only the show", 'content-desc="Continue ' not in xml and "Search your" not in xml)
+    at = find("S1 E1", xml)
+    shell(f"input swipe {at} {at} 900")
+    time.sleep(1.5)
+    xml = screen()
+    check("holding an episode marks it as watched", 'text="Watched"' in xml and 'text="3 episodes, 1 watched"' in xml and 'text="Play S1 E2"' in xml)
+    # Later, the search for subtitles sends the name of the episode that plays.
+    check(f"no names are sent while posters are off ({subtitle_service[before:]})", len(subtitle_service) == before)
+    shell("input tap " + find("Play S1 E2", xml))
+    time.sleep(4)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("28-left")
+    check(f"Back returns to the show, which goes on there (from {at})", 'text="Continue S1 E2"' in xml and 'text="3 episodes, 1 watched"' in xml)
+    shell("input tap " + find("Continue S1 E2", xml))
+    time.sleep(max(1, 48 - at))
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("28-watched")
+    check("an episode played to its end is watched", 'text="3 episodes, 2 watched"' in xml and 'text="Play S2 E1"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    before = len(subtitle_service)
+    shell("logcat -c")
+    tap("Posters: off")
+    time.sleep(1)
+    shot("28-ask")
+    tap("SHOW POSTERS")
+    time.sleep(5)
+    shot("28-posters")
+    check(f"posters come after asking ({subtitle_service[before:]}, {logged('PulsePoster')})", logged("PulsePoster") == ["tt7 Page Show"] and 'text="Posters: on"' in screen())
+
+
+def film_pages():
+    add_videos("Test.Film.2021.1080p.mkv", "Test.Film.1999.mkv")
+    start_again()
+    shell("logcat -c")
+    tap("Films")
+    time.sleep(5)
+    xml = screen()
+    shot("29-films")
+    check("films of the same name are told apart", xml.count('text="Test Film"') == 2 and 'text="2021"' in xml and 'text="1999"' in xml and 'text="Page Show"' not in xml)
+    check(f"each has the poster of its year ({logged('PulsePoster')})", sorted(logged("PulsePoster")) == ["tt8 Test Film", "tt9 Test Film"])
+    shell("input tap " + find("2021", xml))
+    time.sleep(2)
+    xml = screen()
+    shot("29-film")
+    check("a film has its page", all(f'text="{t}"' in xml for t in ("Test Film", "Play", "Mark as watched", "Test.Film.2021.1080p.mkv")) and "Search your" not in xml)
+    shell("input tap " + find("Play", xml))
+    time.sleep(4)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("29-left")
+    check(f"the page goes on where it was left (from {at})", f'text="Continue at 00:{at:02}"' in xml)
+    shell("input tap " + find("Start over", xml))
+    time.sleep(3)
+    pause()
+    check(f"it can start over ({seconds()})", seconds() < 15)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    tap("1999")
+    time.sleep(1.5)
+    tap("Play")
+    time.sleep(3)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("29-unfinished")
+    left = "Go on with Test Film (2021)"
+    check("what was not finished is listed", 'text="Continue watching"' in xml and f'content-desc="{left}"' in xml)
+    shell("input tap " + find(left, xml))
+    time.sleep(2)
+    # Not by the button, which takes long enough to reach the end. Then it counts as watched.
+    shell("cmd media_session dispatch pause")
+    time.sleep(1)
+    check(f"it goes on there ({seconds()}, from {at})", at <= seconds() <= at + 12)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    tap("2021")
+    time.sleep(1.5)
+    tap("Mark as watched")
+    time.sleep(1.5)
+    xml = screen()
+    check("a film can be marked as watched", 'text="Mark as not watched"' in xml and 'text="Watch again"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    xml = screen()
+    shot("29-watched")
+    check("the list shows it as watched", 'text="Watched"' in xml)
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages, film_pages):
     try:
         part()
-    except (SystemExit, IndexError, AttributeError) as e:
+    except (SystemExit, IndexError, AttributeError, TypeError) as e:
         check(f"{part.__name__} ({e})", False)
         start_again()
 

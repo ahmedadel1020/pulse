@@ -1,0 +1,109 @@
+/// The intro of an episode: from the chapters of the file, or marked once for all episodes of the show.
+namespace kineto
+
+@derive(Copy, Eq, Show)
+pub struct Intro {
+    pub from_ms: u64
+    pub to_ms: u64
+}
+
+/// An intro that the user marked.
+@derive(Eq, Show, std.Json)
+pub struct ShowIntro {
+    /// From `show_key`.
+    pub show: str
+    pub from_ms: u64
+    pub to_ms: u64
+}
+
+/// What is known about the intro of the open file.
+pub struct IntroState {
+    /// The file that the rest belongs to.
+    pub path: str = ""
+    /// Empty when it is no episode. Then nothing can be marked.
+    pub show: str = ""
+    pub title: str = ""
+    /// From `episode_key`, and whether it was marked as watched since it opened.
+    pub episode: str = ""
+    pub watched_noted: bool = false
+    pub place: Option<Intro> = .None
+    pub from_chapters: bool = false
+    /// The start, while the end is not marked yet.
+    pub marked: Option<u64> = .None
+    /// The button shows.
+    pub offered: bool = false
+}
+
+pub const INTRO_MIN_MS: u64 = 5000
+pub const INTRO_MAX_MS: u64 = 300000
+/// How long the button shows over the video while the controls are hidden.
+const INTRO_OFFER_MS: u64 = 10000
+const MAX_SHOW_INTROS: u64 = 200
+
+const INTRO_NAMES: Vec<str> = ["intro", "introduction", "opening", "op", "opening credits", "opening theme", "opening song", "opening titles", "title sequence", "titles", "main title", "main titles", "theme song", "ncop"]
+
+/// The chapter with the intro, from files that name theirs.
+pub fn intro_in(chapters: [Chapter], duration_ms: u64) -> Option<Intro> {
+    for i in 0..chapters.len() {
+        let c = chapters[i]
+        // "Opening 2"
+        let words: Vec<str> = []
+        for w in title_words(c.name) { if !is_digit(w.byte(0)) { words.push(w.clone()) } }
+        if !INTRO_NAMES.contains(std.text.join(words, " ")) { continue }
+        let to_ms = if c.to_ms > c.from_ms { c.to_ms } else if i + 1 < chapters.len() { chapters[i + 1].from_ms } else { duration_ms }
+        if is_intro(c.from_ms, to_ms) { return .Some(Intro { from_ms: c.from_ms, to_ms }) }
+    }
+    .None
+}
+
+pub fn is_intro(from_ms: u64, to_ms: u64) -> bool { to_ms >= from_ms + INTRO_MIN_MS && to_ms <= from_ms + INTRO_MAX_MS }
+
+/// The same for every episode of a show. Empty for a film.
+pub fn show_key(g: TitleGuess) -> str { if g.episode > 0 { simple(g.title) } else { "" } }
+
+/// Takes what is known about the file at `path` that has just opened.
+pub fn note_intro(mut s: PlayerState, path: str, chapters: [Chapter]) {
+    let g = guess_title(path)
+    s.intro = IntroState { path: path.clone(), show: show_key(g), title: g.title.clone(), episode: watch_key(path, s.duration_ms), place: intro_in(chapters, s.duration_ms) }
+    s.intro.from_chapters = s.intro.place.is_some()
+    if s.intro.from_chapters || s.intro.show.is_empty() { return }
+    for known in s.intros { if known.show == s.intro.show { s.intro.place = .Some(Intro { from_ms: known.from_ms, to_ms: known.to_ms }) } }
+}
+
+/// First marks the start here, then the end, and then forgets it.
+pub fn mark_intro(mut s: PlayerState) {
+    if s.intro.show.is_empty() || s.intro.from_chapters || !s.track_open { return }
+    let show = s.intro.show.clone()
+    if s.intro.place.is_some() {
+        s.intro.place = .None
+        s.intros = s.intros.filter { known => known.show != show }
+        return
+    }
+    if s.intro.marked is .Some(from_ms) && is_intro(from_ms, s.position_ms) {
+        s.intro.marked = .None
+        s.intro.place = .Some(Intro { from_ms, to_ms: s.position_ms })
+        if s.intros.len() >= MAX_SHOW_INTROS { let _ = s.intros.remove(0) catch { _ => return } }
+        s.intros.push(ShowIntro { show, from_ms, to_ms: s.position_ms })
+        return
+    }
+    // The end cannot be before the start, so this is a new start.
+    s.intro.marked = .Some(s.position_ms)
+}
+
+/// Whether the button to skip the intro belongs on the screen now.
+pub fn offers_intro(s: PlayerState) -> bool {
+    let .Some(intro) = s.intro.place else { return false }
+    if !s.track_open || s.status == .Stopped || s.next_up.is_some() { return false }
+    // Shortly before the end, skipping is no use.
+    if s.position_ms < intro.from_ms || s.position_ms + 1000 >= intro.to_ms { return false }
+    !s.fullscreen || s.controls_visible || s.position_ms < intro.from_ms + INTRO_OFFER_MS
+}
+
+pub fn intro_line(s: PlayerState) -> str {
+    if s.intro.place is .Some(intro) {
+        let at = "${format_timecode(intro.from_ms)} to ${format_timecode(intro.to_ms)}"
+        return if s.intro.from_chapters { "$at, as the file says." } else { "$at, in all episodes." }
+    }
+    let .Some(from) = s.intro.marked else { return "Mark it once for all episodes." }
+    "Starts at ${format_timecode(from)}. Now go to its end."
+}

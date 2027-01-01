@@ -38,6 +38,7 @@ static void release_session(void) {
     kw_ctx.last_pos_100ns = 0;
     kw_ctx.starts_pending = 0;
     cancel_seek();
+    if (kw_holding()) return;
     if (kw_ctx.sub_hwnd) ShowWindow(kw_ctx.sub_hwnd, SW_HIDE);
     if (kw_ctx.video_hwnd) ShowWindow(kw_ctx.video_hwnd, SW_HIDE);
 }
@@ -74,26 +75,28 @@ static HRESULT add_stream_node(
     if (FAILED(hr)) return hr;
 
     IMFActivate *activate = NULL;
-    IMFTransform *equalizer = NULL;
+    // Changes the decoded sound or picture on its way: the equalizer, or the filter for jumps.
+    IMFTransform *between = NULL;
     if (IsEqualGUID(&major, &MFMediaType_Audio)) {
         hr = MFCreateAudioRendererActivate(&activate);
         kw_ctx.has_audio = 1;
-        if (kw_eq_wanted() && !kw_ctx.plain_audio) equalizer = kw_eq_create_transform();
-        kw_ctx.has_equalizer = equalizer != NULL;
+        if (kw_eq_wanted() && !kw_ctx.plain_audio) between = kw_eq_create_transform();
+        kw_ctx.has_equalizer = between != NULL;
     } else if (IsEqualGUID(&major, &MFMediaType_Video)) {
         if (out_has_video) *out_has_video = 1;
         if (kw_a4k_wanted() && !kw_ctx.plain_video) activate = kw_a4k_create_sink(sd);
-        if (!activate) hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
+        if (activate) between = kw_create_lead_filter();
+        else hr = MFCreateVideoRendererActivate(video_hwnd, &activate);
     } else {
         return S_FALSE;
     }
     if (FAILED(hr)) {
-        if (equalizer) IMFTransform_Release(equalizer);
+        if (between) IMFTransform_Release(between);
         return hr;
     }
 
     IMFTopologyNode *src_node = NULL;
-    IMFTopologyNode *eq_node = NULL;
+    IMFTopologyNode *between_node = NULL;
     IMFTopologyNode *out_node = NULL;
     hr = MFCreateTopologyNode(MF_TOPOLOGY_SOURCESTREAM_NODE, &src_node);
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUnknown(src_node, &MF_TOPONODE_SOURCE, (IUnknown *)kw_ctx.source);
@@ -104,41 +107,30 @@ static HRESULT add_stream_node(
     if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetUINT32(out_node, &MF_TOPONODE_STREAMID, 0);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, src_node);
     if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, out_node);
-    if (equalizer) {
+    if (between) {
         // Windows adds the decoder in front of it.
-        if (SUCCEEDED(hr)) hr = MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &eq_node);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetObject(eq_node, (IUnknown *)equalizer);
-        if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, eq_node);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, eq_node, 0);
-        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(eq_node, 0, out_node, 0);
+        if (SUCCEEDED(hr)) hr = MFCreateTopologyNode(MF_TOPOLOGY_TRANSFORM_NODE, &between_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_SetObject(between_node, (IUnknown *)between);
+        if (SUCCEEDED(hr)) hr = IMFTopology_AddNode(topo, between_node);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(src_node, 0, between_node, 0);
+        if (SUCCEEDED(hr)) hr = IMFTopologyNode_ConnectOutput(between_node, 0, out_node, 0);
     } else if (SUCCEEDED(hr)) {
         hr = IMFTopologyNode_ConnectOutput(src_node, 0, out_node, 0);
     }
 
-    if (eq_node) IMFTopologyNode_Release(eq_node);
-    if (equalizer) IMFTransform_Release(equalizer);
+    if (between_node) IMFTopologyNode_Release(between_node);
+    if (between) IMFTransform_Release(between);
     if (out_node) IMFTopologyNode_Release(out_node);
     if (src_node) IMFTopologyNode_Release(src_node);
     if (activate) IMFActivate_Release(activate);
     return hr;
 }
 
-// Replacement for the start of the file being opened, or no bytes.
-typedef struct {
-    const uint8_t *bytes;
-    size_t len;
-    uint64_t resume_at;
-} HeaderPatch;
-
-// Resolves a file into `kw_ctx.source`. Returns 0 or a negative error code.
-static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
-    if (kw_is_link(wpath)) return SUCCEEDED(kw_take_link(wpath, &kw_ctx.source)) ? 0 : -4;
+// Not for web links. Call from any thread.
+HRESULT kw_resolve_file(const wchar_t *wpath, const HeaderPatch *patch, IMFMediaSource **out) {
     IMFSourceResolver *resolver = NULL;
     HRESULT hr = MFCreateSourceResolver(&resolver);
-    if (FAILED(hr)) {
-        kw_set_last_hr_error("MFCreateSourceResolver", hr);
-        return -3;
-    }
+    if (FAILED(hr)) return hr;
 
     MF_OBJECT_TYPE obj_type = MF_OBJECT_INVALID;
     IUnknown *unk_src = NULL;
@@ -152,16 +144,20 @@ static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
         hr = IMFSourceResolver_CreateObjectFromURL(resolver, wpath, flags, NULL, &obj_type, &unk_src);
     }
     IMFSourceResolver_Release(resolver);
-    if (FAILED(hr) || !unk_src) {
+    if (FAILED(hr)) return hr;
+    if (!unk_src) return E_FAIL;
+    hr = IUnknown_QueryInterface(unk_src, &IID_IMFMediaSource, (void **)out);
+    IUnknown_Release(unk_src);
+    return hr;
+}
+
+// Resolves a file into `kw_ctx.source`. Returns 0 or a negative error code.
+static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
+    if (kw_is_link(wpath)) return SUCCEEDED(kw_take_link(wpath, &kw_ctx.source)) ? 0 : -4;
+    HRESULT hr = kw_resolve_file(wpath, patch, &kw_ctx.source);
+    if (FAILED(hr)) {
         kw_set_last_hr_error("Open URL", hr);
         return -4;
-    }
-
-    hr = IUnknown_QueryInterface(unk_src, &IID_IMFMediaSource, (void **)&kw_ctx.source);
-    IUnknown_Release(unk_src);
-    if (FAILED(hr)) {
-        kw_set_last_hr_error("Query IMFMediaSource", hr);
-        return -5;
     }
     return 0;
 }
@@ -417,10 +413,15 @@ typedef struct {
     int stream;
     int number;      // Counted from 1 among the audio streams.
     GUID subtype;
-    int own_decoder; // The caller can decode it: AC-3 or E-AC-3 in Matroska.
+    int own_decoder; // The caller can decode it: AC-3, E-AC-3, or DTS in Matroska.
     int rank;        // Lower is better.
     int tried;
 } AudioTrack;
+
+// The first is what Matroska files report. Not every Windows SDK has names for these.
+static int is_dts(const GUID *type) {
+    return type->Data1 == 0xa2e58eb7 || type->Data1 == 0xe06d8033 || IsEqualGUID(type, &MFAudioFormat_DTS);
+}
 
 static int is_matroska(const wchar_t *wpath) {
     // The caller decodes from files only.
@@ -459,7 +460,7 @@ static int list_audio_tracks(const wchar_t *wpath, AudioTrack *tracks) {
                 IMFMediaTypeHandler_Release(handler);
             }
             t->own_decoder = is_matroska(wpath)
-                && (IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_AC3) || IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_DDPlus));
+                && (IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_AC3) || IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_DDPlus) || is_dts(&t->subtype));
             if (is_commentary(sd)) t->rank += 8;
             IMFStreamDescriptor_GetString(sd, &MF_SD_LANGUAGE, languages[found], 16, NULL);
             if (wanted == AUDIO_DEFAULT ? selected && original < 0 : (int)i == wanted) original = found;
@@ -558,6 +559,8 @@ int32_t kineto_mf_open(
     }
 
     release_session();
+    kw_seek_picture_file(NULL, NULL);
+    kw_a4k_prepare();
     kw_ctx.tried_own_renderer = kw_a4k_wanted();
     kw_ctx.tried_equalizer = kw_eq_wanted();
 
@@ -571,6 +574,7 @@ int32_t kineto_mf_open(
         if (rc == 0) kw_set_last_error_str("");
     }
     if (out_dur_ms) *out_dur_ms = kineto_mf_duration_ms();
+    if (rc != 0 || !has_video) kw_release_picture();
     if (rc != 0) {
         release_session();
         return rc;
@@ -578,6 +582,7 @@ int32_t kineto_mf_open(
 
     kw_ctx.has_session = 1;
     kw_ctx.has_video = has_video ? 1 : 0;
+    if (has_video && !kw_is_link(wpath)) kw_seek_picture_file(wpath, &patch);
     kw_ctx.last_pos_100ns = 0;
     kw_sync_video_window_to_host();
     return 0;
@@ -585,6 +590,8 @@ int32_t kineto_mf_open(
 
 // Closes the open file, for when the next one is not ready yet.
 void kineto_mf_close(void) {
+    kw_seek_picture_file(NULL, NULL);
+    kw_release_picture();
     release_session();
     kw_sync_video_window_to_host();
 }
@@ -615,8 +622,7 @@ static const wchar_t *audio_format_name(const GUID *type) {
     if (IsEqualGUID(type, &MFAudioFormat_FLAC)) return L"FLAC";
     if (IsEqualGUID(type, &MFAudioFormat_ALAC)) return L"ALAC";
     if (IsEqualGUID(type, &MFAudioFormat_Opus)) return L"Opus";
-    // The first is what Matroska files report. Not every Windows SDK has names for these.
-    if (type->Data1 == 0xa2e58eb7 || type->Data1 == 0xe06d8033 || IsEqualGUID(type, &MFAudioFormat_DTS)) return L"DTS";
+    if (is_dts(type)) return L"DTS";
     if (type->Data1 == 0xeb27cec4) return L"Dolby TrueHD";
     if (type->Data1 == 0x8d2fd10b) return L"Vorbis";
     if (IsEqualGUID(type, &MFAudioFormat_PCM) || IsEqualGUID(type, &MFAudioFormat_Float)) return L"PCM";
@@ -857,6 +863,7 @@ uint64_t kineto_mf_duration_ms(void) {
 }
 
 void kineto_mf_shutdown(void) {
+    kw_release_picture();
     release_session();
     kw_forget_link();
     kw_a4k_shutdown();

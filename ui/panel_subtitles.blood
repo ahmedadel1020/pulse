@@ -3,6 +3,10 @@ namespace kineto
 
 priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     let inner = width - CARD_PAD * 2.0
+    if s.match_from is .Some(from) {
+        match_card(mut v, s, from, inner)
+        return
+    }
     v.col("sub_tracks", card_box(mut v, 4.0)) { mut v =>
         card_title(mut v, "Track")
         v.spacer("sub_trk_gap", .Fill, .Fixed { pt: 4.0 })
@@ -26,8 +30,14 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
 
     v.col("sub_timing", card_box(mut v, 10.0)) { mut v =>
         v.row("sub_delay_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-            card_title(mut v, "Delay")
-            if s.subtitle_delay_ms != 0 { text_button(mut v, "sub_delay_reset", "Reset", s.accent, 52.0, Msg.ResetSubtitleDelay) }
+            card_title(mut v, "Timing")
+            if timed_delay(s) != 0 { text_button(mut v, "sub_delay_reset", "Reset", s.accent, 52.0, Msg.ResetSubtitleDelay) }
+        }
+        if s.second.track.is_some() {
+            v.row("sub_which", segments_box(mut v)) { mut v =>
+                segment(mut v, "first", "First", !s.second.timing, s.accent, 2.0, inner, Msg.TimeSecond(false))
+                segment(mut v, "second", "Second", s.second.timing, s.accent, 2.0, inner, Msg.TimeSecond(true))
+            }
         }
         let gap: f32 = 6.0
         let shown_w: f32 = 68.0
@@ -38,7 +48,7 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             chip_button(mut v, "back", "−0.1", false, s.accent, step_w, Msg.ShiftSubtitles(-100))
             v.describe_label("Show subtitles a tenth of a second earlier")
             v.row("val", ui.Box { w: .Fixed { pt: shown_w }, align: .Center, justify: .Center }) { mut v =>
-                put_text(mut v, "now", format_delay(s.subtitle_delay_ms), INK, 15.0, ui.FACE_SEMIBOLD)
+                put_text(mut v, "now", format_delay(timed_delay(s)), INK, 15.0, ui.FACE_SEMIBOLD)
             }
             chip_button(mut v, "on", "+0.1", false, s.accent, step_w, Msg.ShiftSubtitles(100))
             v.describe_label("Show subtitles a tenth of a second later")
@@ -46,14 +56,39 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             v.describe_label("Show subtitles half a second later")
         }
         hint(mut v, "sub_delay_hint", "Use + when subtitles appear too early.")
+        if timed_cues(s).len() > 0 {
+            chip_button(mut v, "sub_match", "Match a line I hear…", false, s.accent, inner, Msg.MatchTiming(true))
+        }
+    }
+
+    second_card(mut v, s, inner)
+    online_card(mut v, s, inner)
+
+    v.col("sub_paint", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Colors")
+        put_text(mut v, "sub_color_name", "Text", INK_SOFT, 12.5)
+        v.row("sub_colors", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in 0..SUBTITLE_COLORS.len() {
+                let (name, hex) = SUBTITLE_COLORS[i]
+                color_dot(mut v, s, "sub_color_$i", "$name text", hex, s.subtitle_style.color == name, Msg.SetSubtitleColor(i))
+            }
+        }
+        put_text(mut v, "sub_back_name", "Background", INK_SOFT, 12.5)
+        v.row("sub_backs", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in 0..SUBTITLE_BACK_COLORS.len() {
+                let (name, hex) = SUBTITLE_BACK_COLORS[i]
+                color_dot(mut v, s, "sub_back_$i", "$name background", hex, s.subtitle_style.background > 0.0 && s.subtitle_style.background_color == name, Msg.SetSubtitleBackColor(i))
+            }
+        }
+        let back = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width: inner }
+        adjust_slider(mut v, s, "sub_back", "Background strength", if s.subtitle_style.background <= 0.0 { "None" } else { "${std.f32.round(s.subtitle_style.background).to_u64()}%" }, s.subtitle_style.background, back, { x => Msg.SetSubtitleBackground(x) })
     }
 
     v.col("sub_text", card_box(mut v, 10.0)) { mut v =>
         v.row("sub_text_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             card_title(mut v, "Text")
-            let plain = SubtitleStyle {}
-            if s.subtitle_style.font != plain.font || s.subtitle_style.size != plain.size || s.subtitle_style.position != plain.position || s.subtitle_style.color != plain.color || s.subtitle_style.background != plain.background {
-                text_button(mut v, "sub_style_reset", "Reset", s.accent, 52.0, Msg.ResetSubtitleStyle)
+            if !is_plain_subtitle_style(s.subtitle_style) {
+                text_button(mut v, "sub_style_reset", "Reset colors and text", s.accent, 150.0, Msg.ResetSubtitleStyle)
             }
         }
         let count = SUBTITLE_FONTS.len()
@@ -72,20 +107,78 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         adjust_slider(mut v, s, "sub_size", "Size", "${std.f32.round(s.subtitle_style.size).to_u64()}", s.subtitle_style.size, size, { x => Msg.SetSubtitleSize(x) })
         let place = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: inner }
         adjust_slider(mut v, s, "sub_pos", "Position", format_position(s.subtitle_style.position), s.subtitle_style.position, place, { x => Msg.SetSubtitlePosition(x) })
-        v.row("sub_colors", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
-            put_text(mut v, "sub_color_name", "Color", INK_SOFT, 12.5)
-            v.spacer("sub_color_gap", .Fill, .Fixed { pt: 1.0 })
-            for i in 0..SUBTITLE_COLORS.len() {
-                let (name, hex) = SUBTITLE_COLORS[i]
-                let on = s.subtitle_style.color == name
-                let dot = v.style(ui.Style { bg: .Some(rgb(hex)), border_w: if on { 3.0 } else { 0.0 }, border: .Some(rgb(accent_hex(s.accent))), hover_opacity: .Some(0.8), corners: .Circle })
-                v.button_box("sub_color_$i", "", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, dot, Msg.SetSubtitleColor(i))
-                v.describe_label(if on { "$name text, selected" } else { "$name text" })
+        let half = (inner - 6.0) * 0.5
+        v.row("sub_bold", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            chip_button(mut v, "thin", "Regular", !s.subtitle_style.bold, s.accent, half, Msg.SetSubtitleBold(false))
+            chip_button(mut v, "thick", "Bold", s.subtitle_style.bold, s.accent, half, Msg.SetSubtitleBold(true))
+        }
+        put_text(mut v, "sub_edge_name", "Edge", INK_SOFT, 12.5)
+        v.row("sub_edge", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            for i in 0..SUBTITLE_EDGES.len() {
+                chip_button(mut v, "edge_$i", SUBTITLE_EDGES[i], s.subtitle_style.edge == SUBTITLE_EDGES[i], s.accent, (inner - 12.0) / 3.0, Msg.SetSubtitleEdge(i))
             }
         }
-        let back = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width: inner }
-        adjust_slider(mut v, s, "sub_back", "Background", if s.subtitle_style.background <= 0.0 { "None" } else { "${std.f32.round(s.subtitle_style.background).to_u64()}%" }, s.subtitle_style.background, back, { x => Msg.SetSubtitleBackground(x) })
     }
+}
+
+/// Lines around the current one. Pressing one sets the delay so that it shows now.
+priv fn match_card(mut v: ui.View<Msg>, s: PlayerState, from: u64, inner: f32) {
+    let row = v.style(ui.Style { bg: .Some(rgb(CONTROL)), hover_bg: .Some(rgb(0x3a3a40u32)), radius: 8.0, pad: ui.Insets.xy(10.0, 0.0) })
+    v.col("sub_match_card", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, if times_second(s) { "Match the second subtitles" } else { "Match a line" })
+        hint(mut v, "sub_match_hint", "Press a line at the moment you hear it.")
+        for line in lines_from(timed_cues(s), from, MATCH_LINES) {
+            v.row("sub_line_${line.start_ms}", ui.Box { style: row, w: .Fixed { pt: inner }, h: .Fixed { pt: 38.0 }, gap: 10.0, align: .Center }) { mut v =>
+                v.on_click(Msg.MatchLine(line.start_ms))
+                let words = line.text.replace("\n", " ")
+                v.describe_label("I hear: $words")
+                put_text(mut v, "at", format_timecode(line.start_ms), INK_MUTED, 10.5)
+                put_text(mut v, "words", fit_text(mut v, words, 12.5, ui.FACE_REGULAR, inner - 74.0), INK, 12.5)
+            }
+        }
+        v.row("sub_match_go", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let w = (inner - 12.0) / 3.0
+            chip_button(mut v, "back", "Earlier", false, s.accent, w, Msg.PageMatch(false))
+            chip_button(mut v, "on", "Later", false, s.accent, w, Msg.PageMatch(true))
+            chip_button(mut v, "stop", "Cancel", false, s.accent, w, Msg.MatchTiming(false))
+        }
+    }
+}
+
+/// Chooses other subtitles to show above the first.
+priv fn second_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
+    if s.subtitle_tracks.len() + s.online.found.len() < 2 { return }
+    let open = s.second.choosing
+    v.col("sub_second", card_box(mut v, 4.0)) { mut v =>
+        v.row("sub_second_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            card_title(mut v, "Second subtitles")
+            text_button(mut v, "open", if open { "Done" } else if s.second.track.is_some() { "Change" } else { "Add" }, s.accent, 64.0, Msg.ChooseSecond(!open))
+        }
+        if !open {
+            hint(mut v, "sub_second_now", if s.second.track is .Some(i) { "${s.subtitle_tracks[i].label}, above the first" } else { "Shows another language above the first." })
+            return
+        }
+        track_row(mut v, s, "sec_off", "Off", "", s.second.track.is_none(), inner, Msg.HideSecond)
+        for i in 0..s.subtitle_tracks.len() {
+            if s.subtitle_track == .Some(i) { continue }
+            let t = s.subtitle_tracks[i]
+            track_row(mut v, s, "sec_trk_$i", t.label, t.format, s.second.track == .Some(i), inner, Msg.SelectSecond(i))
+        }
+        for i in 0..s.online.found.len() {
+            let f = s.online.found[i]
+            let listed = f.failed
+            for t in s.subtitle_tracks { if t.source is .Online(known) && known == i { listed = true } }
+            if !listed { track_row(mut v, s, "sec_onl_$i", "${f.language} · ${f.label}", "Online", false, inner, Msg.PickSecondOnline(i)) }
+        }
+        if s.online.step == .File { hint(mut v, "sec_busy", "Downloading…") }
+    }
+}
+
+/// Round button in the color it stands for. Dark ones get a thin line around them, to show on the panel.
+priv fn color_dot(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str, hex: u32, on: bool, move msg: Msg) {
+    let dot = v.style(ui.Style { bg: .Some(rgb(hex)), border_w: if on { 3.0 } else { 1.0 }, border: .Some(rgb(if on { accent_hex(s.accent) } else { 0x4a4a50u32 })), hover_opacity: .Some(0.8), corners: .Circle })
+    v.button_box(key, "", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, dot, move msg)
+    v.describe_label(if on { "$label, selected" } else { label })
 }
 
 /// Selectable line of the track list, with a check mark while selected and the format at its right.

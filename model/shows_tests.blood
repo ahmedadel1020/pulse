@@ -1,0 +1,51 @@
+/// Grouping episodes into shows.
+namespace kineto
+
+test "episodes are grouped by show and put in order" {
+    let files: Vec<str> = [
+        "D:\\TV\\Silo.S02E01.1080p.mkv", "D:\\TV\\Dark S01E02.mkv", "D:\\TV\\Silo.S01E10.mkv", "D:\\TV\\silo.s01e02.mkv"
+        "D:\\TV\\Dune.2021.mkv", "D:\\Other\\Silo.S01E02.720p.mkv", "D:\\The Wire\\Season 3\\S03E04.mkv"
+    ]
+    let shows = group_shows(files.view_of())
+    assert shows.len() == 3
+    assert shows[0].title == "Dark" && shows[1].title == "Silo" && shows[2].title == "The Wire"
+    let silo = shows[1].episodes.clone()
+    assert silo.len() == 3
+    assert silo[0].path == "D:\\TV\\silo.s01e02.mkv" && silo[1].number == 10 && silo[2].season == 2
+}
+
+test "the episode after the last watched one is next" {
+    let shows = group_shows(["Silo.S01E01.mkv", "Silo.S01E02.mkv", "Silo.S01E03.mkv"])
+    let watched: Vec<str> = []
+    let resume: Vec<ResumeEntry> = [ResumeEntry { path: "Silo.S01E02.mkv", position_ms: 300, duration_ms: 90000 }]
+    assert next_to_watch(shows[0], watched.view_of(), resume.view_of()) == .Some(0)
+    assert shows_line(shows[0], watched.view_of()) == "3 episodes"
+    set_watched(mut watched, shows[0].episodes[1].key, true)
+    set_watched(mut watched, shows[0].episodes[1].key, true)
+    assert watched.len() == 1 && next_to_watch(shows[0], watched.view_of(), resume.view_of()) == .Some(2)
+    assert shows_line(shows[0], watched.view_of()) == "3 episodes, 1 watched"
+    set_watched(mut watched, shows[0].episodes[2].key, true)
+    assert next_to_watch(shows[0], watched.view_of(), resume.view_of()).is_none()
+    set_watched(mut watched, shows[0].episodes[2].key, false)
+    assert watched.len() == 1
+    upsert_resume(mut resume, "Silo.S01E03.mkv", 40000, 90000)
+    set_watched(mut watched, shows[0].episodes[1].key, false)
+    assert next_to_watch(shows[0], watched.view_of(), resume.view_of()) == .Some(2)
+    assert is_watched_at(90, 100) && !is_watched_at(89, 100) && !is_watched_at(0, 0)
+}
+
+test "folders that only name a season have others beside them" {
+    assert is_season_folder("Season 2") && is_season_folder("S02")
+    assert !is_season_folder("Silo") && !is_season_folder("Silo S02") && !is_season_folder("Downloads")
+}
+
+test "a poster is only taken from a show with the same name" {
+    let silo = TitleGuess { title: "Silo", season: 1, episode: 1 }
+    let dark = TitleGuess { title: "Dark", year: 2017, season: 1, episode: 1 }
+    let text = "{\"metas\":[{\"id\":\"tt1\",\"name\":\"Silos\",\"poster\":\"https://a/1\"},{\"id\":\"tt2\",\"name\":\"The Silo\",\"poster\":\"https://a/2\"}]}"
+    assert read_poster(text, "silo", silo) == .Some(ShowPoster { show: "silo", id: "tt2", url: "https://a/2" })
+    assert read_poster(text, "dark", dark) == .Some(ShowPoster { show: "dark", id: "", url: "" })
+    assert read_poster("<html>", "dark", dark).is_none()
+    // It becomes the name of a file.
+    assert read_poster("{\"metas\":[{\"id\":\"tt..\\\\x\",\"name\":\"Dark\",\"poster\":\"https://a/1\"}]}", "dark", dark) == .Some(ShowPoster { show: "dark", id: "", url: "" })
+}

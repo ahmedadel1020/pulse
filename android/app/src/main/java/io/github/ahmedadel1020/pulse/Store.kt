@@ -38,6 +38,29 @@ class Store(context: Context) {
     var subtitleLanguage: String
         get() = prefs.getString("subtitle_language", "")!!
         set(v) = prefs.edit().putString("subtitle_language", v).apply()
+    /** What to choose the second subtitles by, or nothing to show none. */
+    var secondLanguage: String
+        get() = prefs.getString("second_language", "")!!
+        set(v) = prefs.edit().putString("second_language", v).apply()
+    /** Names from LANGUAGES, the one to show first in front. */
+    var subtitleLanguages: List<String>
+        get() = prefs.getString("subtitle_languages", "")!!.split(',').filter { it in LANGUAGES }
+        set(v) = prefs.edit().putString("subtitle_languages", v.joinToString(",")).apply()
+    /** Search as soon as a video opens that has no subtitles in the first language. */
+    var onlineAuto: Boolean
+        get() = prefs.getBoolean("online_auto", true)
+        set(v) = prefs.edit().putBoolean("online_auto", v).apply()
+    var subtitleAddons: List<SubtitleAddon>
+        get() = try {
+            val all = JSONArray(prefs.getString("subtitle_addons", "[]")!!)
+            (0 until all.length()).map { all.getJSONObject(it) }.map { SubtitleAddon(it.getString("name"), it.getString("url")) }
+        } catch (_: JSONException) { emptyList() }
+        set(v) = prefs.edit().putString("subtitle_addons", JSONArray(v.map { JSONObject().put("name", it.name).put("url", it.url) }).toString()).apply()
+    /** The name of the service whose setup page is open in the browser. Android may close Pulse meanwhile. After
+     * half an hour it counts as given up. */
+    var connecting: String
+        get() = if (System.currentTimeMillis() - prefs.getLong("connecting_at", 0) in 0..30 * 60_000L) prefs.getString("connecting", "")!! else ""
+        set(v) = prefs.edit().putString("connecting", v).putLong("connecting_at", System.currentTimeMillis()).apply()
     /** Of the audio track chosen last. Other files start with this language when they have it. */
     var audioLanguage: String
         get() = prefs.getString("audio_language", "")!!
@@ -46,20 +69,48 @@ class Store(context: Context) {
     var boost: Int
         get() = prefs.getInt("boost", 100)
         set(v) = prefs.edit().putInt("boost", v).apply()
+    /** Decibels for each of EQ_BANDS. */
+    var equalizer: List<Float>
+        get() = prefs.getString("equalizer", "")!!.split(',').mapNotNull { it.toFloatOrNull()?.coerceIn(-EQ_MOST.toFloat(), EQ_MOST.toFloat()) }
+            .takeIf { it.size == EQ_BANDS.size } ?: EQ_PRESETS[0].second
+        set(v) = prefs.edit().putString("equalizer", v.joinToString(",")).apply()
     /** An entry of SUBTITLE_COLORS. */
     var subtitleColor: Int
         get() = prefs.getInt("subtitle_color", 0)
         set(v) = prefs.edit().putInt("subtitle_color", v).apply()
-    /** Percent of black behind the text. */
+    /** How much of the picture the color behind the text covers, in percent. */
     var subtitleBackground: Int
         get() = prefs.getInt("subtitle_background", 0)
         set(v) = prefs.edit().putInt("subtitle_background", v).apply()
+    /** An entry of SUBTITLE_BACK_COLORS. */
+    var subtitleBackColor: Int
+        get() = prefs.getInt("subtitle_back_color", 0)
+        set(v) = prefs.edit().putInt("subtitle_back_color", v).apply()
+    /** An entry of SUBTITLE_FONTS. */
+    var subtitleFont: Int
+        get() = prefs.getInt("subtitle_font", 0)
+        set(v) = prefs.edit().putInt("subtitle_font", v).apply()
+    var subtitleBold: Boolean
+        get() = prefs.getBoolean("subtitle_bold", false)
+        set(v) = prefs.edit().putBoolean("subtitle_bold", v).apply()
+    /** An entry of SUBTITLE_EDGES. */
+    var subtitleEdge: Int
+        get() = prefs.getInt("subtitle_edge", 1)
+        set(v) = prefs.edit().putInt("subtitle_edge", v).apply()
+    /** Pulse asks for the videos on this phone by itself only once. */
+    var askedVideos: Boolean
+        get() = prefs.getBoolean("asked_videos", false)
+        set(v) = prefs.edit().putBoolean("asked_videos", v).apply()
     var pictureSize: PictureSize
         get() = PictureSize.entries.getOrElse(prefs.getInt("picture_size", 0)) { PictureSize.FIT }
         set(v) = prefs.edit().putInt("picture_size", v.ordinal).apply()
     var whenLeaving: WhenLeaving
         get() = WhenLeaving.entries.getOrElse(prefs.getInt("when_leaving", 0)) { WhenLeaving.SMALL }
         set(v) = prefs.edit().putInt("when_leaving", v.ordinal).apply()
+    /** Go on with the next episode in the folder when the queue ends. */
+    var autoNext: Boolean
+        get() = prefs.getBoolean("auto_next", true)
+        set(v) = prefs.edit().putBoolean("auto_next", v).apply()
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()
@@ -86,9 +137,40 @@ class Store(context: Context) {
             prefs.edit().putString("playlists", all.toString()).apply()
         }
 
+    private fun intros() = try { JSONObject(prefs.getString("intros", "{}")!!) } catch (_: JSONException) { JSONObject() }
+
+    /** The intro that the user marked for a show. */
+    fun intro(show: String): Intro? = intros().optJSONArray(show)?.let { Intro(it.optLong(0), it.optLong(1)) }
+
+    /** Null forgets it. */
+    fun setIntro(show: String, intro: Intro?) {
+        val all = intros()
+        if (intro == null) all.remove(show) else all.put(show, JSONArray(listOf(intro.from, intro.to)))
+        prefs.edit().putString("intros", all.toString()).apply()
+    }
+
+    /** From [episodeKey]. */
+    var watched: Set<String>
+        get() = prefs.getStringSet("watched", emptySet())!!.toSet()
+        set(v) = prefs.edit().putStringSet("watched", v).apply()
+    /** Get posters from the internet, which tells the service the names of the shows and films. */
+    var showPosters: Boolean
+        get() = prefs.getBoolean("show_posters", false)
+        set(v) = prefs.edit().putBoolean("show_posters", v).apply()
+
+    private fun posters() = try { JSONObject(prefs.getString("posters", "{}")!!) } catch (_: JSONException) { JSONObject() }
+
+    /** Null when it was not looked for yet. */
+    fun poster(show: String): ShowPoster? = posters().optJSONArray(show)?.let { ShowPoster(it.optString(0), it.optString(1)) }
+
+    fun setPoster(show: String, poster: ShowPoster) =
+        prefs.edit().putString("posters", posters().put(show, JSONArray(listOf(poster.id, poster.url))).toString()).apply()
+
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 
     fun position(id: String) = resume().optLong(id, 0)
+
+    fun positions(): Map<String, Long> = resume().let { all -> all.keys().asSequence().associateWith { all.optLong(it, 0) } }
 
     /** Zero forgets the file. The files left longest ago go first when there are many. */
     fun setPosition(id: String, ms: Long) {

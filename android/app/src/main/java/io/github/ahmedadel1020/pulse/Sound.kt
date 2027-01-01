@@ -13,7 +13,7 @@ import kotlin.math.exp
 import kotlin.math.max
 
 /**
- * Delays 16-bit sound and makes it louder. The player counts what comes out of here as time that has passed, so
+ * Delays 16-bit sound, changes its tone, and makes it louder. The player counts what comes out of here as time that has passed, so
  * silence at the start makes the sound late, and leaving out the start makes it early.
  */
 class SoundShaper {
@@ -21,6 +21,7 @@ class SoundShaper {
     @Volatile var delayMs = 0L
     /** 1 for the loudness of the file. */
     @Volatile var boost = 1f
+    val equalizer = Equalizer()
 
     private var channels = 1
     private var silence = 0L
@@ -28,6 +29,7 @@ class SoundShaper {
     private var gain = 1f
     private var limit = 1f
     private var release = 0f
+    private var frame = FloatArray(1)
 
     fun start(rate: Int, channels: Int) {
         this.channels = channels
@@ -36,6 +38,8 @@ class SoundShaper {
         skip = if (delayMs < 0) bytes else 0
         gain = boost
         limit = 1f
+        frame = FloatArray(channels)
+        equalizer.start(rate, channels)
         release = 1 - exp(-1f / (0.15f * rate))
     }
 
@@ -58,15 +62,18 @@ class SoundShaper {
         }
         val out = output(input.remaining())
         val target = boost
-        if (target == 1f && gain == 1f && limit > 0.9999f) out.put(input) else while (input.remaining() >= channels * 2) {
+        val tuned = equalizer.works
+        if (target == 1f && gain == 1f && limit > 0.9999f && !tuned) out.put(input) else while (input.remaining() >= channels * 2) {
             // Small steps, which cannot be heard as clicks.
             gain = if (abs(target - gain) < STEP) target else if (target > gain) gain + STEP else gain - STEP
             var peak = 0f
-            for (c in 0 until channels) peak = max(peak, abs(input.getShort(input.position() + c * 2) * gain))
+            for (c in 0 until channels) frame[c] = input.getShort().toFloat()
+            if (tuned) equalizer.process(frame)
+            for (c in 0 until channels) peak = max(peak, abs(frame[c] * gain))
             limit += (1 - limit) * release
             // Turns loud moments down instead of cutting them off.
             if (peak * limit > CEILING) limit = CEILING / peak
-            for (c in 0 until channels) out.putShort((input.getShort() * gain * limit).toInt().toShort())
+            for (c in 0 until channels) out.putShort((frame[c] * gain * limit).toInt().toShort())
         }
         out.flip()
     }

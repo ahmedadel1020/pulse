@@ -109,6 +109,7 @@ typedef struct KinetoWinCtx {
     RECT last_video_rect;
     int video_rect_valid;
     int pending_mouse_action;
+    int next_mouse_action; // Comes after it.
     int wheel; // Turned and not yet handled, in WHEEL_DELTA units.
     // Windows takes up to seconds for one jump, so only one runs at a time and the newest target waits.
     int starts_pending;      // Start calls that have not reported back.
@@ -122,12 +123,17 @@ typedef struct KinetoWinCtx {
     int still_active;
     ULONGLONG still_tick;
     wchar_t sub_text[1024];
+    // Shows above the other one, a little smaller.
+    wchar_t sub_second[1024];
     // See kineto_set_subtitle_style.
     wchar_t sub_font[LF_FACESIZE];
     int sub_size;
     int sub_position;
     uint32_t sub_color; // 0xRRGGBB
-    int sub_background; // Percent of black behind the text.
+    int sub_background; // How much of the picture the color behind the text covers, in percent.
+    uint32_t sub_back_color; // 0xRRGGBB
+    int sub_edge; // 0 is none, 1 an outline, and 2 a shadow.
+    int sub_bold;
     char last_error[256];
     IMFMediaSession *session;
     IMFMediaSource *source;
@@ -149,8 +155,8 @@ typedef struct KinetoWinCtx {
     KwEqualizer wasapi_eq;
 
     // Global media key edge tracking (works even when the EVR video window has focus).
-    uint8_t prev_key_state[21];
-    ULONGLONG key_repeat_at[21];
+    uint8_t prev_key_state[22];
+    ULONGLONG key_repeat_at[22];
     int typed; // Keys that are still down were typed into a text field.
     int hotkeys_init;
 } KinetoWinCtx;
@@ -173,6 +179,14 @@ float kw_window_scale(HWND hwnd);
 // video_window.c
 void kw_sync_video_window_to_host(void);
 void kw_pump_session(void);
+// Replacement for the start of the file being opened, or no bytes.
+typedef struct {
+    const uint8_t *bytes;
+    size_t len;
+    uint64_t resume_at;
+} HeaderPatch;
+HRESULT kw_resolve_file(const wchar_t *wpath, const HeaderPatch *patch, IMFMediaSource **out);
+void kw_seek_picture_file(const wchar_t *from, const HeaderPatch *patch);
 IMFByteStream *kw_open_patched_file(const wchar_t *wpath, const uint8_t *header, size_t header_len, uint64_t resume_at);
 void kw_show_just_above(HWND hwnd, HWND base, int x, int y, int w, int h);
 HWND kw_ensure_video_window(void);
@@ -183,6 +197,13 @@ void kw_size_video(int w, int h);
 // mini_player.c
 void kw_sync_mini(void);
 int kw_mini_mouse(UINT msg);
+
+// held_picture.c
+// The video window gets this from the render thread, with the window of the renderer, after its first frame.
+#define KW_FIRST_FRAME (WM_APP + 1)
+int kw_holding(void);
+void kw_release_picture(void);
+void kw_size_held_picture(int w, int h);
 
 // subtitle_overlay.c
 void kw_update_subtitle_overlay_bounds(int force_repaint);
@@ -203,13 +224,32 @@ void kw_eq_flush(KwEqualizer *eq);
 void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames);
 IMFTransform *kw_eq_create_transform(void);
 
+// files.c
+int32_t kw_make_utf8(uint8_t *bytes, DWORD size, size_t cap);
+
+// lead_filter.c
+IMFTransform *kw_create_lead_filter(void);
+
+// graphics_decoder.c
+struct ID3D11Texture2D;
+struct IDXGIAdapter;
+struct IDXGIAdapter *kw_fast_adapter(void);
+void kw_prepare_graphics_decoder(void);
+void kw_stop_graphics_decoder(void);
+void kw_decode_on_graphics_card(IMFTransform *decoder, IMFTransform *next);
+IMFSample *kw_plain_frame(IMFSample *sample, int w, int h, int ten_bits, struct ID3D11Texture2D **staging);
+
 // anime4k.c
 int kw_a4k_wanted(void);
 IMFActivate *kw_a4k_create_sink(IMFStreamDescriptor *sd);
 int kw_a4k_start(IMFMediaSession *session, HWND parent);
+void kw_a4k_prepare(void);
 void kw_a4k_stop(void);
+void kw_a4k_fail(void);
 int kw_a4k_running(void);
+HWND kw_a4k_window(void);
 void kw_a4k_jump(int64_t time, int still);
+int kw_a4k_leads_up(LONGLONG time, LONGLONG duration);
 int kw_a4k_still_done(void);
 void kw_a4k_end_still(void);
 void kw_a4k_shutdown(void);

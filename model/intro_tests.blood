@@ -1,0 +1,64 @@
+/// Finding and marking the intro of a show.
+namespace kineto
+
+priv fn chapters_named(names: Vec<str>) -> Vec<Chapter> {
+    let out: Vec<Chapter> = []
+    for i in 0..names.len() { out.push(Chapter { from_ms: i * 60000, name: names[i].clone() }) }
+    out
+}
+
+test "the intro comes from the chapter with its name" {
+    assert intro_in(chapters_named(["Recap", "Opening Credits", "Part 1"]).view_of(), 900000) == .Some(Intro { from_ms: 60000, to_ms: 120000 })
+    assert intro_in(chapters_named(["Intro", "Part 1"]).view_of(), 900000) == .Some(Intro { from_ms: 0, to_ms: 60000 })
+    assert intro_in(chapters_named(["Prologue", "OP 2", "Part A"]).view_of(), 900000).is_some()
+    assert intro_in(chapters_named(["Chapter 1", "Chapter 2"]).view_of(), 900000).is_none()
+    // A whole episode is no intro.
+    assert intro_in(chapters_named(["Intro"]).view_of(), 2400000).is_none()
+    assert intro_in([Chapter { from_ms: 5000, to_ms: 35000, name: "Intro" }, Chapter { from_ms: 90000, name: "A" }], 900000) == .Some(Intro { from_ms: 5000, to_ms: 35000 })
+}
+
+test "an intro is marked once for all episodes of a show" {
+    let s = initial_state()
+    s.track_open = true
+    s.status = .Playing
+    s.duration_ms = 2400000
+    note_intro(mut s, "D:\\Silo.S01E01.mkv", [])
+    s.position_ms = 42000
+    mark_intro(mut s)
+    // Too near to the start: a new start.
+    s.position_ms = 44000
+    mark_intro(mut s)
+    assert intro_line(s) == "Starts at 00:44. Now go to its end."
+    assert !offers_intro(s)
+    s.position_ms = 120000
+    mark_intro(mut s)
+    assert intro_line(s) == "00:44 to 02:00, in all episodes."
+    note_intro(mut s, "D:\\silo.s02e05.1080p.mkv", [])
+    s.position_ms = 50000
+    assert offers_intro(s)
+    s.position_ms = 119500
+    assert !offers_intro(s)
+    note_intro(mut s, "D:\\Dark.S01E01.mkv", [])
+    assert s.intro.place.is_none()
+    note_intro(mut s, "D:\\Dune.2021.mkv", [])
+    mark_intro(mut s)
+    assert s.intro.marked.is_none()
+    note_intro(mut s, "D:\\Silo.S01E01.mkv", [])
+    mark_intro(mut s)
+    assert s.intro.place.is_none() && s.intros.len() == 0
+}
+
+test "in fullscreen the button goes after ten seconds, unless the controls show" {
+    let s = initial_state()
+    s.track_open = true
+    s.status = .Playing
+    s.fullscreen = true
+    s.controls_visible = false
+    s.intro.place = .Some(Intro { from_ms: 60000, to_ms: 150000 })
+    s.position_ms = 65000
+    assert offers_intro(s)
+    s.position_ms = 75000
+    assert !offers_intro(s)
+    s.controls_visible = true
+    assert offers_intro(s)
+}

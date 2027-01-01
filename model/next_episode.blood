@@ -1,0 +1,69 @@
+/// Which file in a folder holds the episode after another one, and when playback stops by itself.
+namespace kineto
+
+/// The episode that starts soon.
+pub struct NextUp {
+    pub path: str
+    /// The file that has just ended. Anything else that plays instead calls this off.
+    pub after: str
+    /// On the system clock.
+    pub at_ms: u64
+    /// What the card says now.
+    pub seconds: u64
+}
+
+/// Long enough to reach for the mouse.
+pub const NEXT_WAIT_MS: u64 = 8000
+
+/// Choices of `SetSleep` besides a number of minutes.
+pub const SLEEP_OFF: u64 = 0
+pub const SLEEP_AT_END: u64 = 1
+
+/// The episode after the one in `path`, from the files of its folder. Of several releases, the most similar one.
+pub fn next_episode(path: str, files: [str]) -> Option<str> {
+    if is_link(path) { return .None }
+    let now = guess_title(path)
+    if now.episode == 0 { return .None }
+    let last = last_episode(path, now.episode)
+    let name = simple(now.title)
+    let mine = title_words(file_title(path))
+    let best: Option<str> = .None
+    let best_rank: i64 = 0
+    for file in files {
+        if file == path { continue }
+        let g = guess_title(file)
+        let follows = (g.season == now.season && g.episode == last + 1) || (g.season == now.season + 1 && g.episode == 1)
+        if !follows || simple(g.title) != name { continue }
+        let rank: i64 = if g.season == now.season { 1000 } else { 1 }
+        for w in title_words(file_title(file)) { if mine.contains(w) { rank += 1 } }
+        if rank > best_rank {
+            best = .Some(file.clone())
+            best_rank = rank
+        }
+    }
+    best
+}
+
+/// The last episode in a file that holds several, such as "S04E10E11" or "S04E10-E11".
+priv fn last_episode(path: str, first: u64) -> u64 {
+    for w in name_words(strip_extension(file_title(path))) {
+        let lower = std.text.ascii_lower_str(w)
+        if read_episode(lower).is_none() || !lower.starts_with("s") { continue }
+        let last = first
+        for part in lower.replace("-", "").split("e") {
+            let n = std.num.parse_u64(part) catch { _ => continue }
+            if n == last + 1 { last = n }
+        }
+        return last
+    }
+    first
+}
+
+/// What the panel says about the sleep timer.
+pub fn sleep_line(choice: u64, left_minutes: u64) -> str {
+    match choice {
+        0 => "Plays on until you stop it."
+        1 => "Stops when this file ends."
+        _ => if left_minutes == 0 { "Pauses in less than a minute." } else { "Pauses in $left_minutes min." }
+    }
+}

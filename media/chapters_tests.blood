@@ -1,0 +1,47 @@
+/// Chapters of MKV and MP4 files.
+namespace kineto
+
+priv fn mkv_atom(start: [u8], name: str) -> Vec<u8> {
+    element([0xB6], joined([element([0x91], start), element([0x80], element([0x85], std.bytes.of_str(name)))]))
+}
+
+test "chapters of an mkv are read by time, also from behind the seek head" {
+    // 0x3B9ACA00 is one second.
+    let edition = element([0x45, 0xB9], joined([mkv_atom([0x3B, 0x9A, 0xCA, 0x00], "Opening"), mkv_atom([0x00], "Recap")]))
+    let other = element([0x45, 0xB9], mkv_atom([0x00], "Another cut"))
+    let chapters = element([0x10, 0x43, 0xA7, 0x70], joined([edition, other]))
+    let cluster = element([0x1F, 0x43, 0xB6, 0x75], [0x00])
+    // The seek head is 34 bytes long and the cluster 9.
+    let seek = element([0x11, 0x4D, 0x9B, 0x74], element([0x4D, 0xBB], joined([element([0x53, 0xAB], [0x10, 0x43, 0xA7, 0x70]), element([0x53, 0xAC], [0x00, 0x00, 0x00, 43])])))
+    assert seek.len() == 34 && cluster.len() == 9
+    provide { std.sys.MemFs } {
+        for segment in [joined([chapters.clone(), cluster.clone()]), joined([seek, cluster, chapters])] {
+            std.sys.Fs.write("a.mkv", joined([element([0x1A, 0x45, 0xDF, 0xA3], []), element([0x18, 0x53, 0x80, 0x67], segment)]))?
+            let found = read_chapters("a.mkv")
+            assert found.len() == 2
+            assert found[0] == Chapter { from_ms: 0, name: "Recap" } && found[1] == Chapter { from_ms: 1000, name: "Opening" }
+        }
+        std.sys.Fs.write("b.mkv", [0x1A, 0x45])?
+        assert read_chapters("b.mkv").len() == 0 && read_chapters("none.mkv").len() == 0
+    }
+}
+
+priv fn atom(name: str, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((body.len() + 8).to_u32())
+    out.push_str(name)
+    out.push_bytes(body)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "chapters of an mp4 are read from its list" {
+    // Version 1, two chapters, at 0 and at 10000000 x 100 ns.
+    let list = joined([[1, 0, 0, 0, 0, 0, 0, 0, 2], [0, 0, 0, 0, 0, 0, 0, 0, 5], std.bytes.of_str("Intro"), [0, 0, 0, 0, 0, 0x98, 0x96, 0x80, 4], std.bytes.of_str("Part")])
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("a.mp4", joined([atom("ftyp", [0, 0]), atom("moov", joined([atom("mvhd", [1]), atom("udta", joined([atom("meta", []), atom("chpl", list)]))]))]))?
+        let found = read_chapters("a.mp4")
+        assert found.len() == 2 && found[0].name == "Intro" && found[1] == Chapter { from_ms: 1000, name: "Part" }
+        std.sys.Fs.write("b.mp4", atom("moov", [0, 0, 0, 3]))?
+        assert read_chapters("b.mp4").len() == 0
+    }
+}

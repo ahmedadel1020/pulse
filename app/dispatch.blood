@@ -6,9 +6,12 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         if quick_seek_target(mut s, ms) is .Some(target) { dispatch_native(mut s, .SeekMs(target)) }
         return
     }
+    if msg is .NextTrack && at_queue_end(s) {
+        if following_episode(s) is .Some(path) { play_episode(mut s, path); return }
+    }
     let is_fullscreen_enter = false
-    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_)
-    if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .ResetSubtitleStyle {
+    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_) || msg is .ShowLanguages(true) || msg is .ShowFilms(_) || msg is .ShowUnfinished(_) || msg is .PageMatch(_) || msg is .MatchTiming(_)
+    if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .SetSubtitleBackColor(_) || msg is .SetSubtitleEdge(_) || msg is .SetSubtitleBold(_) || msg is .ResetSubtitleStyle {
         s.subtitle_preview_until_ms = KinetoWinSys.now_ms() + 2500
     }
     s.last_activity_ms = KinetoWinSys.now_ms()
@@ -29,6 +32,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
                 open_paths(mut s, [dir])
             }
         }
+        .PlayNextUp => play_next_up(mut s)
         .SavePicture => save_picture(mut s)
         .ToggleMini => {
             if has_open_video(s) { KinetoWinSys.toggle_mini() } else { show_notice(mut s, "The small player needs a video") }
@@ -36,9 +40,25 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .UseUpdate => use_update(mut s)
         .AskLink => ask(mut s, .Link)
         .AskPlaylistName => ask(mut s, .PlaylistName)
+        .AskSubtitleTitle => ask(mut s, .SubtitleTitle)
+        .AskAddon => ask(mut s, .Addon)
+        .ConnectSite(idx) => connect_site(mut s, idx)
+        .CancelConnect => { s.connecting = .None }
+        .PasteAddon => paste_addon(mut s)
+        .FindOnline => find_online(mut s)
+        .PickOnline(idx) => pick_online(mut s, idx)
+        .PickSecondOnline(idx) => pick_second_online(mut s, idx)
+        .PickTitle(idx) => pick_title(mut s, idx)
         .SubmitEntry => submit_entry(mut s)
         .PlayPlaylist(idx) => play_playlist(mut s, idx)
         .OpenRecent(idx) => open_recent(mut s, idx)
+        .PlayFile(path) => play_from_show(mut s, path)
+        .StartOver(path) => {
+            forget_place(mut s.resume, path)
+            play_from_show(mut s, path)
+            if s.track_open && s.position_ms > 0 { apply_msg(mut s, .SeekMs(0)) }
+        }
+        .AddShowFolder => add_show_folder(mut s)
         .OpenSubtitle => {
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)
@@ -52,6 +72,11 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             push_overlay_subtitle(s)
             persist_state_native(s)
         }
+        .SelectSecond(idx) => {
+            select_second(mut s, idx)
+            push_overlay_subtitle(s)
+            persist_state_native(s)
+        }
         other => {
             let was_fs = s.fullscreen
             let sets_anime4k = other is .ToggleAnime4K || other is .SetAnime4KMode(_) || other is .SetAnime4KHigh(_)
@@ -59,7 +84,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let sets_fit = other is .SetPictureFit(_) || other is .CyclePictureFit
             let sets_equalizer = other is .SetEq(_, _) || other is .SetEqPreset(_) || other is .SetAudioBoost(_)
             let sets_delay = other is .ShiftAudio(_) || other is .ResetAudioDelay
-            let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
+            let moved = other is .SeekMs(_) || other is .SkipIntro || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed || other is .SlowDown
             apply_msg(mut s, move other)

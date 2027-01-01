@@ -18,6 +18,7 @@ priv fn load_subtitles_for(mut s: PlayerState, path: str) -> bool needs { Kineto
     if s.subtitle_track is .None {
         if preferred is .Some(i) { select_subtitle(mut s, first + i) }
     }
+    find_second(mut s)
     s.subtitle_track.is_some()
 }
 
@@ -46,9 +47,26 @@ priv fn add_subtitle_file(mut s: PlayerState, path: str, show: bool) -> bool nee
         s.subtitle_scan = TitleScan {}
         s.subtitle_cues = move cues
         s.subtitle_track = .Some(at)
+        s.match_from = .None
+        if s.second.track == .Some(at) { s.second = SecondSubtitle {} }
         s.subtitles_enabled = true
     }
     true
+}
+
+/// The lines of entry `idx` of the subtitle list, or what reads them bit by bit. Nothing when it has none.
+priv fn read_track(s: PlayerState, idx: u64) -> Option<(Vec<SubtitleCue>, TitleScan)> needs { KinetoWinSys, std.sys.Fs } {
+    let cues: Vec<SubtitleCue> = []
+    match s.subtitle_tracks[idx].source {
+        .File(file) => { if read_text_native(file) is .Some(text) { cues = parse_subtitles(file, text) } }
+        .Mkv(number) => {
+            let scan = open_title_scan(s.subtitles_for, number)
+            return if scan.active { .Some((move cues, move scan)) } else { .None }
+        }
+        .Mp4(index) => { cues = read_mp4_subtitles(s.subtitles_for, index) }
+        .Online(found) => { cues = online_cues(s.online.found[found].text) }
+    }
+    if cues.len() == 0 { .None } else { .Some((move cues, TitleScan {})) }
 }
 
 /// Shows entry `idx` of the subtitle list.
@@ -56,26 +74,46 @@ priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.
     if idx >= s.subtitle_tracks.len() { return }
     s.subtitles_enabled = true
     if s.subtitle_track == .Some(idx) { return }
+    if s.second.track == .Some(idx) && s.subtitle_track.is_some() {
+        swap_subtitles(mut s)
+        return
+    }
     s.subtitle_scan = TitleScan {}
     s.subtitle_cues = []
     s.subtitle_track = .Some(idx)
-    let path = s.subtitles_for.clone()
-    let label = s.subtitle_tracks[idx].label.clone()
-    let ok = match s.subtitle_tracks[idx].source {
-        .File(file) => {
-            let own = file.clone()
-            add_subtitle_file(mut s, own, true)
-        }
-        .Mkv(number) => {
-            s.subtitle_scan = open_title_scan(path, number)
-            s.subtitle_scan.active
-        }
-        .Mp4(index) => {
-            s.subtitle_cues = read_mp4_subtitles(path, index)
-            s.subtitle_cues.len() > 0
-        }
+    s.match_from = .None
+    if s.second.track == .Some(idx) { s.second = SecondSubtitle { choosing: s.second.choosing } }
+    if read_track(s, idx) is .Some(got) {
+        let (cues, scan) = move got
+        s.subtitle_cues = move cues
+        s.subtitle_scan = move scan
+    } else {
+        show_notice(mut s, "Cannot read the subtitles: ${s.subtitle_tracks[idx].label}")
     }
-    if !ok { show_notice(mut s, "Cannot read the subtitles: $label") }
+    find_second(mut s)
+}
+
+/// Shows entry `idx` of the subtitle list above the first subtitles, in other files too.
+priv fn select_second(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.sys.Fs } {
+    if idx >= s.subtitle_tracks.len() || s.subtitle_track == .Some(idx) { return }
+    s.subtitles_enabled = true
+    s.match_from = .None
+    s.second = SecondSubtitle { choosing: s.second.choosing }
+    if read_track(s, idx) is .Some(got) {
+        let (cues, scan) = move got
+        s.second.cues = move cues
+        s.second.scan = move scan
+        s.second.track = .Some(idx)
+        s.second_language = second_name(s.subtitle_tracks[idx])
+    } else {
+        show_notice(mut s, "Cannot read the subtitles: ${s.subtitle_tracks[idx].label}")
+    }
+}
+
+/// Shows second subtitles in the language that they had last, when there are any.
+priv fn find_second(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    if s.second.track.is_some() || !s.subtitles_enabled { return }
+    if second_in_language(s.subtitle_tracks.view_of(), s.subtitle_track, s.second_language) is .Some(idx) { select_second(mut s, idx) }
 }
 
 /// Asks for a subtitle file and shows it.
@@ -96,22 +134,24 @@ priv fn show_subtitle_file(mut s: PlayerState, path: str) needs { KinetoWinSys, 
 
 /// Reads on in embedded subtitles. Returns whether anything was read.
 priv fn pump_subtitle_scan(mut s: PlayerState) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    if !s.subtitle_scan.active { return false }
-    let found = step_title_scan(mut s.subtitle_scan, TITLE_SCAN_MS)
-    s.subtitle_cues.append_move(move found)
-    true
+    let read = s.subtitle_scan.active || s.second.scan.active
+    if s.subtitle_scan.active { s.subtitle_cues.append_move(step_title_scan(mut s.subtitle_scan, TITLE_SCAN_MS)) }
+    if s.second.scan.active { s.second.cues.append_move(step_title_scan(mut s.second.scan, TITLE_SCAN_MS)) }
+    read
 }
 
 /// Sends the current notice or the lines at the current position to the native overlay, or clears it.
 priv fn push_overlay_subtitle(s: PlayerState) needs { KinetoWinSys } {
     let now = KinetoWinSys.now_ms()
+    let first = visible_subtitle(s)
+    let second = visible_second(s)
     if !s.notice.is_empty() && now < s.notice_until_ms {
-        sync_native_subtitle(s.notice)
-    } else if visible_subtitle(s) is .Some(text) {
-        sync_native_subtitle(text)
+        sync_native_subtitle(s.notice, "")
+    } else if first.is_some() || second.is_some() {
+        sync_native_subtitle(first ?? "", second ?? "")
     } else if now < s.subtitle_preview_until_ms {
-        sync_native_subtitle("This is how subtitles look")
+        sync_native_subtitle("This is how subtitles look", "")
     } else {
-        sync_native_subtitle("")
+        sync_native_subtitle("", "")
     }
 }

@@ -62,7 +62,7 @@ priv fn find_cues(fd: std.os.Fd, file_size: u64, tick_ns: u64, mut duration_ms: 
         } else if el.id == EBML_CUES_ID {
             cues_at = .Some(at)
         } else if el.id == EBML_SEEK_HEAD_ID && cues_at.is_none() {
-            if parse_cues_position(file_body(fd, el).view_of()) is .Some(rel) && rel < file_size - segment.at {
+            if parse_seek_position(file_body(fd, el).view_of(), EBML_CUES_ID) is .Some(rel) && rel < file_size - segment.at {
                 cues_at = .Some(segment.at + rel)
             }
         }
@@ -138,8 +138,8 @@ priv fn parse_duration_ms(info: [u8], tick_ns: u64) -> u64 {
     0
 }
 
-/// Where the seek head says the Cues are, relative to the segment content.
-priv fn parse_cues_position(seek_head: [u8]) -> Option<u64> {
+/// Where the seek head says the element `id` is, relative to the segment content.
+priv fn parse_seek_position(seek_head: [u8], id: u64) -> Option<u64> {
     for seek in child_elements(seek_head) {
         if seek.id != EBML_SEEK_ID { continue }
         let entry = seek_head[seek.at..seek.end()]
@@ -149,7 +149,7 @@ priv fn parse_cues_position(seek_head: [u8]) -> Option<u64> {
             if el.id == EBML_SEEK_TARGET_ID { target = ebml_uint(entry[el.at..el.end()]) }
             if el.id == EBML_SEEK_POSITION_ID { position = ebml_uint(entry[el.at..el.end()]) }
         }
-        if target == EBML_CUES_ID { return .Some(position) }
+        if target == id { return .Some(position) }
     }
     .None
 }

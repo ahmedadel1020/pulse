@@ -8,7 +8,7 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
             s.position_ms = s.smear.position_ms
             s.viz_phase += 1
         } else {
-            let broken = s.smear.failures >= MAX_FAILURES
+            let broken = sound_failed(s.smear)
             close_smear_audio(mut s.smear)
             rewind_smear_stream(mut s.smear)
             if broken {
@@ -25,7 +25,7 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
         // The decoder cannot change speed, so other speeds play without sound.
         if s.smear.active && s.speed == 1.0 {
             let going = pump_smear_audio(mut s.smear, .Some(audio_place(MediaEngine.position_ms(), s.audio_delay_ms)))
-            if !going && s.smear.failures >= MAX_FAILURES {
+            if !going && sound_failed(s.smear) {
                 close_smear_audio(mut s.smear)
                 s.smear.active = false
                 show_notice(mut s, "The sound of this file cannot be played")
@@ -57,8 +57,11 @@ priv fn finish_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
     // The end of the part was at the very end of the file.
     if s.loop_to.is_some() { if s.loop_from is .Some(from) { jump_back(mut s, from); return } }
     let visible = s.controls_visible
+    let slept = s.sleep_choice == SLEEP_AT_END
+    let last = at_queue_end(s)
     dispatch_native(mut s, .TrackEnded)
     s.controls_visible = visible
+    if last && !slept && s.auto_next { announce_next(mut s) }
 }
 
 /// In fullscreen, shows controls only while the pointer is near the top or bottom edge, or the side panel is open.

@@ -54,6 +54,7 @@ priv fn studio_rail(mut v: ui.View<Msg>, s: PlayerState) {
         rail_tab(mut v, s, .Equalizer, ICON_EQ)
         rail_tab(mut v, s, .Color, ICON_COLOR)
         rail_tab(mut v, s, .Subtitles, ICON_CC)
+        rail_tab(mut v, s, .Shows, ICON_SHOWS)
         rail_tab(mut v, s, .Recent, ICON_RECENT)
         v.spacer("rail_fill", .Fixed { pt: 1.0 }, .Fill)
         rail_tab(mut v, s, .Look, ICON_SETTINGS)

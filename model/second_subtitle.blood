@@ -1,0 +1,116 @@
+/// A second subtitle track above the first, and setting the timing of either by a line that is heard.
+namespace kineto
+
+pub struct SecondSubtitle {
+    /// A place in `subtitle_tracks`.
+    pub track: Option<u64> = .None
+    pub cues: Vec<SubtitleCue> = []
+    pub scan: TitleScan = TitleScan {}
+    /// Above zero, it shows later. Kept only for the current file.
+    pub delay_ms: i64 = 0
+    /// The list to choose it from is open.
+    pub choosing: bool = false
+    /// The delay buttons and the list of lines are for this one instead of the first.
+    pub timing: bool = false
+}
+
+/// Lines in the list to choose the heard one from, and how many of them are before the current one at first.
+pub const MATCH_LINES: u64 = 8
+const MATCH_BEFORE: u64 = 3
+/// How long it takes to press after hearing a line start.
+const REACTION_MS: i64 = 200
+
+pub fn visible_second(s: PlayerState) -> Option<str> {
+    if !s.subtitles_enabled || s.second.track.is_none() { return .None }
+    let at = s.position_ms.to_i64() - s.second.delay_ms
+    if at < 0 { return .None }
+    active_cue_text(s.second.cues.view_of(), at.to_u64())
+}
+
+pub fn times_second(s: PlayerState) -> bool { s.second.timing && s.second.track.is_some() }
+
+pub fn timed_delay(s: PlayerState) -> i64 { if times_second(s) { s.second.delay_ms } else { s.subtitle_delay_ms } }
+
+pub fn set_timed_delay(mut s: PlayerState, ms: i64) {
+    let delay = clamp_subtitle_delay(ms)
+    if times_second(s) { s.second.delay_ms = delay } else { s.subtitle_delay_ms = delay }
+}
+
+/// The lines whose timing is being set.
+pub fn timed_cues(s: PlayerState) -> [SubtitleCue] { if times_second(s) { s.second.cues.view_of() } else { s.subtitle_cues.view_of() } }
+
+/// The first `count` lines that start at `from_ms` or later, in order, without repeats.
+pub fn lines_from(cues: [SubtitleCue], from_ms: u64, count: u64) -> Vec<SubtitleCue> {
+    let later: Vec<u64> = []
+    for i in 0..cues.len() { if cues[i].start_ms >= from_ms { later.push(i) } }
+    later.sort_by { a, b => cues[a].start_ms.cmp(cues[b].start_ms) }
+    let out: Vec<SubtitleCue> = []
+    for i in later {
+        if out.len() == count { break }
+        if out.len() > 0 && out[out.len() - 1].text == cues[i].text { continue }
+        out.push(SubtitleCue { start_ms: cues[i].start_ms, end_ms: cues[i].end_ms, text: cues[i].text.clone() })
+    }
+    out
+}
+
+/// When the line starts that comes `count` lines before `at_ms`, or 0 when there are fewer.
+pub fn start_before(cues: [SubtitleCue], at_ms: u64, count: u64) -> u64 {
+    let starts: Vec<u64> = []
+    for i in 0..cues.len() { if cues[i].start_ms < at_ms { starts.push(cues[i].start_ms) } }
+    if starts.len() < count || count == 0 { return 0 }
+    starts.sort()
+    starts[starts.len() - count]
+}
+
+/// Opens the list of lines around the current one.
+pub fn open_match(mut s: PlayerState) {
+    let at = std.num.max(s.position_ms.to_i64() - timed_delay(s), 0).to_u64()
+    s.match_from = .Some(start_before(timed_cues(s), at + 1, MATCH_BEFORE + 1))
+}
+
+pub fn page_match(mut s: PlayerState, later: bool) {
+    let .Some(from) = s.match_from else { return }
+    if !later {
+        s.match_from = .Some(start_before(timed_cues(s), from, MATCH_LINES))
+        return
+    }
+    let shown = lines_from(timed_cues(s), from, MATCH_LINES + 1)
+    if shown.len() > MATCH_LINES { s.match_from = .Some(shown[MATCH_LINES].start_ms) }
+}
+
+/// The line that starts at `start_ms` is heard now.
+pub fn match_line(mut s: PlayerState, start_ms: u64) {
+    set_timed_delay(mut s, s.position_ms.to_i64() - REACTION_MS - start_ms.to_i64())
+    s.match_from = .None
+}
+
+/// The first track in `language`, as the second one. Not the track that shows already.
+pub fn second_in_language(tracks: [SubtitleTrack], first: Option<u64>, language: str) -> Option<u64> {
+    if language.is_empty() { return .None }
+    for i in 0..tracks.len() {
+        if first != .Some(i) && !tracks[i].forced && second_name(tracks[i]) == language { return .Some(i) }
+    }
+    .None
+}
+
+/// The second subtitles become the first and the other way around, each with its delay.
+pub fn swap_subtitles(mut s: PlayerState) {
+    let .Some(first) = s.subtitle_track else { return }
+    let track = s.second.track
+    let cues = std.mem.take(mut s.second.cues)
+    let scan = std.mem.replace(mut s.second.scan, TitleScan {})
+    let delay = s.second.delay_ms
+    s.second.cues = std.mem.take(mut s.subtitle_cues)
+    s.second.scan = std.mem.replace(mut s.subtitle_scan, TitleScan {})
+    s.second.delay_ms = s.subtitle_delay_ms
+    s.second.track = .Some(first)
+    s.second_language = second_name(s.subtitle_tracks[first])
+    s.subtitle_cues = move cues
+    s.subtitle_scan = move scan
+    s.subtitle_delay_ms = delay
+    s.subtitle_track = track
+    s.match_from = .None
+}
+
+/// What to remember a second track by, for other files.
+pub fn second_name(track: SubtitleTrack) -> str { if track.language.is_empty() { track.label.clone() } else { track.language.clone() } }
