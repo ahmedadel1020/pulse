@@ -413,10 +413,15 @@ typedef struct {
     int stream;
     int number;      // Counted from 1 among the audio streams.
     GUID subtype;
-    int own_decoder; // The caller can decode it: AC-3 or E-AC-3 in Matroska.
+    int own_decoder; // The caller can decode it: AC-3, E-AC-3, or DTS in Matroska.
     int rank;        // Lower is better.
     int tried;
 } AudioTrack;
+
+// The first is what Matroska files report. Not every Windows SDK has names for these.
+static int is_dts(const GUID *type) {
+    return type->Data1 == 0xa2e58eb7 || type->Data1 == 0xe06d8033 || IsEqualGUID(type, &MFAudioFormat_DTS);
+}
 
 static int is_matroska(const wchar_t *wpath) {
     // The caller decodes from files only.
@@ -455,7 +460,7 @@ static int list_audio_tracks(const wchar_t *wpath, AudioTrack *tracks) {
                 IMFMediaTypeHandler_Release(handler);
             }
             t->own_decoder = is_matroska(wpath)
-                && (IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_AC3) || IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_DDPlus));
+                && (IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_AC3) || IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_DDPlus) || is_dts(&t->subtype));
             if (is_commentary(sd)) t->rank += 8;
             IMFStreamDescriptor_GetString(sd, &MF_SD_LANGUAGE, languages[found], 16, NULL);
             if (wanted == AUDIO_DEFAULT ? selected && original < 0 : (int)i == wanted) original = found;
@@ -617,8 +622,7 @@ static const wchar_t *audio_format_name(const GUID *type) {
     if (IsEqualGUID(type, &MFAudioFormat_FLAC)) return L"FLAC";
     if (IsEqualGUID(type, &MFAudioFormat_ALAC)) return L"ALAC";
     if (IsEqualGUID(type, &MFAudioFormat_Opus)) return L"Opus";
-    // The first is what Matroska files report. Not every Windows SDK has names for these.
-    if (type->Data1 == 0xa2e58eb7 || type->Data1 == 0xe06d8033 || IsEqualGUID(type, &MFAudioFormat_DTS)) return L"DTS";
+    if (is_dts(type)) return L"DTS";
     if (type->Data1 == 0xeb27cec4) return L"Dolby TrueHD";
     if (type->Data1 == 0x8d2fd10b) return L"Vorbis";
     if (IsEqualGUID(type, &MFAudioFormat_PCM) || IsEqualGUID(type, &MFAudioFormat_Float)) return L"PCM";

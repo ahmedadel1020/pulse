@@ -1,4 +1,4 @@
-/// Plays the AC-3 / E-AC-3 track of an MKV through WASAPI when Windows cannot decode it: next to the
+/// Plays the AC-3, E-AC-3, or DTS track of an MKV through WASAPI when Windows cannot decode it: next to the
 /// video, following its clock, or alone when Media Foundation cannot open the file at all.
 namespace kineto
 
@@ -39,6 +39,10 @@ pub struct SmearSession {
     pub failures: u64 = 0
     pub wasapi_ready: bool = false
     pub ac3_dec: ac3.Decoder = ac3.Decoder.new(ac3.Wish { channels: 2 })
+    /// The track is DTS, which has a decoder of its own.
+    pub dts: bool = false
+    /// The next packet does not follow the last one.
+    pub fresh: bool = true
 }
 
 pub struct AudioPacket {
@@ -54,8 +58,9 @@ const EBML_SIMPLE_BLOCK_ID: u64 = 0xA3
 /// Video frames larger than a slice are stepped over without reading them.
 const STREAM_CHUNK_BYTES: u64 = 262144
 const MAX_SLICES_PER_TICK: u64 = 64
-/// Most samples per channel that one AC-3 / E-AC-3 packet decodes to.
+/// Most samples per channel that one AC-3 / E-AC-3 packet decodes to, and one DTS packet.
 const AC3_PACKET_FRAMES: i32 = 1536
+const DTS_PACKET_FRAMES: i32 = 4096
 /// How far sound may run ahead of the video, or behind it, before it waits or skips.
 const EARLY_MS: u64 = 30
 const LATE_MS: u64 = 60
@@ -66,22 +71,24 @@ const START_LATE_MS: u64 = 16
 const LOST_MS: u64 = 3000
 pub const MAX_FAILURES: u64 = 50
 
-/// The track to play: audio track `number`, counted from 1, when it is AC-3 / E-AC-3, or else the first
-/// one that is.
-priv fn pick_dolby_track(tracks: [mkv.Track], number: u64) -> Option<u64> {
+priv fn is_dts(track: mkv.Track) -> bool { track.codec_id.starts_with("A_DTS") }
+
+/// The track to play: audio track `number`, counted from 1, when it is one that Pulse decodes, or else the
+/// first one that is.
+priv fn pick_own_track(tracks: [mkv.Track], number: u64) -> Option<u64> {
     let first: Option<u64> = .None
     let seen: u64 = 0
     for i in 0..tracks.len() {
         if tracks[i].kind != 2 { continue }
         seen += 1
-        if tracks[i].codec != .Ac3 && tracks[i].codec != .Eac3 { continue }
+        if tracks[i].codec != .Ac3 && tracks[i].codec != .Eac3 && !is_dts(tracks[i]) { continue }
         if seen == number { return .Some(i) }
         if first is .None { first = .Some(i) }
     }
     first
 }
 
-/// Prepares to play an AC-3 / E-AC-3 track of an MKV/WebM file, chosen by `pick_dolby_track`. Inactive
+/// Prepares to play an AC-3, E-AC-3, or DTS track of an MKV/WebM file, chosen by `pick_own_track`. Inactive
 /// when there is none.
 pub fn open_smear_session(path: str, number: u64) -> SmearSession needs { std.sys.Fs, std.sys.Clock } {
     if !is_mkv_or_webm(path) { return SmearSession {} }
@@ -90,7 +97,7 @@ pub fn open_smear_session(path: str, number: u64) -> SmearSession needs { std.sy
     let file_size = std.sys.Fs.size(fd) catch { _ => return SmearSession {} }
     let f = mkv.File.read_headers(fd) catch { _ => return SmearSession {} }
     let sess = SmearSession { path: path.clone(), file_size, tick_ns: f.tick }
-    let chosen = pick_dolby_track(f.tracks.view_of(), number)
+    let chosen = pick_own_track(f.tracks.view_of(), number)
     let audio_seen: u64 = 0
     for i in 0..f.tracks.len() {
         let t = f.tracks[i]
@@ -102,6 +109,8 @@ pub fn open_smear_session(path: str, number: u64) -> SmearSession needs { std.sy
             sess.active = true
             sess.audio_track_num = t.number
             sess.audio_number = audio_seen
+            sess.dts = is_dts(t)
+            if sess.dts { sess.packet_ns = 10_666_667 }
             if t.step > 0 { sess.packet_ns = t.step }
             sess.packet_front = f.head.view_of()[t.front.at..t.front.at + t.front.len].to_vec()
         }
@@ -117,13 +126,18 @@ pub fn pump_smear_audio(mut sess: SmearSession, clock: Option<u64>) -> bool need
     if clock is .Some(now) && !follow_clock(mut sess, now) { return true }
     for _ in 0..MAX_SLICES_PER_TICK {
         while sess.next_packet < sess.packets.len() {
-            if !play_next_packet(mut sess, clock) { return sess.failures < MAX_FAILURES }
+            if !play_next_packet(mut sess, clock) { return !sound_failed(sess) }
         }
         sess.packets.clear()
         sess.next_packet = 0
         if sess.cursor >= sess.file_size || !read_smear_slice(mut sess) { return false }
     }
     true
+}
+
+/// Whether so much sound in a row was damaged that the rest is not worth trying. DTS packets are a third as long.
+pub fn sound_failed(sess: SmearSession) -> bool {
+    sess.failures >= (if sess.dts { MAX_FAILURES * 3 } else { MAX_FAILURES })
 }
 
 /// Returns whether sound may play now: not before the video clock runs. Finds the place again after the
@@ -157,7 +171,9 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
         }
     }
     if audio_buffer_full(sess) { return false }
-    let decoded = decode_ac3_packet_with(mut sess.ac3_dec, sess.packets[sess.next_packet].data.view_of())
+    let packet = sess.packets[sess.next_packet].data.view_of()
+    let decoded = if sess.dts { decode_dts_packet(packet, sess.fresh) } else { decode_ac3_packet_with(mut sess.ac3_dec, packet) }
+    sess.fresh = false
     sess.next_packet += 1
     if move decoded is .Some(pcm) && queue_pcm(mut sess, pcm) {
         sess.failures = 0
@@ -166,7 +182,16 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
         return true
     }
     sess.failures += 1
-    sess.failures < MAX_FAILURES
+    !sound_failed(sess)
+}
+
+/// Decodes a DTS packet, which `fresh` says does not follow the last one.
+priv fn decode_dts_packet(packet: [u8], fresh: bool) -> Option<Ac3Pcm> needs { KinetoWinSys } {
+    let out: Vec<u8> = Vec.filled(DTS_PACKET_FRAMES.to_u64() * 4, 0u8)
+    let rate: u32 = 0
+    let n = KinetoWinSys.dts_decode(packet, if fresh { 1 } else { 0 }, mut out.items.slice_mut(0, out.len()), mut rate)
+    if n <= 0 { return .None }
+    .Some(Ac3Pcm { sample_rate: rate, channels: 2, pcm_s16_le: out.slice(0, n.to_u64()) })
 }
 
 /// Opens the sound device when needed and queues `pcm`.
@@ -185,7 +210,7 @@ priv fn queue_pcm(mut sess: SmearSession, pcm: Ac3Pcm) -> bool needs { KinetoWin
 priv fn audio_buffer_full(sess: SmearSession) -> bool needs { KinetoWinSys } {
     if !sess.wasapi_ready { return false }
     let free = KinetoWinSys.wasapi_free_frames()
-    free >= 0 && free < AC3_PACKET_FRAMES
+    free >= 0 && free < (if sess.dts { DTS_PACKET_FRAMES } else { AC3_PACKET_FRAMES })
 }
 
 /// Reads one slice of the file at `cursor` and collects its audio packets. Returns false when it cannot be read.
@@ -287,6 +312,7 @@ pub fn rewind_smear_stream(mut sess: SmearSession) {
     sess.gap_ms = .None
     sess.failures = 0
     sess.ac3_dec.reset()
+    sess.fresh = true
 }
 
 /// Drops queued sound and continues from `position_ms`.

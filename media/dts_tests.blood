@@ -1,0 +1,50 @@
+namespace kineto
+
+priv fn digit(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else { c - '0' } }
+
+/// One packet of 750 Hz on the left and nothing on the right, made with FFmpeg. Without the zeros at its end.
+priv fn dts_packet() -> Vec<u8> {
+    let hex = ""
+    hex.push("7ffe8001fc3c1ff0b54001380003ef7fe006d807866fbefbe380000080000000000000000d6a0f7b9ac5a94942108398a410")
+    hex.push("42108421084211b600000000000000000000002d593450a141e2410204000000000000000000000000000000000000000000")
+    hex.push("0000000000000000000000000000000000000000000000000022275e3bb144889d78eec5122275e3bb144889d78eec511eb4")
+    hex.push("13c297da7ad04f0a5f69eb413c297da7ad04f0a5f6bf6e04dfdb8137f6e04dfdb8134057fa0057fa0057fa0057fa3fc4033f")
+    hex.push("c4033fc4033fc403002ffd00bff402ffd00bff7fd01bfd01bfd01bfd01803fc00ff003fc00ff3f007f007f007f0042828282")
+    hex.push("a8282828000000155576db6db6db6dab5ad6aaa8000000000000000000000000000000000000000000000000000000000000")
+    hex.push("00000000000000000000000000000000022275e3bb144889d78eec5122275e3bb144889d78eec511eb413c297da7ad04f0a5")
+    hex.push("f69eb413c297da7ad04f0a5f6bf6e04dfdb8137f6e04dfdb8134057fa0057fa0057fa0057fa3fc4033fc4033fc4033fc4030")
+    hex.push("02ffd00bff402ffd00bff7fd01bfd01bfd01bfd01803fc00ff003fc00ff3f007f007f007f0042828282a8282828000000155")
+    hex.push("576db6db6db6dab5ad6aaa800000000000000000000000000000000000000000000000000000000000000000000000000000")
+    hex.push("00000000000000003fffc0")
+    let out: Vec<u8> = Vec.filled(512, 0u8)
+    for i in 0..hex.len() / 2 { out[i] = digit(hex.byte(i * 2)) * 16 + digit(hex.byte(i * 2 + 1)) }
+    out
+}
+
+priv fn sample(pcm: Vec<u8>, at: u64) -> i64 {
+    let v = pcm[at * 2].to_i64() + pcm[at * 2 + 1].to_i64() * 256
+    if v >= 32768 { v - 65536 } else { v }
+}
+
+test "a DTS packet decodes to stereo, and damaged ones do not" {
+    provide { KinetoWinSys } {
+        let packet = dts_packet()
+        assert decode_dts_packet(packet.view_of()[0..40], true).is_none()
+        let .Some(first) = decode_dts_packet(packet.view_of(), true) else { assert false
+            return }
+        assert first.sample_rate == 48000 && first.channels == 2 && first.pcm_s16_le.len() == 512 * 4
+        // The second time, the filter of the decoder is full.
+        let .Some(pcm) = decode_dts_packet(packet.view_of(), false) else { assert false
+            return }
+        let left: i64 = 0
+        let right: i64 = 0
+        for i in 0..512 {
+            left = std.num.max(left, sample(pcm.pcm_s16_le, i * 2).abs())
+            right = std.num.max(right, sample(pcm.pcm_s16_le, i * 2 + 1).abs())
+        }
+        assert left > 12000 && left < 20000
+        assert right < 300
+        let nothing: Vec<u8> = Vec.filled(64, 0u8)
+        assert decode_dts_packet(nothing.view_of(), false).is_none()
+    }
+}

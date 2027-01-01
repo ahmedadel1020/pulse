@@ -53,6 +53,9 @@ pub extern service KinetoWinSys {
     fn mf_duration_ms() -> u64 = "kineto_mf_duration_ms"
     fn mf_shutdown() = "kineto_mf_shutdown"
     fn pick_file(mode: i32, mut out_buf: [u8]) -> i32 = "kineto_pick_file"
+    /// Decodes one DTS packet to 16-bit stereo and returns its number of bytes, or -1. `fresh` is for a packet that
+    /// does not follow the last one.
+    fn dts_decode(packet: [u8], fresh: i32, mut out: [u8], mut rate: u32) -> i32 = "kineto_dts_decode"
     fn wasapi_open(sample_rate: u32, channels: u32, bits_per_sample: u32) -> i32 = "kineto_wasapi_open"
     /// Frames that fit without making `wasapi_write` wait, or -1 when no stream is usable.
     fn wasapi_free_frames() -> i32 = "kineto_wasapi_free_frames"

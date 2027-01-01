@@ -30,12 +30,19 @@ Package {
                 "win/media_session.c", "win/patched_file.c", "win/web_link.c", "win/web_fetch.c"
                 "win/anime4k.c", "win/lead_filter.c", "win/graphics_decoder.c"
                 "win/equalizer.c"
-                "win/wasapi.c"
+                "win/wasapi.c", "win/dts.c"
                 "win/input.c"
                 "win/files.c"
                 "win/updater.c"
                 "win/thumbnails.c", "win/seek_picture.c", "win/picture_file.c"
+                // The DTS decoder, as its author wrote it. Without NDEBUG, damaged sound would end the player.
+                "vendor/dcadec/bitstream.c", "vendor/dcadec/core_decoder.c", "vendor/dcadec/dca_context.c"
+                "vendor/dcadec/dmix_tables.c", "vendor/dcadec/exss_parser.c", "vendor/dcadec/idct_fixed.c"
+                "vendor/dcadec/idct_float.c", "vendor/dcadec/interpolator.c", "vendor/dcadec/interpolator_fixed.c"
+                "vendor/dcadec/interpolator_float.c", "vendor/dcadec/lbr_decoder.c", "vendor/dcadec/ta.c"
+                "vendor/dcadec/xll_decoder.c"
             ]
+            c_flags: ["-DNDEBUG", "-D_USE_MATH_DEFINES"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
             libs: [
                 "mfplat"
