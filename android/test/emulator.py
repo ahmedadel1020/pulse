@@ -432,10 +432,15 @@ print(lines)
 place = re.search(r"(?:mBounds|bounds)=(?:Rect\()?\[?(\d+), ?(\d+)(?:\]\[| - )(\d+), ?(\d+)", "\n".join(lines) + shell("dumpsys activity activities | grep -A12 pinned"))
 if place:
     left, top, right, bottom = map(int, place.groups())
-    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
-    shot("16-menu")
-    shell(f"input tap {right - 50} {top + 50}")
-    time.sleep(3)
+    # A slow emulator can miss a tap on Android's own buttons. Once the window is gone, the check below still wants a pause.
+    for _ in range(4):
+        shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
+        shot("16-menu")
+        shell(f"input tap {right - 50} {top + 50}")
+        time.sleep(3)
+        if not pinned():
+            break
+        time.sleep(4)  # Until the buttons hide again.
 shot("16-closed")
 check(f"closing the small window pauses ({place and place.groups()}, {session()})", place and not pinned() and session() != "PLAYING")
 if failed:
