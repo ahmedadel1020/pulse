@@ -28,7 +28,7 @@ static HFONT create_subtitle_font(int video_h, int *out_px) {
     if (px < 12) px = 12;
     *out_px = px;
     return CreateFontW(
-        -px * SUB_SCALE, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        -px * SUB_SCALE, 0, 0, 0, kw_ctx.sub_bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS,
         kw_ctx.sub_font[0] ? kw_ctx.sub_font : L"Segoe UI"
@@ -125,14 +125,20 @@ static void draw_background(GpGraphics *g, GpPath *text, int strip_w, int strip_
     GdipAddPathArc(box, right - r, bottom - r, r, r, 0, 90);
     GdipAddPathArc(box, left, bottom - r, r, r, 90, 90);
     GdipClosePathFigure(box);
-    if (GdipCreateSolidFill(alpha << 24, &brush) == 0) {
+    if (GdipCreateSolidFill(alpha << 24 | kw_ctx.sub_back_color, &brush) == 0) {
         GdipFillPath(g, brush, box);
         GdipDeleteBrush(brush);
     }
     GdipDeletePath(box);
 }
 
-// Draws the text with a black outline.
+// Whether black or white shows better beside a color.
+static DWORD edge_color(uint32_t rgb) {
+    int light = ((rgb >> 16 & 255) * 3 + (rgb >> 8 & 255) * 6 + (rgb & 255)) / 10;
+    return light < 80 ? 0xFFFFFF : 0;
+}
+
+// Draws the text with its outline or shadow.
 static void draw_subtitle(GpGraphics *g, int strip_w, int strip_h, int video_h) {
     int px = 0;
     GpPath *path = create_subtitle_path(strip_w, video_h, &px);
@@ -144,12 +150,25 @@ static void draw_subtitle(GpGraphics *g, int strip_w, int strip_h, int video_h) 
     if (outline < 1.5f) outline = 1.5f;
     GdipSetSmoothingMode(g, 4);
     if (kw_ctx.sub_background > 0) draw_background(g, path, strip_w, strip_h, px);
-    if (GdipCreatePen1(0xFF000000, outline * 2.0f, 2, &pen) == 0 && GdipCreateSolidFill(0xFF000000 | kw_ctx.sub_color, &brush) == 0) {
+    DWORD edge = edge_color(kw_ctx.sub_color);
+    if (kw_ctx.sub_edge == 1 && GdipCreatePen1(0xFF000000 | edge, outline * 2.0f, 2, &pen) == 0) {
         GdipSetPenLineJoin(pen, 2);
         GdipDrawPath(g, pen, path);
-        GdipFillPath(g, brush, path);
     }
-    if (brush) GdipDeleteBrush(brush);
+    if (kw_ctx.sub_edge == 2 && GdipCreateSolidFill(0x70000000 | edge, &brush) == 0) {
+        // Three copies, each a little further, look soft at the end.
+        for (int i = 1; i <= 3; i++) {
+            GdipTranslateWorldTransform(g, outline * 0.6f, outline * 0.6f, 0);
+            GdipFillPath(g, brush, path);
+        }
+        GdipResetWorldTransform(g);
+        GdipDeleteBrush(brush);
+        brush = NULL;
+    }
+    if (GdipCreateSolidFill(0xFF000000 | kw_ctx.sub_color, &brush) == 0) {
+        GdipFillPath(g, brush, path);
+        GdipDeleteBrush(brush);
+    }
     if (pen) GdipDeletePen(pen);
     GdipDeletePath(path);
 }
@@ -271,16 +290,20 @@ void kw_ensure_subtitle_window(void) {
 }
 
 // `size` is the letter height for a video 720 pixels tall; `position` goes from 0 (bottom) to 100 (top).
-// `color` is 0xRRGGBB, and `background` the percentage of black behind the text.
-void kineto_set_subtitle_style(const uint8_t *font_ptr, size_t font_len, int32_t size, int32_t position, uint32_t color, int32_t background) {
+// Colors are 0xRRGGBB. `back_color` covers `background` percent of the picture behind the text. `edge` is 0 for
+// none, 1 for an outline, and 2 for a shadow.
+void kineto_set_subtitle_style(const uint8_t *font_ptr, size_t font_len, int32_t size, int32_t position, uint32_t color, int32_t background, uint32_t back_color, int32_t edge, int32_t bold) {
     wchar_t font[LF_FACESIZE];
     if (!kw_utf8_to_wide(font_ptr, font_len, font, LF_FACESIZE)) font[0] = L'\0';
-    if (size == kw_ctx.sub_size && position == kw_ctx.sub_position && color == kw_ctx.sub_color && background == kw_ctx.sub_background && wcscmp(font, kw_ctx.sub_font) == 0) return;
+    if (size == kw_ctx.sub_size && position == kw_ctx.sub_position && color == kw_ctx.sub_color && background == kw_ctx.sub_background && back_color == kw_ctx.sub_back_color && edge == kw_ctx.sub_edge && bold == kw_ctx.sub_bold && wcscmp(font, kw_ctx.sub_font) == 0) return;
     wcscpy_s(kw_ctx.sub_font, LF_FACESIZE, font);
     kw_ctx.sub_size = size;
     kw_ctx.sub_position = position;
     kw_ctx.sub_color = color;
     kw_ctx.sub_background = background;
+    kw_ctx.sub_back_color = back_color;
+    kw_ctx.sub_edge = edge;
+    kw_ctx.sub_bold = bold;
     kw_update_subtitle_overlay_bounds(1);
 }
 

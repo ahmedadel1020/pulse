@@ -8,7 +8,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
     }
     let is_fullscreen_enter = false
     let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_)
-    if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .ResetSubtitleStyle {
+    if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .SetSubtitleBackColor(_) || msg is .SetSubtitleEdge(_) || msg is .SetSubtitleBold(_) || msg is .ResetSubtitleStyle {
         s.subtitle_preview_until_ms = KinetoWinSys.now_ms() + 2500
     }
     s.last_activity_ms = KinetoWinSys.now_ms()

@@ -50,6 +50,11 @@ pub enum Msg {
     /// An entry of `SUBTITLE_COLORS`.
     SetSubtitleColor(u64)
     SetSubtitleBackground(f32)
+    /// An entry of `SUBTITLE_BACK_COLORS`.
+    SetSubtitleBackColor(u64)
+    /// An entry of `SUBTITLE_EDGES`.
+    SetSubtitleEdge(u64)
+    SetSubtitleBold(bool)
     ResetSubtitleStyle
     OpenSubtitles
     OpenSettings

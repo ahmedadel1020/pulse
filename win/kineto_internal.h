@@ -128,7 +128,10 @@ typedef struct KinetoWinCtx {
     int sub_size;
     int sub_position;
     uint32_t sub_color; // 0xRRGGBB
-    int sub_background; // Percent of black behind the text.
+    int sub_background; // How much of the picture the color behind the text covers, in percent.
+    uint32_t sub_back_color; // 0xRRGGBB
+    int sub_edge; // 0 is none, 1 an outline, and 2 a shadow.
+    int sub_bold;
     char last_error[256];
     IMFMediaSession *session;
     IMFMediaSource *source;

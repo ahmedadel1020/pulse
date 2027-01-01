@@ -244,6 +244,19 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .SetSubtitleBackground(percent) => {
             s.subtitle_style.background = std.num.clamp(percent, 0.0, 100.0)
         }
+        .SetSubtitleBackColor(idx) => {
+            if idx < SUBTITLE_BACK_COLORS.len() {
+                s.subtitle_style.background_color = SUBTITLE_BACK_COLORS[idx].0.clone()
+                // Otherwise nothing would change on the video.
+                if s.subtitle_style.background <= 0.0 { s.subtitle_style.background = SUBTITLE_BACK_START }
+            }
+        }
+        .SetSubtitleEdge(idx) => {
+            if idx < SUBTITLE_EDGES.len() { s.subtitle_style.edge = SUBTITLE_EDGES[idx].clone() }
+        }
+        .SetSubtitleBold(on) => {
+            s.subtitle_style.bold = on
+        }
         .ResetSubtitleStyle => {
             s.subtitle_style = SubtitleStyle {}
         }
