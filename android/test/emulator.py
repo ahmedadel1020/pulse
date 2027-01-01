@@ -816,6 +816,7 @@ def main_screen():
     shell("input swipe 200 900 800 900 800")
     time.sleep(1)
     at = seconds()
+    started = time.time()
     tap("Play")
     time.sleep(2)
     shell("input keyevent KEYCODE_BACK")
@@ -827,7 +828,10 @@ def main_screen():
     time.sleep(1)
     continue_last()
     pause()
-    check(f"it continues where it was ({at} to {seconds()})", at <= seconds() <= at + 14)
+    # It cannot have played for longer than this took, which depends on the speed of the emulator.
+    took = time.time() - started
+    now = seconds()
+    check(f"it continues where it was ({at} to {now} in {took:.0f} s)", at <= now <= at + took)
     shell("input keyevent KEYCODE_BACK")
     time.sleep(1.5)
     shell("input keyevent KEYCODE_BACK")
