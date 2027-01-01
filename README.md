@@ -104,8 +104,8 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
   - Instant header-only MKV/WebM codec probing (safe for multi-GB 4K movies)
   - Embedded SRT / WebVTT / ASS / SSA subtitles from files of any size, read in the background through the file's index when it has one
   - Bounded `2 MB` streaming MKV cluster reader with persistent `ac3` (AC-3 / E-AC-3 / DDP 5.1) → **WASAPI** PCM playback
-- **DTS Sound** — Plays DTS, DTS-ES, DTS 96/24, and DTS-HD tracks of MKV files, which Windows cannot, in stereo with [dcadec](https://github.com/foo86/dcadec).
   - Background `scope` / `fork` HEVC decoder & BT.709 8-bit/10-bit YUV 4:2:0 → BGRA32 converter
+- **DTS Sound** — Plays DTS, DTS-ES, DTS 96/24, and DTS-HD tracks of MKV files, which Windows cannot, in stereo with [dcadec](https://github.com/foo86/dcadec).
 - **Anime4K** — Click **A4K** beside **CC** to sharpen and upscale anime with [Anime4K](https://github.com/bloc97/Anime4K) on the graphics card. **Picture** has its modes A, B, and C, and Fast or High quality. It does not run on HDR video.
 - **Picture Size & Saved Pictures** — **Picture** shows the whole video (**Fit**), removes black bars by cutting off the edges (**Fill**), or stretches it. **Save this picture** puts a PNG, without subtitles, in the folder `Pulse` of your pictures.
 - **Small Player** — The button beside fullscreen keeps the video in front of other apps. Drag it, or resize it at its edges. Point at it for its buttons; double-click to go back.
