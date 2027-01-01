@@ -247,3 +247,17 @@ test "another file starts without the audio delay and track, but keeps the boost
         assert next.audio_boost == 1.5 && next.audio_language == "ara"
     }
 }
+
+test "the sleep timer stops at the end of a file" {
+    provide { MediaEngine.Memory } {
+        let s = demo_state()
+        s.last_activity_ms = 1000
+        apply_msg(mut s, Msg.SetSleep(30))
+        assert s.sleep_at_ms == 1801000
+        apply_msg(mut s, Msg.SetSleep(SLEEP_AT_END))
+        assert s.sleep_at_ms == 0
+        apply_msg(mut s, Msg.TogglePlay)
+        apply_msg(mut s, Msg.TrackEnded)
+        assert s.status == .Stopped && s.current_index == .Some(0) && s.sleep_choice == SLEEP_OFF
+    }
+}

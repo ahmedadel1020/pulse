@@ -57,8 +57,11 @@ priv fn finish_track(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.
     // The end of the part was at the very end of the file.
     if s.loop_to.is_some() { if s.loop_from is .Some(from) { jump_back(mut s, from); return } }
     let visible = s.controls_visible
+    let slept = s.sleep_choice == SLEEP_AT_END
+    let last = at_queue_end(s)
     dispatch_native(mut s, .TrackEnded)
     s.controls_visible = visible
+    if last && !slept && s.auto_next { announce_next(mut s) }
 }
 
 /// In fullscreen, shows controls only while the pointer is near the top or bottom edge, or the side panel is open.

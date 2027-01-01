@@ -72,6 +72,12 @@ pub enum Msg {
     /// Open the box for the title of the video, or for the link of an add-on.
     AskSubtitleTitle
     AskAddon
+    /// The card that says which episode starts soon.
+    PlayNextUp
+    CancelNextUp
+    ToggleAutoNext
+    /// `SLEEP_OFF`, `SLEEP_AT_END`, or a number of minutes.
+    SetSleep(u64)
     OpenSettings
     /// Check for an update, or install the one that is ready.
     UseUpdate

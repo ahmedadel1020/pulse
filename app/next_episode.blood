@@ -1,0 +1,77 @@
+/// Goes on with the next episode of the folder, and runs the sleep timer.
+namespace kineto
+
+/// Whether nothing in the queue follows the current file.
+priv fn at_queue_end(s: PlayerState) -> bool {
+    next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, 0).is_none()
+}
+
+/// The episode after the current file, from the same folder.
+priv fn following_episode(s: PlayerState) -> Option<str> needs { std.sys.Fs } {
+    let .Some(track) = current_track(s) else { return .None }
+    if guess_title(track.path).episode == 0 { return .None }
+    let parts = track.path.split("\\")
+    let _ = parts.pop() catch { _ => return .None }
+    next_episode(track.path, folder_media(std.text.join(parts, "\\")).view_of())
+}
+
+/// Shows the card with the next episode, which starts unless the user does something else.
+priv fn announce_next(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    let .Some(track) = current_track(s) else { return }
+    if following_episode(s) is .Some(path) {
+        s.next_up = .Some(NextUp { path, after: track.path.clone(), at_ms: KinetoWinSys.now_ms() + NEXT_WAIT_MS, seconds: NEXT_WAIT_MS / 1000 })
+    }
+}
+
+priv fn play_next_up(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if std.mem.take(mut s.next_up) is .Some(up) { play_episode(mut s, up.path) }
+}
+
+priv fn play_episode(mut s: PlayerState, path: str) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    s.next_up = .None
+    add_and_open_media(mut s, path)
+    set_native_video_title("Pulse — ${file_title(path)}")
+    persist_state_native(s)
+}
+
+/// Counts down to the next episode and starts it. Returns whether something changed.
+priv fn watch_next_up(mut s: PlayerState) -> bool needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    let .Some(up) = s.next_up else { return false }
+    let same = if current_track(s) is .Some(track) { track.path == up.after } else { false }
+    if !same || s.status != .Stopped {
+        s.next_up = .None
+        return true
+    }
+    let now = KinetoWinSys.now_ms()
+    if now >= up.at_ms {
+        // The controls stay hidden in fullscreen.
+        let visible = s.controls_visible
+        play_next_up(mut s)
+        s.controls_visible = visible
+        return true
+    }
+    let seconds = (up.at_ms - now + 999) / 1000
+    if seconds == up.seconds { return false }
+    s.next_up = .Some(NextUp { path: up.path.clone(), after: up.after.clone(), at_ms: up.at_ms, seconds })
+    true
+}
+
+/// Pauses when the sleep timer is over. Returns whether something changed.
+priv fn watch_sleep(mut s: PlayerState) -> bool needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if s.sleep_at_ms == 0 { return false }
+    let now = KinetoWinSys.now_ms()
+    if now < s.sleep_at_ms {
+        let left = (s.sleep_at_ms - now + 30000) / 60000
+        if left == s.sleep_left_min { return false }
+        s.sleep_left_min = left
+        return true
+    }
+    s.sleep_at_ms = 0
+    s.sleep_choice = SLEEP_OFF
+    s.next_up = .None
+    if s.status == .Playing {
+        dispatch_native(mut s, .TogglePlay)
+        show_notice(mut s, "Paused by the sleep timer")
+    }
+    true
+}

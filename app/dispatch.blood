@@ -6,6 +6,9 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         if quick_seek_target(mut s, ms) is .Some(target) { dispatch_native(mut s, .SeekMs(target)) }
         return
     }
+    if msg is .NextTrack && at_queue_end(s) {
+        if following_episode(s) is .Some(path) { play_episode(mut s, path); return }
+    }
     let is_fullscreen_enter = false
     let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleBackground(_) || msg is .EditEntry(_) || msg is .ShowPlaylists(_) || msg is .ShowLanguages(true)
     if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .SetSubtitleColor(_) || msg is .SetSubtitleBackground(_) || msg is .SetSubtitleBackColor(_) || msg is .SetSubtitleEdge(_) || msg is .SetSubtitleBold(_) || msg is .ResetSubtitleStyle {
@@ -29,6 +32,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
                 open_paths(mut s, [dir])
             }
         }
+        .PlayNextUp => play_next_up(mut s)
         .SavePicture => save_picture(mut s)
         .ToggleMini => {
             if has_open_video(s) { KinetoWinSys.toggle_mini() } else { show_notice(mut s, "The small player needs a video") }

@@ -67,3 +67,18 @@ test "the seek bar shows the time under the pointer" {
         }
     }
 }
+
+test "the card with the next episode is cut out beside the panel and over the controls" {
+    for l in [UiLayout.Obsidian, UiLayout.Studio, UiLayout.Minimal] {
+        for open in [false, true] {
+            let input = ChromeInput { layout: l, drawer_open: open, next_open: true, w: 960.0, h: 560.0 }
+            let c = chrome_layout(input)
+            let (left, top) = next_box_at(input)
+            assert c.holes[0] == left && c.holes[1] == top
+            assert left > c.left && left + NEXT_W < 960.0 - c.right
+            assert top > TITLE_H && top + NEXT_H < seek_line(input).top
+        }
+    }
+    // It also shows while the controls are hidden.
+    assert chrome_layout(ChromeInput { layout: .Obsidian, fullscreen: true, controls_visible: false, next_open: true, w: 1920.0, h: 1080.0 }).holes.len() == 5
+}

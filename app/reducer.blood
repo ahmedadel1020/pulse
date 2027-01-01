@@ -9,6 +9,18 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenSubtitle => {}
         .OpenRecent(_) => {}
         .UseUpdate | .SavePicture | .ToggleMini => {}
+        .PlayNextUp => {}
+        .CancelNextUp => { s.next_up = .None }
+        .ToggleAutoNext => {
+            s.auto_next = !s.auto_next
+            s.next_up = .None
+        }
+        .SetSleep(choice) => {
+            s.sleep_choice = choice
+            // `dispatch_native` notes the time of every message.
+            s.sleep_at_ms = if choice > SLEEP_AT_END { s.last_activity_ms + choice * 60000 } else { 0 }
+            s.sleep_left_min = choice
+        }
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
         .SelectAudio(_) => {}
@@ -95,7 +107,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             // It starts from the beginning the next time.
             s.position_ms = 0
             save_current_resume(mut s)
-            if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase) is .Some(idx) {
+            if s.sleep_choice == SLEEP_AT_END {
+                s.sleep_choice = SLEEP_OFF
+                s.status = .Stopped
+                MediaEngine.stop()
+                s.status_message = "Stopped by the sleep timer"
+            } else if next_track_index(s.queue.len(), s.current_index, s.repeat, s.shuffle, s.viz_phase) is .Some(idx) {
                 play_track_at(mut s, idx)
             } else {
                 s.status = .Stopped

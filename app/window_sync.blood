@@ -16,6 +16,7 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
         controls_visible: s.controls_visible
         caption_hover: hover
         entry_open: s.entry.is_some()
+        next_open: s.next_up.is_some()
         seek_x: if s.seek_hover is .Some(at) { .Some(at.x) } else { .None }
         w
         h

@@ -134,6 +134,13 @@ pub struct PlayerState {
     pub link_play: bool = true
     /// Check when Pulse starts, and install when it closes.
     pub auto_update: bool = true
+    /// Go on with the next episode in the folder when the queue ends, and the one that starts soon.
+    pub auto_next: bool = true
+    pub next_up: Option<NextUp> = .None
+    /// The sleep timer: `SLEEP_OFF`, `SLEEP_AT_END`, or minutes. Then when it pauses, on the system clock.
+    pub sleep_choice: u64 = 0
+    pub sleep_at_ms: u64 = 0
+    pub sleep_left_min: u64 = 0
     /// Pointer over the seek bar, and the time there.
     pub seek_hover: Option<SeekHover> = .None
     pub thumbs: Vec<Thumb> = []
@@ -293,6 +300,7 @@ pub struct PersistedState {
     pub anime4k_high: bool = false
     pub anime4k_ready: bool = false
     pub auto_update: bool = true
+    pub auto_next: bool = true
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
@@ -332,6 +340,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         anime4k_high: s.anime4k_high
         anime4k_ready: s.anime4k_ready
         auto_update: s.auto_update
+        auto_next: s.auto_next
         queue: move queue
         recent: s.recent.clone()
         resume: move resume
@@ -364,6 +373,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.anime4k_high = saved.anime4k_high
     s.anime4k_ready = saved.anime4k_ready || saved.anime4k
     s.auto_update = saved.auto_update
+    s.auto_next = saved.auto_next
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
     s.playlists = saved.playlists.clone()
