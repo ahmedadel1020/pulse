@@ -54,6 +54,11 @@ def tap(label):
     shell(f"input tap {find(label)}")
 
 
+def quick(at, count):
+    """Taps like a fast finger. Android takes two taps within 40 ms for one."""
+    return "; sleep 0.07; ".join([f"input tap {at}"] * count)
+
+
 def pause():
     """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
     for attempt in range(5):
@@ -260,7 +265,10 @@ pause()
 
 # Swiping and tapping on the video, which is paused now.
 def seconds():
-    return int(re.search(r'text="00:(\d+) / 00:50"', screen()).group(1))
+    found = re.search(r'text="00:(\d+) / 00:50"', screen())
+    if not found:
+        expect("the clock is on the screen", False)
+    return int(found.group(1))
 
 
 was = seconds()
@@ -272,9 +280,9 @@ expect(f"swiping right goes forward ({was} to {now})", now >= was + 8)
 shell("input swipe 800 900 400 900 800")
 time.sleep(1)
 expect("swiping left goes back", abs(seconds() - was) <= 3)
-shell("input tap 540 900; input tap 540 900")
+shell(quick("540 900", 2))
 time.sleep(1.5)
-shell("input tap 540 900; input tap 540 900")
+shell(quick("540 900", 2))
 time.sleep(1)
 xml = screen()
 expect("double taps in the middle play and pause", 'content-desc="Play"' in xml and seconds() > 0)
@@ -288,7 +296,7 @@ def session():
 
 # Double taps on the sides jump, and each further tap once more.
 def taps(x, count):
-    shell("; ".join([f"input tap {x} 900"] * count))
+    shell(quick(f"{x} 900", count))
     time.sleep(1.5)
     return seconds()
 
