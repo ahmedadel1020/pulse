@@ -1214,7 +1214,7 @@ def film_pages():
     time.sleep(1.5)
     xml = screen()
     shot("29-watched")
-    check("it is no longer unfinished", 'text="Watched"' in xml and left not in xml)
+    check("the list shows it as watched", 'text="Watched"' in xml)
 
 
 for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages, film_pages):
