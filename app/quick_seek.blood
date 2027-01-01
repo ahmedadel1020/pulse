@@ -12,20 +12,22 @@ priv fn quick_seek_target(mut s: PlayerState, target: u64) -> Option<u64> needs 
     if recent && target == s.near_asked_ms { return .None }
     let landed: Option<u64> = if recent { .Some(s.near_went_ms) } else { .None }
     // Sound on its own reaches every place at once.
-    let went = if s.smear.active && !s.smear.companion { target } else {
-        let before: u64 = 0
-        let after: u64 = 0
-        if s.quick_spots.len() == 0 && KinetoWinSys.mf_quick_spots(target, mut before, mut after) != 0 {
-            near_spot([before, after], s.position_ms, target, landed)
-        } else {
-            near_spot(s.quick_spots.view_of(), s.position_ms, target, landed)
-        }
-    }
+    let went = if s.smear.active && !s.smear.companion { target } else { landing_spot(s, target, landed) }
     let same = landed == .Some(went)
     s.near_asked_ms = target
     s.near_went_ms = went
     s.near_at_ms = now
     if same { .None } else { .Some(went) }
+}
+
+/// Where in the picture a seek to `target` goes.
+priv fn landing_spot(s: PlayerState, target: u64, landed: Option<u64>) -> u64 needs { KinetoWinSys } {
+    let before: u64 = 0
+    let after: u64 = 0
+    if s.quick_spots.len() == 0 && KinetoWinSys.mf_quick_spots(target, mut before, mut after) != 0 {
+        return near_spot([before, after], s.position_ms, target, landed)
+    }
+    near_spot(s.quick_spots.view_of(), s.position_ms, target, landed)
 }
 
 /// The spot nearest to `target`, or `target` itself when that spot is not on the same side of `current`:

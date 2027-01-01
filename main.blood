@@ -75,7 +75,7 @@ pub fn main() -> u8 {
                             push_overlay_subtitle(s)
                         }
                         if pump_subtitle_scan(mut s) { r.invalidate_all() }
-                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else if s.online.step != .Idle { 15 } else { subtitle_wait_ms(s, loop_wait_ms(s, 100)) })
+                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else if s.online.step != .Idle || s.seek_picture.due { 15 } else { subtitle_wait_ms(s, loop_wait_ms(s, 100)) })
                         if s.fullscreen != native_fs {
                             let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN))
                             native_fs = s.fullscreen
@@ -83,6 +83,14 @@ pub fn main() -> u8 {
                         if r.window(ui.app.MAIN) is .Some(info) {
                             if watch_seek_hover(mut s, info.w, info.h) { r.invalidate_all() }
                             sync_chrome(s, info.w, info.h)
+                        }
+                        if watch_seek_picture(mut s) is .Some(rgba) {
+                            let image = s.seek_picture.image
+                            let _ = r.with_window(ui.app.MAIN) { mut win =>
+                                image = win.replace_image(image, rgba.view_of(), THUMB_W, THUMB_H)
+                            }
+                            s.seek_picture.image = image
+                            r.invalidate_all()
                         }
                         if poll_thumbnail(mut s) is .Some(rgba) {
                             let image = ui.ImageId.none()

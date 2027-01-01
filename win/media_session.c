@@ -126,22 +126,11 @@ static HRESULT add_stream_node(
     return hr;
 }
 
-// Replacement for the start of the file being opened, or no bytes.
-typedef struct {
-    const uint8_t *bytes;
-    size_t len;
-    uint64_t resume_at;
-} HeaderPatch;
-
-// Resolves a file into `kw_ctx.source`. Returns 0 or a negative error code.
-static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
-    if (kw_is_link(wpath)) return SUCCEEDED(kw_take_link(wpath, &kw_ctx.source)) ? 0 : -4;
+// Not for web links. Call from any thread.
+HRESULT kw_resolve_file(const wchar_t *wpath, const HeaderPatch *patch, IMFMediaSource **out) {
     IMFSourceResolver *resolver = NULL;
     HRESULT hr = MFCreateSourceResolver(&resolver);
-    if (FAILED(hr)) {
-        kw_set_last_hr_error("MFCreateSourceResolver", hr);
-        return -3;
-    }
+    if (FAILED(hr)) return hr;
 
     MF_OBJECT_TYPE obj_type = MF_OBJECT_INVALID;
     IUnknown *unk_src = NULL;
@@ -155,16 +144,20 @@ static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
         hr = IMFSourceResolver_CreateObjectFromURL(resolver, wpath, flags, NULL, &obj_type, &unk_src);
     }
     IMFSourceResolver_Release(resolver);
-    if (FAILED(hr) || !unk_src) {
+    if (FAILED(hr)) return hr;
+    if (!unk_src) return E_FAIL;
+    hr = IUnknown_QueryInterface(unk_src, &IID_IMFMediaSource, (void **)out);
+    IUnknown_Release(unk_src);
+    return hr;
+}
+
+// Resolves a file into `kw_ctx.source`. Returns 0 or a negative error code.
+static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
+    if (kw_is_link(wpath)) return SUCCEEDED(kw_take_link(wpath, &kw_ctx.source)) ? 0 : -4;
+    HRESULT hr = kw_resolve_file(wpath, patch, &kw_ctx.source);
+    if (FAILED(hr)) {
         kw_set_last_hr_error("Open URL", hr);
         return -4;
-    }
-
-    hr = IUnknown_QueryInterface(unk_src, &IID_IMFMediaSource, (void **)&kw_ctx.source);
-    IUnknown_Release(unk_src);
-    if (FAILED(hr)) {
-        kw_set_last_hr_error("Query IMFMediaSource", hr);
-        return -5;
     }
     return 0;
 }
@@ -561,6 +554,7 @@ int32_t kineto_mf_open(
     }
 
     release_session();
+    kw_seek_picture_file(NULL, NULL);
     kw_a4k_prepare();
     kw_ctx.tried_own_renderer = kw_a4k_wanted();
     kw_ctx.tried_equalizer = kw_eq_wanted();
@@ -583,6 +577,7 @@ int32_t kineto_mf_open(
 
     kw_ctx.has_session = 1;
     kw_ctx.has_video = has_video ? 1 : 0;
+    if (has_video && !kw_is_link(wpath)) kw_seek_picture_file(wpath, &patch);
     kw_ctx.last_pos_100ns = 0;
     kw_sync_video_window_to_host();
     return 0;
@@ -590,6 +585,7 @@ int32_t kineto_mf_open(
 
 // Closes the open file, for when the next one is not ready yet.
 void kineto_mf_close(void) {
+    kw_seek_picture_file(NULL, NULL);
     kw_release_picture();
     release_session();
     kw_sync_video_window_to_host();

@@ -64,6 +64,13 @@ test "the seek bar shows the time under the pointer" {
             assert c.holes[at] < middle && c.holes[at] + c.holes[at + 2] > middle
             assert c.holes[at + 1] + c.holes[at + 3] < line.top
             assert 760.0 - c.bottom - c.subtitle_lift <= c.holes[at + 1]
+            // With a picture the box is larger, and stays in the window at the end of the bar.
+            input.seek_picture = true
+            input.seek_x = .Some(line.x + line.w)
+            let p = chrome_layout(input)
+            assert p.holes[at + 2] > SEEK_PICTURE_W && p.holes[at] + p.holes[at + 2] < 1280.0
+            assert p.holes[at + 1] + p.holes[at + 3] < line.top
+            assert 760.0 - p.bottom - p.subtitle_lift <= p.holes[at + 1]
         }
     }
 }

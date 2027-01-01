@@ -19,6 +19,23 @@ pub enum DrawerTab {
     Recent
 }
 
+/// Whether the open file gives pictures for the seek bar.
+@derive(Copy, Eq, Show)
+pub enum GivesPictures { Unknown, With, Without }
+
+/// The scene under the pointer on the seek bar.
+pub struct SeekPicture {
+    pub path: str = ""
+    pub state: GivesPictures = .Unknown
+    /// Kept between files, as each picture replaces the one before.
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// `image` is from this visit of the pointer.
+    pub fresh: bool = false
+    pub asked: Option<u64> = .None
+    /// The one asked for is still to come.
+    pub due: bool = false
+}
+
 /// Queue card artwork. `image` is empty when the shell has no thumbnail for the file.
 pub struct Thumb {
     pub path: str
@@ -146,6 +163,7 @@ pub struct PlayerState {
     pub sleep_left_min: u64 = 0
     /// Pointer over the seek bar, and the time there.
     pub seek_hover: Option<SeekHover> = .None
+    pub seek_picture: SeekPicture = SeekPicture {}
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
 }
