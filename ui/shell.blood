@@ -88,7 +88,7 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
             }
             let shown = fit_text(mut v, title, 18.0, ui.FACE_MEDIUM, 420.0)
             put_text(mut v, "stage_title", shown, INK, 18.0, ui.FACE_MEDIUM)
-            let note = fit_text(mut v, s.status_message, 12.0, ui.FACE_REGULAR, 480.0)
+            let note = fit_text(mut v, if s.notice.is_empty() { s.status_message } else { s.notice }, 12.0, ui.FACE_REGULAR, 480.0)
             put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
             if !s.track_open { start_choices(mut v, s, stage_w) }
         }

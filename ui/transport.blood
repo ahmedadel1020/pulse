@@ -64,6 +64,11 @@ pub fn settings_button(mut v: ui.View<Msg>) {
     icon_button(mut v, "btn_cfg", ICON_SETTINGS, "Theme and settings", 30.0, 15.0, INK_SOFT, Msg.OpenSettings)
 }
 
+/// Goes to the small player in front of other apps.
+pub fn mini_button(mut v: ui.View<Msg>) {
+    icon_button(mut v, "btn_mini", ICON_MINI, "Small player", 30.0, 15.0, INK_SOFT, Msg.ToggleMini)
+}
+
 pub fn fullscreen_button(mut v: ui.View<Msg>, s: PlayerState) {
     icon_button(mut v, "btn_fs", if s.fullscreen { ICON_UNFULL } else { ICON_FULL }, if s.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, 30.0, 14.0, INK_SOFT, Msg.ToggleFullscreen)
 }

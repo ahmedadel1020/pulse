@@ -363,11 +363,9 @@ static void bind_services(void) {
     }
 
     if (kw_ctx.video_display) {
-        // Preserve native picture and pixel aspect ratio (no stretching/soft distortion).
-        IMFVideoDisplayControl_SetAspectRatioMode(
-            kw_ctx.video_display,
-            MFVideoARMode_PreservePicture | MFVideoARMode_PreservePixel
-        );
+        RECT rc = {0};
+        GetClientRect(kw_ctx.video_hwnd, &rc);
+        kw_size_video(rc.right, rc.bottom);
         // Match Kineto's pure black stage background for letterbox bars.
         IMFVideoDisplayControl_SetBorderColor(kw_ctx.video_display, RGB(0, 0, 0));
         // Request sharp native repaint.

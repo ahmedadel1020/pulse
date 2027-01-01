@@ -4,6 +4,9 @@ namespace kineto
 /// Fonts offered in the subtitle panel. All come with Windows.
 pub const SUBTITLE_FONTS: [str; 8] = ["Segoe UI", "Arial", "Tahoma", "Calibri", "Verdana", "Times New Roman", "Georgia", "Consolas"]
 
+/// Colors offered for the text, by the name in the settings file.
+pub const SUBTITLE_COLORS: [(str, u32); 6] = [("White", 0xffffffu32), ("Yellow", 0xffe14du32), ("Cyan", 0x6ee7ffu32), ("Green", 0x8cf08cu32), ("Orange", 0xffb057u32), ("Gray", 0xc8c8c8u32)]
+
 pub const SUBTITLE_SIZE_MIN: f32 = 14.0
 pub const SUBTITLE_SIZE_MAX: f32 = 72.0
 /// Longest delay in either direction.
@@ -16,6 +19,9 @@ pub struct SubtitleStyle {
     pub size: f32 = 28.0
     /// 0 is the bottom of the video, just above the controls, and 100 the top.
     pub position: f32 = 0.0
+    pub color: str = "White"
+    /// Percent of black behind the text.
+    pub background: f32 = 0.0
 }
 
 /// `style` with every value inside what the panel offers.
@@ -24,7 +30,14 @@ pub fn valid_subtitle_style(style: SubtitleStyle) -> SubtitleStyle {
     for name in SUBTITLE_FONTS { if name == style.font { out.font = name.clone() } }
     out.size = clamp_subtitle_size(style.size)
     out.position = clamp_subtitle_position(style.position)
+    for i in 0..SUBTITLE_COLORS.len() { if SUBTITLE_COLORS[i].0 == style.color { out.color = style.color.clone() } }
+    out.background = std.num.clamp(style.background, 0.0, 100.0)
     out
+}
+
+pub fn subtitle_color_hex(name: str) -> u32 {
+    for i in 0..SUBTITLE_COLORS.len() { if SUBTITLE_COLORS[i].0 == name { return SUBTITLE_COLORS[i].1 } }
+    0xffffffu32
 }
 
 pub fn clamp_subtitle_size(size: f32) -> f32 { std.num.clamp(size, SUBTITLE_SIZE_MIN, SUBTITLE_SIZE_MAX) }

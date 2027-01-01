@@ -41,6 +41,9 @@ static int key_repeat(int slot, int vk, int every_ms) {
 //  14 = speed up   (])
 //  15 = speed down ([)
 //  16 = settings   (right-click on the video)
+//  17 = small player (I)
+//  18 = picture size (C)
+//  19 = save picture (P)
 int32_t kineto_poll_media_key(void) {
     // Mouse shortcuts queued by the docked video window.
     if (kw_ctx.pending_mouse_action != 0) {
@@ -78,6 +81,9 @@ int32_t kineto_poll_media_key(void) {
     if (key_edge(13, VK_OEM_COMMA)) return 13;
     if (key_edge(14, VK_OEM_6)) return 14; // ]
     if (key_edge(15, VK_OEM_4)) return 15; // [
+    if (key_edge(17, 'I')) return 17;
+    if (key_edge(18, 'C')) return 18;
+    if (key_edge(19, 'P')) return 19;
     if (kw_ctx.fullscreen && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) return 10; // Esc exits fullscreen
     return 0;
 }

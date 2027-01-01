@@ -1,11 +1,17 @@
 package io.github.ahmedadel1020.pulse
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -13,16 +19,22 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.ScaleGestureDetector
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -46,12 +58,15 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -59,6 +74,7 @@ import kotlin.math.roundToInt
 private val ACCENTS = listOf(0xE50914, 0xFF2E3B, 0x9B111E, 0xF43F5E, 0xF59E0B, 0x38BDF8, 0x10B981, 0xA855F7).map { it or (0xFF shl 24) }
 private const val INK = 0xFFF5F5F5.toInt()
 private const val MUTED = 0xFF9A9AA0.toInt()
+private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, "Cyan" to 0x6EE7FF, "Green" to 0x8CF08C, "Orange" to 0xFFB057, "Gray" to 0xC8C8C8)
 private const val PICK_MEDIA = 1
 private const val PICK_SUBTITLE = 2
 private const val HIDE_AFTER_MS = 3500L
@@ -90,6 +106,11 @@ class MainActivity : Activity() {
     /** A file picker or Android's own page is in front, so the user is coming back. */
     private var away = false
     private var dragging = false
+    private var inFront = false
+    /** Pulse shows as Android's small window. */
+    private var small = false
+    /** It did so and has not been in front since, so stopping now means that the user closed it. */
+    private var wasSmall = false
     /** Subtitles were chosen for the open file, by the user or by [chooseSubtitles]. */
     private var subtitlesChosen = false
     /** The place of the audio track that the user chose for the open file. */
@@ -129,6 +150,7 @@ class MainActivity : Activity() {
         preferAudioLanguage()
         buildScreen()
         styleSubtitles()
+        sizePicture()
         if (!openFrom(intent)) restoreLast()
         Updater.onChange = ::showUpdate
         if (store.autoUpdate) Updater.check(this, byUser = false)
@@ -144,7 +166,10 @@ class MainActivity : Activity() {
         super.onStart()
         away = false
         Updater.front = this
+        showVideo(true)
+        prepareSmall()
         notice.visibility = View.GONE
+        ui.removeCallbacks(tick)
         ui.post(tick)
         showControls(true)
         if (shownPanel != null) showPanel(shownPanel)
@@ -154,16 +179,91 @@ class MainActivity : Activity() {
         super.onStop()
         Updater.front = null
         ui.removeCallbacksAndMessages(null)
-        player.pause()
+        if (goesOnWithoutPicture()) {
+            showVideo(false)
+            ui.post(tick)
+        } else player.pause()
         savePosition()
         // Installing closes Pulse, so it waits until the user has left.
-        if (store.autoUpdate && !away && !isChangingConfigurations && Build.VERSION.SDK_INT >= 31) Updater.install(this)
+        if (store.autoUpdate && !away && !player.isPlaying && !isChangingConfigurations && Build.VERSION.SDK_INT >= 31) Updater.install(this)
     }
 
     override fun onDestroy() {
         if (Updater.front == null) Updater.onChange = null
+        ui.removeCallbacksAndMessages(null)
+        savePosition()
+        PulseService.stop(this)
         player.release()
         super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inFront = true
+        wasSmall = small
+    }
+
+    override fun onPause() {
+        super.onPause()
+        inFront = false
+    }
+
+    // Playing while another app is in front
+
+    private fun hasVideo() = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
+
+    private fun canBeSmall() = Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    /** Call when Pulse is no longer visible. */
+    private fun goesOnWithoutPicture() = player.isPlaying && !away && !wasSmall && when (store.whenLeaving) {
+        WhenLeaving.SOUND -> true
+        WhenLeaving.SMALL -> !hasVideo() || !canBeSmall()
+        WhenLeaving.PAUSE -> false
+    }
+
+    /** Without a screen to show it on, decoding video only drains the battery. */
+    private fun showVideo(show: Boolean) {
+        val shown = C.TRACK_TYPE_VIDEO !in player.trackSelectionParameters.disabledTrackTypes
+        if (show == shown) return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !show).build()
+    }
+
+    private fun wantsSmall() = store.whenLeaving == WhenLeaving.SMALL && player.isPlaying && hasVideo() && !away && canBeSmall()
+
+    /** Tells Android 12 and later in advance whether leaving leads to the small window. */
+    private fun prepareSmall() {
+        if (Build.VERSION.SDK_INT >= 31 && canBeSmall()) setPictureInPictureParams(smallParams())
+    }
+
+    @TargetApi(26)
+    private fun smallParams(): PictureInPictureParams {
+        val size = player.videoSize
+        val shape = if (size.width > 0 && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 16f / 9
+        // Android refuses anything wider or taller.
+        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((shape.coerceIn(0.42f, 2.38f) * 1000).roundToInt(), 1000))
+        if (Build.VERSION.SDK_INT >= 31) params.setAutoEnterEnabled(wantsSmall())
+        return params.build()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in 26..30 && wantsSmall()) try { enterPictureInPictureMode(smallParams()) } catch (_: IllegalStateException) {}
+    }
+
+    override fun onPictureInPictureModeChanged(now: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(now, config)
+        small = now
+        if (now) {
+            wasSmall = true
+            showPanel(null)
+            notice.visibility = View.GONE
+            unlock.visibility = View.GONE
+        } else {
+            // When the small window is closed, Pulse does not come to the front.
+            if (inFront) wasSmall = false
+            showControls(true)
+        }
+        sizePicture()
     }
 
     override fun onConfigurationChanged(config: Configuration) {
@@ -173,13 +273,15 @@ class MainActivity : Activity() {
 
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
-        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else @Suppress("DEPRECATION") super.onBackPressed()
+        // Finishing would release the player, and sound may go on.
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else moveTaskToBack(true)
     }
 
     // Opening files
 
     private fun pick(code: Int) {
         away = true
+        prepareSmall()
         val types = if (code == PICK_MEDIA) arrayOf("video/*", "audio/*", "application/x-matroska") else arrayOf("*/*")
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             .putExtra(Intent.EXTRA_MIME_TYPES, types).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, code == PICK_MEDIA), code)
@@ -343,7 +445,11 @@ class MainActivity : Activity() {
             video.keepScreenOn = playing
             ui.removeCallbacks(hide)
             if (playing) ui.postDelayed(hide, HIDE_AFTER_MS) else showControls(true)
+            if (playing) PulseService.start(this@MainActivity, player)
+            prepareSmall()
         }
+
+        override fun onVideoSizeChanged(size: VideoSize) = prepareSmall()
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return showFile()
@@ -367,6 +473,7 @@ class MainActivity : Activity() {
             }
             keepAudio()
             chooseSubtitles(tracks)
+            prepareSmall()
             if (BuildConfig.DEBUG) for ((group, i) in audioTracks()) if (group.isTrackSelected(i)) Log.d("PulseAudio", "track ${trackName(group.getTrackFormat(i), 0)}")
             if (shownPanel == Panel.SUBTITLES || shownPanel == Panel.AUDIO) fillPanel()
         }
@@ -417,12 +524,28 @@ class MainActivity : Activity() {
         })
         // Otherwise holding a finger still first would end the gesture.
         gestures.setIsLongpressEnabled(false)
+        val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var total = 1f
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean { total = 1f; return player.currentMediaItem != null && shownPanel == null }
+            override fun onScale(d: ScaleGestureDetector): Boolean { total *= d.scaleFactor; return true }
+            override fun onScaleEnd(d: ScaleGestureDetector) {
+                if (total > 1.15f) choosePicture(PictureSize.FILL) else if (total < 0.87f) choosePicture(PictureSize.FIT)
+            }
+        })
+        var pinching = false
         video.setOnTouchListener { _, e ->
             if (locked) {
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) offerUnlock()
                 return@setOnTouchListener true
             }
-            gestures.onTouchEvent(e)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) pinching = false
+            if (e.pointerCount > 1 && !pinching && swipe == Swipe.NONE) {
+                // A second finger: what began as a tap or swipe is neither.
+                pinching = true
+                gestures.onTouchEvent(MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL })
+            }
+            if (swipe == Swipe.NONE) pinch.onTouchEvent(e)
+            if (!pinching) gestures.onTouchEvent(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endSwipe()
             true
         }
@@ -658,7 +781,7 @@ class MainActivity : Activity() {
     }
 
     private fun showControls(wanted: Boolean) {
-        val show = wanted && !locked
+        val show = wanted && !locked && !small
         controls.visibility = if (show) View.VISIBLE else View.GONE
         ui.removeCallbacks(hide)
         if (show && player.isPlaying) ui.postDelayed(hide, HIDE_AFTER_MS)
@@ -676,6 +799,7 @@ class MainActivity : Activity() {
     }
 
     private fun tell(message: String) {
+        if (small) return
         notice.text = message
         notice.visibility = View.VISIBLE
         ui.removeCallbacks(hideNotice)
@@ -774,6 +898,9 @@ class MainActivity : Activity() {
         chips("−0.5" to { delay(-500) }, "−0.1" to { delay(-100) }, "0" to { delay(-renderers.delayMs) }, "+0.1" to { delay(100) }, "+0.5" to { delay(500) })
         slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
         slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
+        heading("Color")
+        swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
+        slider("Background", 0, 100, store.subtitleBackground, "%") { store.subtitleBackground = it; styleSubtitles() }
     }
 
     private fun delay(change: Long) {
@@ -783,11 +910,66 @@ class MainActivity : Activity() {
         fillPanel()
     }
 
+    private fun sizePicture() {
+        // The small window has the shape of the video already.
+        video.resizeMode = if (small) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (store.pictureSize) {
+            PictureSize.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            PictureSize.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            PictureSize.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+    }
+
+    private fun choosePicture(size: PictureSize) {
+        store.pictureSize = size
+        sizePicture()
+        tell("Picture size: ${size.label}")
+        if (shownPanel == Panel.SETTINGS) fillPanel()
+    }
+
+    /** Saves what the video shows, without subtitles and buttons, in the phone's pictures. */
+    private fun savePicture() {
+        val surface = video.videoSurfaceView as? SurfaceView
+        val size = player.videoSize
+        if (surface == null || !surface.holder.surface.isValid || size.width <= 0 || size.height <= 0) return tell("There is no picture to save")
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            tell("Allow Pulse to save pictures, then try again")
+            return requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 0)
+        }
+        val bitmap = Bitmap.createBitmap((size.width * size.pixelWidthHeightRatio).roundToInt(), size.height, Bitmap.Config.ARGB_8888)
+        val film = player.currentMediaItem?.mediaMetadata?.title.toString().substringBeforeLast('.')
+        val name = "${film.take(80)} ${time(player.currentPosition)}".replace(Regex("[\\x00-\\x1f<>:\"/\\\\|?*]"), "-")
+        PixelCopy.request(surface, bitmap, { result ->
+            if (result != PixelCopy.SUCCESS) tell("The picture could not be saved")
+            else Thread {
+                val saved = try { writePicture(bitmap, name) } catch (_: Exception) { false }
+                runOnUiThread { if (!isDestroyed) tell(if (saved) "Saved in Pictures, in the folder Pulse" else "The picture could not be saved") }
+            }.start()
+        }, ui)
+    }
+
+    private fun writePicture(bitmap: Bitmap, name: String): Boolean {
+        val about = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Pulse")
+            else {
+                @Suppress("DEPRECATION") val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Pulse")
+                folder.mkdirs()
+                @Suppress("DEPRECATION") put(MediaStore.Images.Media.DATA, File(folder, "$name ${System.currentTimeMillis()}.png").path)
+            }
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about) ?: return false
+        val done = contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+        if (!done) contentResolver.delete(uri, null, null)
+        return done
+    }
+
     private fun styleSubtitles() {
         val view = video.subtitleView ?: return
         view.setApplyEmbeddedStyles(false)
         view.setApplyEmbeddedFontSizes(false)
-        view.setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+        view.setStyle(CaptionStyleCompat(SUBTITLE_COLORS[store.subtitleColor.coerceIn(SUBTITLE_COLORS.indices)].second or (0xFF shl 24),
+            (store.subtitleBackground * 255 / 100) shl 24, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
         view.setFractionalTextSize(store.subtitleSize / 720f * 1.3f)
         view.setBottomPaddingFraction(0.06f + store.subtitlePosition / 100f)
     }
@@ -801,20 +983,17 @@ class MainActivity : Activity() {
             fillPanel()
         }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
         panelBody.addView(row)
-        heading("Accent")
-        val swatches = row()
-        ACCENTS.forEachIndexed { i, color ->
-            swatches.addView(View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(color)
-                    if (i == store.accent) setStroke(dp(3), Color.WHITE)
-                }
-                contentDescription = "Accent ${i + 1}"
-                setOnClickListener { store.accent = i; paintAccent(); fillPanel() }
-            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+        heading("Picture size")
+        oneOf(PictureSize.entries.map { it.label }, store.pictureSize.ordinal) { choosePicture(PictureSize.entries[it]) }
+        panelBody.addView(chip("Save this picture", false) { savePicture() }, line(40, 8))
+        heading("When you leave Pulse")
+        oneOf(WhenLeaving.entries.map { it.label }, store.whenLeaving.ordinal) {
+            store.whenLeaving = WhenLeaving.entries[it]
+            prepareSmall()
+            fillPanel()
         }
-        panelBody.addView(swatches)
+        heading("Accent")
+        swatches(ACCENTS.mapIndexed { i, color -> "Accent ${i + 1}" to color }, store.accent) { store.accent = it; paintAccent() }
         heading("Updates")
         updateLine = text(Updater.line, 14f, INK)
         panelBody.addView(updateLine)
@@ -894,6 +1073,27 @@ class MainActivity : Activity() {
 
     private fun choice(label: String, on: Boolean, act: () -> Unit) =
         panelBody.addView(chip(label, on) { act() }.apply { ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, dp(10), 0) }, line(40, 6))
+
+    private fun oneOf(names: List<String>, chosen: Int, act: (Int) -> Unit) = panelBody.addView(row().apply {
+        names.forEachIndexed { i, name ->
+            addView(chip(name, i == chosen) { act(i) }.apply { textSize = 13f }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
+        }
+    })
+
+    private fun swatches(colors: List<Pair<String, Int>>, chosen: Int, act: (Int) -> Unit) = panelBody.addView(row().apply {
+        colors.forEachIndexed { i, (name, color) ->
+            addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    // White would not show on white.
+                    if (i == chosen) setStroke(dp(3), if (color == Color.WHITE) accent else Color.WHITE)
+                }
+                contentDescription = name
+                setOnClickListener { act(i); fillPanel() }
+            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+        }
+    })
 
     private fun chips(vararg all: Pair<String, () -> Unit>) = panelBody.addView(row().apply {
         for ((label, act) in all) addView(chip(label, false, act), LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })

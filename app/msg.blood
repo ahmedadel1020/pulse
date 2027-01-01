@@ -47,6 +47,9 @@ pub enum Msg {
     SetSubtitleFont(u64)
     SetSubtitleSize(f32)
     SetSubtitlePosition(f32)
+    /// An entry of `SUBTITLE_COLORS`.
+    SetSubtitleColor(u64)
+    SetSubtitleBackground(f32)
     ResetSubtitleStyle
     OpenSubtitles
     OpenSettings
@@ -66,4 +69,10 @@ pub enum Msg {
     SetEqPreset(EqPreset)
     SetVideoParam(u8, f32)
     ResetColors
+    SetPictureFit(PictureFit)
+    CyclePictureFit
+    /// Save what the video shows as a file.
+    SavePicture
+    /// Go to the small player, or back to the window.
+    ToggleMini
 }

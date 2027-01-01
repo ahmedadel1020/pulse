@@ -62,7 +62,10 @@ priv fn minimal_capsule(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
             cc_button(mut v, s)
             speed_button(mut v, s, ui.FACE_TABULAR_MONO, true)
             settings_button(mut v)
-            if wide { fullscreen_button(mut v, s) }
+            if wide {
+                mini_button(mut v)
+                fullscreen_button(mut v, s)
+            }
         }
     }
 }

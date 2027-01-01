@@ -71,6 +71,7 @@ priv fn obsidian_bar(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
                 anime4k_button(mut v, s)
                 cc_button(mut v, s)
                 settings_button(mut v)
+                mini_button(mut v)
                 fullscreen_button(mut v, s)
             }
         }

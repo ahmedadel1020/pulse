@@ -24,7 +24,9 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, and position, and continues where you stopped. Anime4K, the equalizer, and the color sliders are only on Windows.
+For Android 7 and later. It plays video and music from your phone, shows embedded and loaded subtitles with delay, size, position, and colors, and continues where you stopped. Anime4K, the equalizer, and the color sliders are only on Windows.
+
+When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
 1. On your phone, open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-android.apk`.
 2. Open it and allow your browser to install apps when Android asks.
@@ -66,13 +68,15 @@ Pulse opens these file types; what plays also depends on the codecs installed in
   - Embedded SRT / WebVTT / ASS / SSA subtitles from files of any size, read in the background through the file's index when it has one
   - Bounded `2 MB` streaming MKV cluster reader with persistent `ac3` (AC-3 / E-AC-3 / DDP 5.1) → **WASAPI** PCM playback
   - Background `scope` / `fork` HEVC decoder & BT.709 8-bit/10-bit YUV 4:2:0 → BGRA32 converter
-- **Anime4K** — Click **A4K** beside **CC** to sharpen and upscale anime with [Anime4K](https://github.com/bloc97/Anime4K) on the graphics card. **Color** has its modes A, B, and C, and Fast or High quality. It does not run on HDR video.
-- **Picture Colors** — Set brightness, contrast, and saturation in **Color**. They do not work on HDR video.
+- **Anime4K** — Click **A4K** beside **CC** to sharpen and upscale anime with [Anime4K](https://github.com/bloc97/Anime4K) on the graphics card. **Picture** has its modes A, B, and C, and Fast or High quality. It does not run on HDR video.
+- **Picture Size & Saved Pictures** — **Picture** shows the whole video (**Fit**), removes black bars by cutting off the edges (**Fill**), or stretches it. **Save this picture** puts a PNG, without subtitles, in the folder `Pulse` of your pictures.
+- **Small Player** — The button beside fullscreen keeps the video in front of other apps. Drag it, or resize it at its edges. Point at it for its buttons; double-click to go back.
+- **Picture Colors** — Set brightness, contrast, and saturation in **Picture**. They do not work on HDR video.
 - **Sound Panel** — Choose the audio track, make quiet movies up to twice as loud, and play sound earlier or later when it does not match the picture, by up to 5 seconds. Other files start in the language you chose last when they have it. The delay applies to the current file only.
 - **Equalizer** — In **Sound**, raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
-- **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, and position. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
+- **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, position, color, and background. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls
@@ -96,6 +100,9 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | `Left` / `Right` | Seek ±5 seconds; hold to go on |
 | `Up` / `Down` | Volume ±5%; hold to go on |
 | `M` | Mute |
+| `I` | Small player, and back |
+| `C` | Picture size: Fit, Fill, Stretch |
+| `P` | Save the picture |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
 | `[` / `]` | Slower / Faster (`0.25x–4x`) |
@@ -137,7 +144,7 @@ gradle assembleDebug
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.5.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.6.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.

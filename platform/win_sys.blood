@@ -42,6 +42,12 @@ pub extern service KinetoWinSys {
     fn read_text_file(path: [u8], mut out_buf: [u8]) -> i32 = "kineto_read_text_file"
     fn set_video_title(title: [u8]) = "kineto_set_video_title"
     fn set_video_adjust(brightness: f32, contrast: f32, saturation: f32) = "kineto_set_video_adjust"
+    /// See `picture_fit_code`.
+    fn set_picture_fit(fit: i32) = "kineto_set_picture_fit"
+    /// Saves the picture that shows now under this name in the user's pictures. Returns 0 when it cannot.
+    fn save_picture(name: [u8]) -> i32 = "kineto_save_picture"
+    /// Goes to the small player, in front of other apps, or back to the window.
+    fn toggle_mini() = "kineto_toggle_mini"
     /// Decibels for each band.
     fn set_eq(b60: f32, b230: f32, b910: f32, b4k: f32, b14k: f32) = "kineto_set_eq"
     fn now_ms() -> u64 = "kineto_now_ms"
@@ -50,7 +56,8 @@ pub extern service KinetoWinSys {
     fn get_last_error(mut out_buf: [u8]) -> i32 = "kineto_get_last_error"
     fn set_subtitle_text(text: [u8]) = "kineto_set_subtitle_text"
     /// `size` is the letter height for a video 720 pixels tall; `position` goes from 0, the bottom, to 100, the top.
-    fn set_subtitle_style(font: [u8], size: i32, position: i32) = "kineto_set_subtitle_style"
+    /// `background` is the percentage of black behind the text.
+    fn set_subtitle_style(font: [u8], size: i32, position: i32, color: u32, background: i32) = "kineto_set_subtitle_style"
     /// `holes` packs rounded `[x, y, w, h, radius]` cut-outs in window points.
     fn sync_video_bounds(fullscreen: i32, left: i32, top: i32, right: i32, bottom: i32, radius: i32, subtitle_lift: i32, holes: [f32]) = "kineto_sync_video_bounds"
     /// `rects` packs clickable `[x, y, w, h]` controls inside the draggable title strip.

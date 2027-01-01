@@ -82,6 +82,13 @@ priv fn show_notice(mut s: PlayerState, text: str) needs { KinetoWinSys } {
     s.notice_until_ms = KinetoWinSys.now_ms() + 6000
 }
 
+/// Forgets the notice when its time is over, for the text that shows without a video. Returns whether it did.
+priv fn end_notice(mut s: PlayerState) -> bool needs { KinetoWinSys } {
+    if s.notice.is_empty() || KinetoWinSys.now_ms() < s.notice_until_ms { return false }
+    s.notice = ""
+    true
+}
+
 /// Plays what `smear` can decode of an MKV/WebM that Media Foundation refused.
 priv fn start_smear_fallback(mut s: PlayerState, path: str, summary: str) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     s.audio_tracks = mkv_audio_tracks(path)

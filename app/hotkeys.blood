@@ -19,6 +19,9 @@ pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
         14 => .Some(.CycleSpeed)
         15 => .Some(.SlowDown)
         16 => .Some(.OpenSettings)
+        17 => .Some(.ToggleMini)
+        18 => .Some(.CyclePictureFit)
+        19 => .Some(.SavePicture)
         _ => .None
     }
 }
@@ -30,6 +33,7 @@ pub fn hotkey_notice(code: i32, s: PlayerState) -> Option<str> {
         7 | 8 => .Some("Volume ${format_pct(s.volume)}${if s.muted { " (muted)" } else { "" }}")
         9 => .Some(if s.muted { "Muted" } else { "Volume ${format_pct(s.volume)}" })
         11 => .Some(if s.subtitles_enabled { "Subtitles on" } else { "Subtitles off" })
+        18 => .Some("Picture size: ${picture_fit_name(s.picture_fit)}")
         14 | 15 => .Some("Speed ${format_speed_label(s.speed)}")
         _ => .None
     }

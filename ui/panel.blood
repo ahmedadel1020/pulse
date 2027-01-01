@@ -5,7 +5,7 @@ pub fn tab_name(tab: DrawerTab) -> str {
     match tab {
         .Queue => "Queue"
         .Equalizer => "Sound"
-        .Color => "Color"
+        .Color => "Picture"
         .Subtitles => "Subtitles"
         .Look => "Settings"
         .Recent => "Recent"
@@ -152,8 +152,18 @@ priv fn sound_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
 
 priv fn color_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     let inner = width - CARD_PAD * 2.0
+    v.col("picture_size", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Size")
+        v.row("fits", segments_box(mut v)) { mut v =>
+            for fit in [PictureFit.Fit, PictureFit.Fill, PictureFit.Stretch] {
+                segment(mut v, "fit_${picture_fit_tag(fit)}", picture_fit_name(fit), s.picture_fit == fit, s.accent, 3.0, inner, Msg.SetPictureFit(fit))
+            }
+        }
+        hint(mut v, "fit_hint", picture_fit_hint(s.picture_fit))
+        chip_button(mut v, "save_picture", "Save this picture", false, s.accent, inner, Msg.SavePicture)
+    }
     v.col("color_picture", card_box(mut v, 8.0)) { mut v =>
-        card_title(mut v, "Picture")
+        card_title(mut v, "Colors")
         let spec = ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width: inner }
         let name_w: f32 = 76.0
         line_slider(mut v, s, "vid_bri", "Brightness", format_pct(s.video_adjust.brightness), s.video_adjust.brightness, name_w, spec, { x => Msg.SetVideoParam(0, x) })

@@ -1,26 +1,6 @@
 // The click-through subtitle strip drawn above the video.
 #include "kineto_internal.h"
-
-// The GDI+ header is for C++ only, so declare the few functions of its C interface used here.
-typedef struct GpGraphics GpGraphics;
-typedef struct GpPath GpPath;
-typedef struct GpPen GpPen;
-typedef struct GpBrush GpBrush;
-typedef struct { float x, y; } GpPointF;
-typedef struct { UINT32 version; void *debug; BOOL no_thread; BOOL no_codecs; } GpStartupInput;
-int WINAPI GdiplusStartup(ULONG_PTR *token, const GpStartupInput *input, void *output);
-int WINAPI GdipCreateFromHDC(HDC dc, GpGraphics **out);
-int WINAPI GdipDeleteGraphics(GpGraphics *g);
-int WINAPI GdipSetSmoothingMode(GpGraphics *g, int mode);
-int WINAPI GdipCreatePath2(const GpPointF *points, const BYTE *types, INT count, int fill_mode, GpPath **out);
-int WINAPI GdipDeletePath(GpPath *path);
-int WINAPI GdipCreatePen1(DWORD argb, float width, int unit, GpPen **out);
-int WINAPI GdipSetPenLineJoin(GpPen *pen, int join);
-int WINAPI GdipDeletePen(GpPen *pen);
-int WINAPI GdipCreateSolidFill(DWORD argb, GpBrush **out);
-int WINAPI GdipDeleteBrush(GpBrush *brush);
-int WINAPI GdipDrawPath(GpGraphics *g, GpPen *pen, GpPath *path);
-int WINAPI GdipFillPath(GpGraphics *g, GpBrush *brush, GpPath *path);
+#include "gdiplus_flat.h"
 
 static const wchar_t *k_sub_class = L"KinetoSubtitleOverlay";
 
@@ -122,33 +102,89 @@ static GpPath *create_subtitle_path(int strip_w, int video_h, int *out_px) {
     return path;
 }
 
-// Draws white text with a black outline.
-static void draw_subtitle(HDC dc, int strip_w, int video_h) {
-    static ULONG_PTR gdiplus = 0;
-    if (!gdiplus) {
-        GpStartupInput input = { 1, NULL, FALSE, FALSE };
-        if (GdiplusStartup(&gdiplus, &input, NULL) != 0) return;
+int kw_gdiplus_ready(void) {
+    static ULONG_PTR token = 0;
+    GpStartupInput input = { 1, NULL, FALSE, FALSE };
+    return token || GdiplusStartup(&token, &input, NULL) == 0;
+}
+
+// Fills a box with round corners behind the text, `strip_h` being the height of the strip.
+static void draw_background(GpGraphics *g, GpPath *text, int strip_w, int strip_h, int px) {
+    GpRectF t;
+    GpPath *box = NULL;
+    GpBrush *brush = NULL;
+    if (GdipGetPathWorldBounds(text, &t, NULL, NULL) != 0) return;
+    float side = (float)px * 0.4f, edge = (float)subtitle_pad_y(px) * 0.25f, r = (float)px * 0.4f;
+    float left = t.x - side, right = t.x + t.w + side, top = edge, bottom = (float)strip_h - edge;
+    if (left < 0) left = 0;
+    if (right > (float)strip_w) right = (float)strip_w;
+    DWORD alpha = (DWORD)(kw_ctx.sub_background * 255 / 100);
+    if (right - left < r || bottom - top < r || GdipCreatePath(0, &box) != 0) return;
+    GdipAddPathArc(box, left, top, r, r, 180, 90);
+    GdipAddPathArc(box, right - r, top, r, r, 270, 90);
+    GdipAddPathArc(box, right - r, bottom - r, r, r, 0, 90);
+    GdipAddPathArc(box, left, bottom - r, r, r, 90, 90);
+    GdipClosePathFigure(box);
+    if (GdipCreateSolidFill(alpha << 24, &brush) == 0) {
+        GdipFillPath(g, brush, box);
+        GdipDeleteBrush(brush);
     }
+    GdipDeletePath(box);
+}
+
+// Draws the text with a black outline.
+static void draw_subtitle(GpGraphics *g, int strip_w, int strip_h, int video_h) {
     int px = 0;
     GpPath *path = create_subtitle_path(strip_w, video_h, &px);
     if (!path) return;
-    GpGraphics *g = NULL;
     GpPen *pen = NULL;
     GpBrush *brush = NULL;
     // The outline grows with the letters. Half of the line lies under them.
     float outline = (float)px / 16.0f;
     if (outline < 1.5f) outline = 1.5f;
-    if (GdipCreateFromHDC(dc, &g) == 0 && GdipCreatePen1(0xFF000000, outline * 2.0f, 2, &pen) == 0 &&
-        GdipCreateSolidFill(0xFFFFFFFF, &brush) == 0) {
-        GdipSetSmoothingMode(g, 4);
+    GdipSetSmoothingMode(g, 4);
+    if (kw_ctx.sub_background > 0) draw_background(g, path, strip_w, strip_h, px);
+    if (GdipCreatePen1(0xFF000000, outline * 2.0f, 2, &pen) == 0 && GdipCreateSolidFill(0xFF000000 | kw_ctx.sub_color, &brush) == 0) {
         GdipSetPenLineJoin(pen, 2);
         GdipDrawPath(g, pen, path);
         GdipFillPath(g, brush, path);
     }
     if (brush) GdipDeleteBrush(brush);
     if (pen) GdipDeletePen(pen);
-    if (g) GdipDeleteGraphics(g);
     GdipDeletePath(path);
+}
+
+// Gives the strip, which is already in its place, new contents. Each pixel has its own transparency.
+static void paint_strip(int w, int h, int video_h) {
+    if (!kw_gdiplus_ready()) return;
+    BITMAPINFO bmi = {0};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    GpImage *image = NULL;
+    GpGraphics *g = NULL;
+    // The pixels start out clear.
+    if (dc && bmp && GdipCreateBitmapFromScan0(w, h, w * 4, GP_PARGB32, (BYTE *)bits, &image) == 0) {
+        if (GdipGetImageGraphicsContext(image, &g) == 0) {
+            draw_subtitle(g, w, h, video_h);
+            GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage(image);
+        HGDIOBJ old = SelectObject(dc, bmp);
+        SIZE size = { w, h };
+        POINT from = { 0, 0 };
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UpdateLayeredWindow(kw_ctx.sub_hwnd, NULL, NULL, &size, dc, &from, 0, &blend, ULW_ALPHA);
+        SelectObject(dc, old);
+    }
+    if (bmp) DeleteObject(bmp);
+    if (dc) DeleteDC(dc);
 }
 
 void kw_update_subtitle_overlay_bounds(int force_repaint) {
@@ -200,47 +236,8 @@ void kw_update_subtitle_overlay_bounds(int force_repaint) {
         force_repaint = 1;
     }
     if (force_repaint) {
-        InvalidateRect(kw_ctx.sub_hwnd, NULL, FALSE);
+        paint_strip(sw, strip_h, h);
     }
-}
-
-static LRESULT CALLBACK kineto_sub_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_ERASEBKGND) {
-        return 1; // suppress background erase flicker completely
-    }
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc = {0};
-        GetClientRect(hwnd, &rc);
-        int w = rc.right - rc.left;
-        int h = rc.bottom - rc.top;
-        if (w > 0 && h > 0) {
-            HDC mem_dc = CreateCompatibleDC(hdc);
-            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
-            HBITMAP old_bmp = (mem_dc && bmp) ? (HBITMAP)SelectObject(mem_dc, bmp) : NULL;
-            HDC draw_dc = (mem_dc && bmp) ? mem_dc : hdc;
-
-            HBRUSH bg = CreateSolidBrush(RGB(1, 2, 3));
-            FillRect(draw_dc, &rc, bg);
-            DeleteObject(bg);
-            if (kw_ctx.sub_text[0] != L'\0') {
-                RECT vrc = {0};
-                GetClientRect(kw_ctx.video_hwnd, &vrc);
-                draw_subtitle(draw_dc, w, vrc.bottom);
-            }
-
-            if (mem_dc && bmp) {
-                BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-                SelectObject(mem_dc, old_bmp);
-                DeleteObject(bmp);
-                DeleteDC(mem_dc);
-            }
-        }
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 // Creates the click-through subtitle strip owned by the video window.
@@ -250,7 +247,7 @@ void kw_ensure_subtitle_window(void) {
     HINSTANCE hinst = GetModuleHandleW(NULL);
     if (!class_registered) {
         WNDCLASSW sc = {0};
-        sc.lpfnWndProc = kineto_sub_wndproc;
+        sc.lpfnWndProc = DefWindowProcW;
         sc.hInstance = hinst;
         sc.lpszClassName = k_sub_class;
         sc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
@@ -268,19 +265,19 @@ void kw_ensure_subtitle_window(void) {
         hinst,
         NULL
     );
-    if (kw_ctx.sub_hwnd) {
-        SetLayeredWindowAttributes(kw_ctx.sub_hwnd, RGB(1, 2, 3), 255, LWA_COLORKEY);
-    }
 }
 
 // `size` is the letter height for a video 720 pixels tall; `position` goes from 0 (bottom) to 100 (top).
-void kineto_set_subtitle_style(const uint8_t *font_ptr, size_t font_len, int32_t size, int32_t position) {
+// `color` is 0xRRGGBB, and `background` the percentage of black behind the text.
+void kineto_set_subtitle_style(const uint8_t *font_ptr, size_t font_len, int32_t size, int32_t position, uint32_t color, int32_t background) {
     wchar_t font[LF_FACESIZE];
     if (!kw_utf8_to_wide(font_ptr, font_len, font, LF_FACESIZE)) font[0] = L'\0';
-    if (size == kw_ctx.sub_size && position == kw_ctx.sub_position && wcscmp(font, kw_ctx.sub_font) == 0) return;
+    if (size == kw_ctx.sub_size && position == kw_ctx.sub_position && color == kw_ctx.sub_color && background == kw_ctx.sub_background && wcscmp(font, kw_ctx.sub_font) == 0) return;
     wcscpy_s(kw_ctx.sub_font, LF_FACESIZE, font);
     kw_ctx.sub_size = size;
     kw_ctx.sub_position = position;
+    kw_ctx.sub_color = color;
+    kw_ctx.sub_background = background;
     kw_update_subtitle_overlay_bounds(1);
 }
 

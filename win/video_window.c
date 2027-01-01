@@ -42,6 +42,10 @@ static void apply_video_region(int ox, int oy, int w, int h, float s) {
 // Shows `hwnd` at the given place directly above `base`. Unlike HWND_TOP, this does not cover the
 // windows of other apps that are in front of `base`.
 void kw_show_just_above(HWND hwnd, HWND base, int x, int y, int w, int h) {
+    if (kw_ctx.mini) {
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+        return;
+    }
     UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER;
     HWND above = GetWindow(base, GW_HWNDPREV);
     if (above == hwnd) {
@@ -52,8 +56,59 @@ void kw_show_just_above(HWND hwnd, HWND base, int x, int y, int w, int h) {
     SetWindowPos(hwnd, above, x, y, w, h, flags);
 }
 
-void kw_sync_video_window_to_host(void) {
+// Width over height of the open video as it should look.
+double kw_video_aspect(void) {
+    double own = kw_a4k_aspect();
+    if (own > 0) return own;
+    SIZE size = {0}, shape = {0};
+    if (kw_ctx.video_display && SUCCEEDED(IMFVideoDisplayControl_GetNativeVideoSize(kw_ctx.video_display, &size, &shape))) {
+        if (shape.cx > 0 && shape.cy > 0) return (double)shape.cx / (double)shape.cy;
+        if (size.cx > 0 && size.cy > 0) return (double)size.cx / (double)size.cy;
+    }
+    return 16.0 / 9.0;
+}
+
+// The size to draw a picture at, in the middle of a window. `fit` is as in `picture_fit`.
+void kw_fit_picture(int fit, double aspect, int win_w, int win_h, int *w, int *h) {
+    *w = win_w;
+    *h = win_h;
+    if (fit == 2 || aspect <= 0) return;
+    int tall = (int)((double)win_w / aspect + 0.5), wide = (int)((double)win_h * aspect + 0.5);
+    if ((fit == 1) == (tall > win_h)) *h = tall;
+    else *w = wide;
+}
+
+// Call when the video window has changed to `w` by `h` pixels, or the picture should fit it in another way.
+void kw_size_video(int w, int h) {
+    if (kw_ctx.video_display && w > 0 && h > 0) {
+        RECT all = { 0, 0, w, h };
+        MFVideoNormalizedRect part = { 0.0f, 0.0f, 1.0f, 1.0f };
+        int fit = kw_ctx.picture_fit;
+        if (fit == 1) {
+            int pic_w, pic_h;
+            kw_fit_picture(1, kw_video_aspect(), w, h, &pic_w, &pic_h);
+            float x = (1.0f - (float)w / (float)pic_w) * 0.5f, y = (1.0f - (float)h / (float)pic_h) * 0.5f;
+            part = (MFVideoNormalizedRect){ x, y, 1.0f - x, 1.0f - y };
+        }
+        IMFVideoDisplayControl_SetAspectRatioMode(kw_ctx.video_display, fit ? MFVideoARMode_None : MFVideoARMode_PreservePicture | MFVideoARMode_PreservePixel);
+        IMFVideoDisplayControl_SetVideoPosition(kw_ctx.video_display, &part, &all);
+    }
+    kw_a4k_resize(w, h);
+}
+
+void kineto_set_picture_fit(int32_t fit) {
+    kw_ctx.picture_fit = fit < 0 || fit > 2 ? 0 : fit;
+    kw_a4k_set_fit(kw_ctx.picture_fit);
     if (!kw_ctx.video_hwnd) return;
+    RECT rc = {0};
+    GetClientRect(kw_ctx.video_hwnd, &rc);
+    kw_size_video(rc.right, rc.bottom);
+    if (kw_ctx.video_display) IMFVideoDisplayControl_RepaintVideo(kw_ctx.video_display);
+}
+
+void kw_sync_video_window_to_host(void) {
+    // The small player does not follow the main window.
+    if (!kw_ctx.video_hwnd || kw_ctx.mini) return;
     if (!kw_ctx.has_session || !kw_ctx.has_video) {
         hide_video_windows();
         return;
@@ -101,11 +156,7 @@ void kw_sync_video_window_to_host(void) {
         target.bottom != kw_ctx.last_video_rect.bottom;
     if (changed || !IsWindowVisible(kw_ctx.video_hwnd)) {
         kw_show_just_above(kw_ctx.video_hwnd, host, vx, vy, vw, vh);
-        if (kw_ctx.video_display) {
-            RECT vrc = { 0, 0, vw, vh };
-            IMFVideoDisplayControl_SetVideoPosition(kw_ctx.video_display, NULL, &vrc);
-        }
-        kw_a4k_resize(vw, vh);
+        kw_size_video(vw, vh);
         kw_ctx.last_video_rect = target;
         kw_ctx.video_rect_valid = 1;
         kw_ctx.region_dirty = 1;
@@ -118,8 +169,19 @@ void kw_sync_video_window_to_host(void) {
 }
 
 static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (kw_ctx.mini) {
+        if (msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONUP) {
+            KillTimer(hwnd, KINETO_CLICK_TIMER);
+            kw_ctx.pending_mouse_action = 17; // back to the main window
+            return 0;
+        }
+        if (kw_mini_mouse(msg)) return msg == WM_SETCURSOR;
+    }
     switch (msg) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
         case WM_NCHITTEST: {
+            if (kw_ctx.mini) return HTCLIENT;
             // Edge-to-edge video covers the frameless host's resize grips and drag strip,
             // so hand those pixels back to the host window underneath.
             HWND host = kw_find_host_hwnd();
@@ -175,11 +237,7 @@ static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
             kw_update_subtitle_overlay_bounds(0);
             return 0;
         case WM_SIZE:
-            if (kw_ctx.video_display) {
-                RECT rc = {0};
-                GetClientRect(hwnd, &rc);
-                IMFVideoDisplayControl_SetVideoPosition(kw_ctx.video_display, NULL, &rc);
-            }
+            kw_size_video(LOWORD(lp), HIWORD(lp));
             kw_update_subtitle_overlay_bounds(0);
             return 0;
         case WM_PAINT:
@@ -253,8 +311,9 @@ void kineto_sync_video_bounds(
     kw_ctx.inset_top = top;
     kw_ctx.inset_right = right;
     kw_ctx.inset_bottom = bottom;
-    kw_ctx.subtitle_lift = subtitle_lift;
+    if (!kw_ctx.mini) kw_ctx.subtitle_lift = subtitle_lift;
     kw_pump_session();
+    if (kw_ctx.mini) kw_sync_mini();
     kw_sync_video_window_to_host();
 }
 
@@ -301,11 +360,8 @@ int32_t kineto_blit_bgra(const uint8_t *bgra_ptr, size_t bgra_len, uint32_t src_
     }
 
     // Preserve aspect ratio with dark letterbox bars matching Kineto's stage.
-    double sx = (double)dst_w / (double)src_w;
-    double sy = (double)dst_h / (double)src_h;
-    double scale = sx < sy ? sx : sy;
-    int draw_w = (int)((double)src_w * scale);
-    int draw_h = (int)((double)src_h * scale);
+    int draw_w, draw_h;
+    kw_fit_picture(kw_ctx.picture_fit, (double)src_w / (double)src_h, dst_w, dst_h, &draw_w, &draw_h);
     int draw_x = (dst_w - draw_w) / 2;
     int draw_y = (dst_h - draw_h) / 2;
 

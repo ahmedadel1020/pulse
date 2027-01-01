@@ -8,7 +8,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFolder => {}
         .OpenSubtitle => {}
         .OpenRecent(_) => {}
-        .UseUpdate => {}
+        .UseUpdate | .SavePicture | .ToggleMini => {}
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
         .SelectAudio(_) => {}
@@ -211,6 +211,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .SetSubtitlePosition(position) => {
             s.subtitle_style.position = clamp_subtitle_position(position)
         }
+        .SetSubtitleColor(idx) => {
+            if idx < SUBTITLE_COLORS.len() { s.subtitle_style.color = SUBTITLE_COLORS[idx].0.clone() }
+        }
+        .SetSubtitleBackground(percent) => {
+            s.subtitle_style.background = std.num.clamp(percent, 0.0, 100.0)
+        }
         .ResetSubtitleStyle => {
             s.subtitle_style = SubtitleStyle {}
         }
@@ -272,6 +278,12 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if param == 1 { s.video_adjust.contrast = v }
             if param == 2 { s.video_adjust.saturation = v }
             MediaEngine.set_video_adjust(s.video_adjust)
+        }
+        .SetPictureFit(fit) => {
+            s.picture_fit = fit
+        }
+        .CyclePictureFit => {
+            s.picture_fit = next_picture_fit(s.picture_fit)
         }
         .ResetColors => {
             s.video_adjust = VideoAdjust.neutral()
