@@ -22,9 +22,16 @@ priv fn render_obsidian(mut v: ui.View<Msg>, s: PlayerState) {
 priv fn obsidian_title(mut v: ui.View<Msg>, s: PlayerState) {
     let bar = v.style(ui.Style { bg: .Some(rgb(0x0a0a0bu32)) })
     v.row("topbar", ui.Box { style: bar, w: .Fill, h: .Fixed { pt: TITLE_H }, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        brand_dot(mut v, s)
-        put_text(mut v, "app_name", "P U L S E", INK, 11.0, ui.FACE_SEMIBOLD)
-        v.spacer("title_fill", .Fill, .Fixed { pt: 1.0 })
+        // As wide as what is on the right, which keeps the file name in the middle.
+        let side = OBSIDIAN_ACTIONS_W + (if s.fullscreen { 12.0 } else { CAPTION_W })
+        v.row("brand", ui.Box { w: .Fixed { pt: side - 16.0 }, align: .Center }) { mut v =>
+            brand_dot(mut v, s)
+            put_text(mut v, "app_name", "P U L S E", INK, 11.0, ui.FACE_SEMIBOLD)
+        }
+        let name = if s.track_open { fit_text(mut v, current_title(s), 12.0, ui.FACE_REGULAR, v.width() - side * 2.0 - 24.0) } else { "" }
+        v.row("now", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
+            put_text(mut v, "now_title", name, INK_MUTED, 12.0)
+        }
         v.row("actions", ui.Box { w: .Fixed { pt: OBSIDIAN_ACTIONS_W }, gap: 6.0, align: .Center, justify: .End }) { mut v =>
             icon_button(mut v, "btn_open", ICON_OPEN, "Open file", 32.0, 14.0, INK_SOFT, Msg.OpenFile)
             icon_button(mut v, "btn_drawer", ICON_QUEUE, "Show or hide the queue", 32.0, 14.0, if panel_shown(s) { accent_text_hex(s.accent) } else { INK_SOFT }, Msg.TogglePlaylist)

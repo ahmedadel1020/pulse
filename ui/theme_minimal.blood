@@ -50,7 +50,11 @@ priv fn minimal_capsule(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
     v.col("capsule", ui.Box { style: glass, w: .Fixed { pt: bar.w }, h: .Fixed { pt: bar.h }, gap: 2.0, justify: .Center }) { mut v =>
         seek_bar(mut v, s, bar.w - 60.0, look)
         v.row("ctrl", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }) { mut v =>
+            // A narrow window has no room for these.
+            let wide = bar.w >= 660.0
+            if wide { icon_button(mut v, "btn_prev", ICON_PREV, "Previous", 30.0, 13.0, INK_SOFT, Msg.PrevTrack) }
             icon_button(mut v, "btn_play", if playing { ICON_PAUSE } else { ICON_PLAY }, if playing { "Pause" } else { "Play" }, 30.0, 14.0, INK, Msg.TogglePlay)
+            if wide { icon_button(mut v, "btn_next", ICON_NEXT, "Next", 30.0, 13.0, INK_SOFT, Msg.NextTrack) }
             time_readout(mut v, s, ui.FACE_TABULAR_MONO)
             v.spacer("cap_fill", .Fill, .Fixed { pt: 1.0 })
             volume_control(mut v, s, 60.0, look)
@@ -58,6 +62,7 @@ priv fn minimal_capsule(mut v: ui.View<Msg>, s: PlayerState, bar: FloatBar) {
             cc_button(mut v, s)
             speed_button(mut v, s, ui.FACE_TABULAR_MONO, true)
             settings_button(mut v)
+            if wide { fullscreen_button(mut v, s) }
         }
     }
 }

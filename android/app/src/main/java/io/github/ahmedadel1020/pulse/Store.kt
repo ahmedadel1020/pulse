@@ -19,6 +19,13 @@ class Store(context: Context) {
     var subtitlePosition: Int
         get() = prefs.getInt("subtitle_position", 0)
         set(v) = prefs.edit().putInt("subtitle_position", v).apply()
+    var subtitles: Boolean
+        get() = prefs.getBoolean("subtitles", true)
+        set(v) = prefs.edit().putBoolean("subtitles", v).apply()
+    /** Of the subtitles chosen last. */
+    var subtitleLanguage: String
+        get() = prefs.getString("subtitle_language", "")!!
+        set(v) = prefs.edit().putString("subtitle_language", v).apply()
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()

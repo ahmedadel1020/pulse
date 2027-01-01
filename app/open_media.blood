@@ -27,6 +27,12 @@ priv fn add_and_open_media(mut s: PlayerState, path: str) needs { MediaEngine, K
     push_overlay_subtitle(s)
 }
 
+/// Adds `path` to the end of the queue, unless it is there.
+priv fn queue_media(mut s: PlayerState, path: str) {
+    for track in s.queue { if track.path == path { return } }
+    s.queue.push(Track { path: path.clone(), title: file_title(path), kind: media_kind_tag(classify_media(path)), duration_ms: 0 })
+}
+
 /// Call after anything that may load a track: releases the audio of a fallback that was replaced, and
 /// starts one when the media engine refused the current track or cannot play its sound.
 priv fn settle_fallback(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {

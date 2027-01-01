@@ -30,6 +30,20 @@ pub fn classify_media(path: str) -> MediaKind {
     .Video
 }
 
+/// Whether `path` has the extension of a file that Pulse plays.
+pub fn is_media_file(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    if classify_media(lower) == .Audio { return true }
+    for ext in [".mp4", ".mkv", ".avi", ".wmv", ".mov", ".webm", ".m4v"] { if lower.ends_with(ext) { return true } }
+    false
+}
+
+pub fn is_subtitle_file(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    for ext in [".srt", ".vtt", ".ass", ".ssa"] { if lower.ends_with(ext) { return true } }
+    false
+}
+
 pub fn media_kind_tag(kind: MediaKind) -> str {
     match kind {
         .Video => "video"

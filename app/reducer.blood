@@ -7,6 +7,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .OpenFile => {}
         .OpenFolder => {}
         .OpenSubtitle => {}
+        .OpenRecent(_) => {}
         .UseUpdate => {}
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
@@ -167,6 +168,11 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             MediaEngine.set_speed(s.speed)
             s.status_message = "Speed updated"
         }
+        .SlowDown => {
+            s.speed = clamp_speed(slower_speed(s.speed))
+            MediaEngine.set_speed(s.speed)
+            s.status_message = "Speed updated"
+        }
         .ToggleShuffle => {
             s.shuffle = !s.shuffle
         }
@@ -254,12 +260,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if param == 2 { s.video_adjust.saturation = v }
             MediaEngine.set_video_adjust(s.video_adjust)
         }
-        .ResetAdjustments => {
-            s.eq = EqBands.flat()
+        .ResetColors => {
             s.video_adjust = VideoAdjust.neutral()
-            MediaEngine.set_eq(s.eq)
             MediaEngine.set_video_adjust(s.video_adjust)
-            s.status_message = "EQ & video color reset"
+            s.status_message = "Colors reset"
         }
     }
 }

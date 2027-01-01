@@ -52,8 +52,10 @@ pub fn main() -> u8 {
                         let key_code = KinetoWinSys.poll_media_key()
                         if hotkey_to_msg(key_code, s) is .Some(kmsg) {
                             dispatch_native(mut s, move kmsg)
+                            tell_hotkey(mut s, key_code)
                             r.invalidate_all()
                         }
+                        if open_dropped(mut s) { r.invalidate_all() }
                         if watch_update(mut s) { r.invalidate_all() }
                         if s.update.restart { clean = true; return 0u8 }
                         if close_idle_menu(mut s) { r.invalidate_all() }
@@ -73,13 +75,14 @@ pub fn main() -> u8 {
                             native_fs = s.fullscreen
                         }
                         if r.window(ui.app.MAIN) is .Some(info) {
+                            if watch_seek_hover(mut s, info.w, info.h) { r.invalidate_all() }
                             sync_chrome(s, info.w, info.h)
                         }
                         if poll_thumbnail(mut s) is .Some(rgba) {
                             let image = ui.ImageId.none()
                             if rgba.len() > 0 {
                                 let _ = r.with_window(ui.app.MAIN) { mut win =>
-                                    image = win.upload_image(rgba.view_of(), THUMB_PX, THUMB_PX)
+                                    image = win.upload_image(rgba.view_of(), THUMB_W, THUMB_H)
                                 }
                             }
                             if std.mem.take(mut s.thumb_pending) is .Some(path) {

@@ -18,8 +18,11 @@ pub fn panel_tabs(mut v: ui.View<Msg>, s: PlayerState) {
     v.row("panel_tabs", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
         for i in 0..tabs.len() {
             let (tab, glyph) = tabs[i]
-            let hex = if s.drawer_tab == tab { accent_text_hex(s.accent) } else { INK_MUTED }
-            icon_button(mut v, "tab_${tab_name(tab)}", glyph, tab_name(tab), 34.0, 15.0, hex, Msg.SelectTab(tab))
+            let on = s.drawer_tab == tab
+            let pill = v.style(ui.Style { bg: .Some(if on { rgb(CONTROL) } else { ui.Color.clear() }), radius: 9.0 })
+            v.col("pill_$i", ui.Box { style: pill, w: .Hug }) { mut v =>
+                icon_button(mut v, "tab_${tab_name(tab)}", glyph, tab_name(tab), 36.0, 15.0, if on { accent_text_hex(s.accent) } else { INK_MUTED }, Msg.SelectTab(tab))
+            }
         }
         v.spacer("tabs_fill", .Fill, .Fixed { pt: 1.0 })
         icon_button(mut v, "panel_close", ICON_REMOVE, "Close panel", 30.0, 11.0, INK_MUTED, Msg.TogglePlaylist)
@@ -28,17 +31,16 @@ pub fn panel_tabs(mut v: ui.View<Msg>, s: PlayerState) {
 
 /// Title row and scrolling body of the selected side-panel tab, `width` points across.
 pub fn panel_body(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    v.row("panel_head", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }) { mut v =>
-        put_text(mut v, "panel_title", tab_name(s.drawer_tab), INK, 14.0, ui.FACE_SEMIBOLD)
+    v.row("panel_head", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 6.0, align: .Center }) { mut v =>
+        put_text(mut v, "panel_title", tab_name(s.drawer_tab), INK, 20.0, ui.FACE_SEMIBOLD)
         v.spacer("head_fill", .Fill, .Fixed { pt: 1.0 })
-        if s.drawer_tab == .Queue {
-            chip_button(mut v, "q_add", "Add", false, s.accent, 58.0, Msg.OpenFile)
-            icon_button(mut v, "q_folder", ICON_FOLDER_OPEN, "Choose folder", 28.0, 13.0, INK_MUTED, Msg.OpenFolder)
-            icon_button(mut v, "q_clear", ICON_CLEAR, "Clear queue", 28.0, 13.0, INK_MUTED, Msg.ClearQueue)
-        }
+        if s.drawer_tab == .Equalizer && s.eq != EqBands.flat() { text_button(mut v, "eq_reset", "Reset", s.accent, 52.0, Msg.SetEqPreset(.Flat)) }
+        if s.drawer_tab == .Color && s.video_adjust != VideoAdjust.neutral() { text_button(mut v, "color_reset", "Reset", s.accent, 52.0, Msg.ResetColors) }
+        // The other themes have it in the tab strip.
+        if s.layout == .Studio { icon_button(mut v, "panel_close", ICON_REMOVE, "Close panel", 32.0, 12.0, INK_SOFT, Msg.TogglePlaylist) }
     }
     // One scroll key per tab so each keeps its own offset.
-    v.scroll("panel_scroll_${tab_name(s.drawer_tab)}", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+    v.scroll("panel_scroll_${tab_name(s.drawer_tab)}", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
         match s.drawer_tab {
             .Queue => queue_tab(mut v, s, width)
             .Equalizer => equalizer_tab(mut v, s, width)
@@ -52,12 +54,23 @@ pub fn panel_body(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
 
 /// Slider with its name and current value shown above the track.
 priv fn adjust_slider(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str, shown: str, value: f32, spec: ui.kit.SliderSpec, on_change: |f32| -> Msg) {
-    v.col("${key}_grp", ui.Box { w: .Fixed { pt: spec.width }, gap: 2.0 }) { mut v =>
+    v.col("${key}_grp", ui.Box { w: .Fixed { pt: spec.width }, gap: 4.0 }) { mut v =>
         v.row("cap", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-            put_text(mut v, "name", label, INK_SOFT, 12.0)
-            put_text(mut v, "val", shown, INK_MUTED, 12.0)
+            put_text(mut v, "name", label, INK_SOFT, 12.5)
+            put_text(mut v, "val", shown, INK, 12.5, ui.FACE_MEDIUM)
         }
         accent_slider(mut v, key, label, value, spec, s.accent, SliderLook {}, { x, _by_key => on_change(x) })
+    }
+}
+
+/// Slider on one line, between its name and its value.
+priv fn line_slider(mut v: ui.View<Msg>, s: PlayerState, key: str, label: str, shown: str, value: f32, name_w: f32, spec: ui.kit.SliderSpec, on_change: |f32| -> Msg) {
+    let value_w: f32 = 58.0
+    v.row("${key}_line", ui.Box { w: .Fixed { pt: spec.width }, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        v.row("cap", ui.Box { w: .Fixed { pt: name_w }, align: .Center }) { mut v => put_text(mut v, "name", label, INK_SOFT, 12.5) }
+        let track = ui.kit.SliderSpec { min: spec.min, max: spec.max, step: spec.step, width: spec.width - name_w - value_w }
+        accent_slider(mut v, key, label, value, track, s.accent, SliderLook {}, { x, _by_key => on_change(x) })
+        v.row("now", ui.Box { w: .Fixed { pt: value_w }, align: .Center, justify: .End }) { mut v => put_text(mut v, "val", shown, INK, 12.0, ui.FACE_MEDIUM) }
     }
 }
 
@@ -73,60 +86,78 @@ priv fn preset_row(mut v: ui.View<Msg>, s: PlayerState, key: str, presets: [EqPr
 }
 
 priv fn equalizer_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    heading(mut v, "eq_presets_hdr", "Presets")
-    preset_row(mut v, s, "eq_presets_1", [EqPreset.Flat, EqPreset.Bass, EqPreset.Voice], width)
-    preset_row(mut v, s, "eq_presets_2", [EqPreset.Treble, EqPreset.Music, EqPreset.Night], width)
-    heading(mut v, "eq_bands_hdr", "Bands")
-    let spec = ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width }
-    adjust_slider(mut v, s, "eq_60", "60 Hz", format_db(s.eq.b60), s.eq.b60, spec, { x => Msg.SetEq(0, x) })
-    adjust_slider(mut v, s, "eq_230", "230 Hz", format_db(s.eq.b230), s.eq.b230, spec, { x => Msg.SetEq(1, x) })
-    adjust_slider(mut v, s, "eq_910", "910 Hz", format_db(s.eq.b910), s.eq.b910, spec, { x => Msg.SetEq(2, x) })
-    adjust_slider(mut v, s, "eq_4k", "4 kHz", format_db(s.eq.b4k), s.eq.b4k, spec, { x => Msg.SetEq(3, x) })
-    adjust_slider(mut v, s, "eq_14k", "14 kHz", format_db(s.eq.b14k), s.eq.b14k, spec, { x => Msg.SetEq(4, x) })
-    chip_button(mut v, "btn_reset_eq", "Reset EQ and color", false, s.accent, 150.0, Msg.ResetAdjustments)
+    let inner = width - CARD_PAD * 2.0
+    v.col("eq_presets", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Presets")
+        preset_row(mut v, s, "eq_presets_1", [EqPreset.Flat, EqPreset.Bass, EqPreset.Voice], inner)
+        preset_row(mut v, s, "eq_presets_2", [EqPreset.Treble, EqPreset.Music, EqPreset.Night], inner)
+    }
+    v.col("eq_bands", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Bands")
+        let spec = ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 0.5, width: inner }
+        let name_w: f32 = 54.0
+        line_slider(mut v, s, "eq_60", "60 Hz", format_db(s.eq.b60), s.eq.b60, name_w, spec, { x => Msg.SetEq(0, x) })
+        line_slider(mut v, s, "eq_230", "230 Hz", format_db(s.eq.b230), s.eq.b230, name_w, spec, { x => Msg.SetEq(1, x) })
+        line_slider(mut v, s, "eq_910", "910 Hz", format_db(s.eq.b910), s.eq.b910, name_w, spec, { x => Msg.SetEq(2, x) })
+        line_slider(mut v, s, "eq_4k", "4 kHz", format_db(s.eq.b4k), s.eq.b4k, name_w, spec, { x => Msg.SetEq(3, x) })
+        line_slider(mut v, s, "eq_14k", "14 kHz", format_db(s.eq.b14k), s.eq.b14k, name_w, spec, { x => Msg.SetEq(4, x) })
+        hint(mut v, "eq_hint", "Bass is at the top, treble at the bottom.")
+    }
 }
 
 priv fn color_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    anime4k_options(mut v, s, width)
-    heading(mut v, "vid_hdr", "Picture")
-    let spec = ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width }
-    adjust_slider(mut v, s, "vid_bri", "Brightness", format_pct(s.video_adjust.brightness), s.video_adjust.brightness, spec, { x => Msg.SetVideoParam(0, x) })
-    adjust_slider(mut v, s, "vid_con", "Contrast", format_pct(s.video_adjust.contrast), s.video_adjust.contrast, spec, { x => Msg.SetVideoParam(1, x) })
-    adjust_slider(mut v, s, "vid_sat", "Saturation", format_pct(s.video_adjust.saturation), s.video_adjust.saturation, spec, { x => Msg.SetVideoParam(2, x) })
-    chip_button(mut v, "btn_reset_color", "Reset EQ and color", false, s.accent, 150.0, Msg.ResetAdjustments)
-}
-
-priv fn anime4k_options(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    heading(mut v, "a4k_hdr", "Anime4K")
-    let quarter = (width - 24.0) * 0.25
-    v.row("a4k_modes", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        chip_button(mut v, "a4k_off", "Off", !s.anime4k, s.accent, quarter, if s.anime4k { Msg.ToggleAnime4K } else { Msg.Noop })
-        for mode in [Anime4kMode.A, Anime4kMode.B, Anime4kMode.C] {
-            let name = anime4k_mode_name(mode)
-            chip_button(mut v, "a4k_${anime4k_mode_tag(mode)}", name, s.anime4k && s.anime4k_mode == mode, s.accent, quarter, Msg.SetAnime4KMode(mode))
-        }
+    let inner = width - CARD_PAD * 2.0
+    v.col("color_picture", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Picture")
+        let spec = ui.kit.SliderSpec { min: 0.0, max: 2.0, step: 0.05, width: inner }
+        let name_w: f32 = 76.0
+        line_slider(mut v, s, "vid_bri", "Brightness", format_pct(s.video_adjust.brightness), s.video_adjust.brightness, name_w, spec, { x => Msg.SetVideoParam(0, x) })
+        line_slider(mut v, s, "vid_con", "Contrast", format_pct(s.video_adjust.contrast), s.video_adjust.contrast, name_w, spec, { x => Msg.SetVideoParam(1, x) })
+        line_slider(mut v, s, "vid_sat", "Saturation", format_pct(s.video_adjust.saturation), s.video_adjust.saturation, name_w, spec, { x => Msg.SetVideoParam(2, x) })
     }
-    put_text(mut v, "a4k_hint", if s.anime4k { anime4k_mode_hint(s.anime4k_mode) } else { "Makes anime sharper with the graphics card." }, INK_MUTED, 11.0)
-    if !s.anime4k { return }
-    let half = (width - 8.0) * 0.5
-    v.row("a4k_quality", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        chip_button(mut v, "a4k_fast", "Fast", !s.anime4k_high, s.accent, half, Msg.SetAnime4KHigh(false))
-        chip_button(mut v, "a4k_high", "High quality", s.anime4k_high, s.accent, half, Msg.SetAnime4KHigh(true))
+    v.col("color_a4k", card_box(mut v, 10.0)) { mut v =>
+        switch_row(mut v, "a4k_on", "Anime4K", s.anime4k, s.accent, Msg.ToggleAnime4K)
+        hint(mut v, "a4k_hint", if s.anime4k { anime4k_mode_hint(s.anime4k_mode) } else { "Makes anime sharper with the graphics card." })
+        if s.anime4k {
+            v.row("a4k_modes", segments_box(mut v)) { mut v =>
+                for mode in [Anime4kMode.A, Anime4kMode.B, Anime4kMode.C] {
+                    segment(mut v, "a4k_${anime4k_mode_tag(mode)}", anime4k_mode_name(mode), s.anime4k_mode == mode, s.accent, 3.0, inner, Msg.SetAnime4KMode(mode))
+                }
+            }
+            v.row("a4k_quality", segments_box(mut v)) { mut v =>
+                segment(mut v, "a4k_fast", "Fast", !s.anime4k_high, s.accent, 2.0, inner, Msg.SetAnime4KHigh(false))
+                segment(mut v, "a4k_high", "High quality", s.anime4k_high, s.accent, 2.0, inner, Msg.SetAnime4KHigh(true))
+            }
+        }
     }
 }
 
 priv fn recent_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     if s.recent.len() == 0 {
-        put_text(mut v, "rec_empty", "Files you open will appear here.", INK_MUTED, 12.0)
+        v.col("rec_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "Nothing here yet")
+            hint(mut v, "rec_empty_hint", "Files you open will appear here.")
+        }
         return
     }
-    for i in 0..s.recent.len() {
-        let p = s.recent[i]
-        let resume_ms = find_resume_ms(s.resume.view_of(), p)
-        v.row("rec_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-            let name = fit_text(mut v, file_title(p), 12.0, ui.FACE_REGULAR, width - 70.0)
-            put_text(mut v, "name", name, INK_SOFT, 12.0)
-            put_text(mut v, "at", format_timecode(resume_ms), INK_MUTED, 11.0)
+    for i in 0..s.recent.len() { recent_row(mut v, s, i, width) }
+}
+
+/// A file opened earlier, with where it was left. Opens on a click.
+priv fn recent_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let p = s.recent[i]
+    v.row("rec_$i", media_row_box(mut v, false)) { mut v =>
+        v.on_click(Msg.OpenRecent(i))
+        v.describe_label("Open ${file_title(p)}")
+        media_art(mut v, s, p, 80.0, 45.0, watched_part(s, p))
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, width - 112.0), INK, 12.5, ui.FACE_MEDIUM)
+            hint(mut v, "about", recent_line(s, p))
         }
     }
+}
+
+priv fn recent_line(s: PlayerState, path: str) -> str {
+    let at = find_resume_ms(s.resume.view_of(), path)
+    if at > 0 { "Continue at ${format_timecode(at)}" } else { media_chip(path, media_kind_tag(classify_media(path))) }
 }

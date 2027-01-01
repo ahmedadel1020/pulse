@@ -161,6 +161,12 @@ static LRESULT CALLBACK kineto_video_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPA
                 return 0;
             }
             break;
+        case WM_DROPFILES:
+            kw_take_drop((HDROP)wp);
+            return 0;
+        case WM_MOUSEWHEEL:
+            kw_ctx.wheel += GET_WHEEL_DELTA_WPARAM(wp);
+            return 0;
         case WM_RBUTTONUP:
             KillTimer(hwnd, KINETO_CLICK_TIMER);
             kw_ctx.pending_mouse_action = 16; // open settings panel (EQ & Color)
@@ -223,6 +229,7 @@ HWND kw_ensure_video_window(void) {
         hinst,
         NULL
     );
+    if (kw_ctx.video_hwnd) DragAcceptFiles(kw_ctx.video_hwnd, TRUE);
     kw_ensure_subtitle_window();
     return kw_ctx.video_hwnd;
 }

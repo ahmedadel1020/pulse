@@ -1,8 +1,9 @@
 /// Per-tick upkeep of the native side: video bounds, title-bar regions, and queue thumbnails.
 namespace kineto
 
-/// Side of the square thumbnails returned by `KinetoWinSys.thumb_take`.
-const THUMB_PX: u64 = 96
+/// Size of the pictures returned by `KinetoWinSys.thumb_take`.
+const THUMB_W: u64 = 320
+const THUMB_H: u64 = 180
 const MAX_THUMBS: u64 = 128
 
 /// Keep the native video window, its cut-outs, and the title-bar drag strip matched to the theme.
@@ -14,6 +15,7 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
         fullscreen: s.fullscreen
         controls_visible: s.controls_visible
         caption_hover: hover
+        seek_x: if s.seek_hover is .Some(at) { .Some(at.x) } else { .None }
         w
         h
     })
@@ -26,10 +28,26 @@ fn sync_chrome(s: PlayerState, w: f32, h: f32) needs { KinetoWinSys } {
     )
 }
 
-/// Load queue artwork one file at a time. Returns the finished RGBA pixels, empty when the file has none.
+/// Finds the time under the pointer on the seek bar. Returns whether it changed.
+fn watch_seek_hover(mut s: PlayerState, w: f32, h: f32) -> bool needs { KinetoWinSys } {
+    let found: Option<SeekHover> = .None
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    if s.duration_ms > 0 && (!s.fullscreen || s.controls_visible) && KinetoWinSys.cursor_at(mut x, mut y) != 0 {
+        let line = seek_line(ChromeInput { layout: s.layout, drawer_open: panel_shown(s), fullscreen: s.fullscreen, w, h })
+        if seek_ratio_at(line, x, y) is .Some(ratio) {
+            found = .Some(SeekHover { x: std.f32.round(x), ms: (ratio * s.duration_ms.to_f32() / 1000.0).to_u64() * 1000 })
+        }
+    }
+    if found == s.seek_hover { return false }
+    s.seek_hover = found
+    true
+}
+
+/// Load pictures for the queue, and for the recent files while they show, one file at a time. Returns the finished RGBA pixels, empty when the file has none.
 fn poll_thumbnail(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } {
     if s.thumb_pending.is_some() {
-        let size = THUMB_PX * THUMB_PX * 4
+        let size = THUMB_W * THUMB_H * 4
         let buf: Vec<u8> = Vec.filled(size, 0u8)
         let rc = KinetoWinSys.thumb_take(mut buf.items.slice_mut(0, size))
         if rc == 0 { return .None }
@@ -37,8 +55,12 @@ fn poll_thumbnail(mut s: PlayerState) -> Option<Vec<u8>> needs { KinetoWinSys } 
         return .Some(move buf)
     }
     if s.thumbs.len() >= MAX_THUMBS { return .None }
-    for i in 0..s.queue.len() {
-        let path = s.queue[i].path
+    let wanted: Vec<str> = []
+    for track in s.queue { wanted.push(track.path.clone()) }
+    if !s.track_open || (panel_shown(s) && s.drawer_tab == .Recent) {
+        for path in s.recent { wanted.push(path.clone()) }
+    }
+    for path in wanted {
         let known = false
         for t in s.thumbs { if t.path == path { known = true } }
         if !known {

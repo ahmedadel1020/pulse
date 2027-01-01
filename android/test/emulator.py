@@ -1,11 +1,12 @@
 """Tries the app on a running emulator: plays a video with subtitles, opens both panels, and updates itself.
 
-Usage: emulator.py OLD.apk NEW.apk VIDEO SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
+Usage: emulator.py OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
+FILES is the folder with the test videos and loaded.srt.
 SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
 """
 import hashlib, http.server, os, re, subprocess, sys, threading, time
 
-old, new, video, shots = sys.argv[1:5]
+old, new, files, shots = sys.argv[1:5]
 signed = sys.argv[5:]
 PKG = "io.github.ahmedadel1020.pulse"
 NEW_VERSION = "0.0.2"
@@ -13,7 +14,7 @@ os.makedirs(shots, exist_ok=True)
 
 
 def adb(*args, check=True):
-    r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=120)
+    r = subprocess.run(["adb", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     if check and r.returncode:
         raise SystemExit(f"adb {args} failed: {r.stdout}{r.stderr}")
     return r.stdout
@@ -110,13 +111,27 @@ shot("1-home")
 expect("the empty screen offers to open a file", "Open a file to start watching" in screen())
 play = find("Play")
 
-adb("push", video, "/sdcard/Movies/pulse-test.mkv")
+adb("push", f"{files}/default.mkv", "/sdcard/Movies/pulse-test.mkv")
+for name in ("plain.mkv", "plain.mp4"):
+    adb("push", f"{files}/{name}", "/sdcard/Movies/")
+adb("push", f"{files}/loaded.srt", "/sdcard/Download/")
 shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
-row = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
-media_id = re.search(r"_id=(\d+), _display_name=pulse-test", row)
-expect("the test video is on the phone", media_id)
-OPEN = (f"am start -W -a android.intent.action.VIEW -d content://media/external/video/media/{media_id.group(1)} "
+rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+
+
+def open_video(name):
+    number = re.search(r"_id=(\d+), _display_name=" + re.escape(name), rows)
+    expect(f"{name} is on the phone", number)
+    return (f"am start -W -a android.intent.action.VIEW -d content://media/external/video/media/{number.group(1)} "
             f"-t video/x-matroska --grant-read-uri-permission -n {PKG}/.MainActivity")
+
+
+def lines_shown():
+    """What the test version drew as subtitles since the log was cleared."""
+    return [l.split("PulseCue: ", 1)[1].strip() for l in shell("logcat -d -s PulseCue").splitlines() if "PulseCue: " in l]
+
+
+OPEN = open_video("pulse-test.mkv")
 print(shell(OPEN))
 time.sleep(8)
 shot("2-playing")
@@ -171,6 +186,54 @@ shot("7-reopened")
 again = re.search(r'text="00:(\d+) / 00:50"', screen())
 expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
 
+# Swiping and tapping on the video, which is paused now.
+def seconds():
+    return int(re.search(r'text="00:(\d+) / 00:50"', screen()).group(1))
+
+
+was = seconds()
+shell("input swipe 300 900 700 900 800")
+time.sleep(1)
+shot("8-swiped")
+now = seconds()
+expect(f"swiping right goes forward ({was} to {now})", now >= was + 8)
+shell("input swipe 800 900 400 900 800")
+time.sleep(1)
+expect("swiping left goes back", abs(seconds() - was) <= 3)
+shell("input tap 540 900; input tap 540 900")
+time.sleep(1.5)
+shell("input tap 540 900; input tap 540 900")
+time.sleep(1)
+xml = screen()
+expect("double taps play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+
+# Most files do not say which subtitles to show. The phone is in English.
+for name in ("plain.mkv", "plain.mp4"):
+    shell("logcat -c")
+    shell(open_video(name))
+    time.sleep(6)
+    shot("9-" + name)
+    expect(f"{name} shows subtitles by itself ({[l for l in lines_shown() if l][:2]})", any("English line" in l for l in lines_shown()))
+
+# A loaded file wins over the subtitles that the video prefers. It is in an old Arabic encoding.
+shell(OPEN)
+time.sleep(2)
+pause()
+tap("Subtitles")
+time.sleep(1)
+shell("input tap " + find("Load subtitle file", screen()))
+time.sleep(4)
+shot("10-subtitle-picker")
+shell("logcat -c")
+tap("loaded.srt")
+time.sleep(4)
+pause()
+shell("input tap 540 900; input tap 540 900")
+time.sleep(5)
+shot("11-loaded")
+print(shell("logcat -d -s PulseCue", check=False))
+expect(f"the loaded file shows ({[l for l in lines_shown() if l][-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
+
 if signed:
     adb("uninstall", PKG)  # The test versions are signed with another key.
     adb("install", signed[0])
@@ -180,5 +243,5 @@ if signed:
     expect(f"the signed app plays the video ({clock and clock.group(0)})", clock and int(clock.group(1)) >= 2)
     tap("Subtitles")
     time.sleep(1)
-    shot("8-signed")
+    shot("12-signed")
     expect("the signed app lists the subtitles", "Arabic" in screen())

@@ -2,78 +2,70 @@
 namespace kineto
 
 priv fn look_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    heading(mut v, "lay_hdr", "Theme")
-    let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
-    for i in 0..layouts.len() {
-        theme_card(mut v, s, layouts[i])
-    }
-    heading(mut v, "acc_hdr", "Accent")
-    let accents: Vec<AccentColor> = [.Crimson, .Scarlet, .Blood, .Rose, .Amber, .Ice, .Emerald, .Violet]
-    v.row("accents", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-        for i in 0..accents.len() {
-            let a = accents[i]
-            let on = s.accent == a
-            let st = v.style(ui.Style {
-                bg: .Some(rgb(accent_hex(a)))
-                border_w: if on { 2.5 } else { 0.0 }
-                border: .Some(rgb(0xffffffu32))
-                hover_opacity: .Some(0.8)
-                corners: .Circle
-            })
-            v.button_box("ac_${accent_tag(a)}", "", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, st, Msg.SetAccent(a))
-            v.describe_label("${accent_name(a)} accent")
+    let inner = width - CARD_PAD * 2.0
+    v.col("set_theme", card_box(mut v)) { mut v =>
+        card_title(mut v, "Theme")
+        v.row("themes", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            for lay in [UiLayout.Obsidian, UiLayout.Studio, UiLayout.Minimal] { theme_card(mut v, s, lay, (inner - 16.0) / 3.0) }
+        }
+        let accents: Vec<AccentColor> = [.Crimson, .Scarlet, .Blood, .Rose, .Amber, .Ice, .Emerald, .Violet]
+        v.row("accents", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in 0..accents.len() {
+                let a = accents[i]
+                let on = s.accent == a
+                let st = v.style(ui.Style {
+                    bg: .Some(rgb(accent_hex(a)))
+                    border_w: if on { 2.5 } else { 0.0 }
+                    border: .Some(rgb(0xffffffu32))
+                    hover_opacity: .Some(0.8)
+                    corners: .Circle
+                })
+                v.button_box("ac_${accent_tag(a)}", "", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, st, Msg.SetAccent(a))
+                v.describe_label("${accent_name(a)} accent")
+            }
         }
     }
-    heading(mut v, "play_hdr", "Playback")
-    let half = (width - 8.0) * 0.5
-    v.row("play_row_1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        chip_button(mut v, "step_back", "Previous frame", false, s.accent, half, Msg.StepFrame(-1))
-        chip_button(mut v, "step_fwd", "Next frame", false, s.accent, half, Msg.StepFrame(1))
+    v.col("set_playback", card_box(mut v, 8.0)) { mut v =>
+        card_title(mut v, "Playback")
+        v.row("frames", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+            put_text(mut v, "frames_name", "Frame by frame", INK_SOFT, 12.5)
+            v.spacer("frames_gap", .Fill, .Fixed { pt: 1.0 })
+            step_button(mut v, "step_back", ICON_BACK, "Previous frame", Msg.StepFrame(-1))
+            step_button(mut v, "step_fwd", ICON_FORWARD, "Next frame", Msg.StepFrame(1))
+        }
+        v.row("stop", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            put_text(mut v, "stop_name", "Stop and go to the start", INK_SOFT, 12.5)
+            chip_button(mut v, "btn_stop", "Stop", false, s.accent, 68.0, Msg.Stop)
+        }
     }
-    v.row("play_row_2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        chip_button(mut v, "btn_stop", "Stop", false, s.accent, half, Msg.Stop)
-        chip_button(mut v, "btn_sub_cfg", "Subtitles", false, s.accent, half, Msg.SelectTab(.Subtitles))
-    }
-    heading(mut v, "upd_hdr", "Updates")
-    put_text(mut v, "upd_line", update_line(s.update), INK_SOFT, 12.0)
-    v.row("upd_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+    v.col("set_updates", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Updates")
+        hint(mut v, "upd_line", update_line(s.update))
+        switch_row(mut v, "upd_auto", "Install automatically", s.auto_update, s.accent, Msg.ToggleAutoUpdate)
         let label = match s.update.state {
             .Ready => "Restart to update"
             .Available => "Open download page"
             _ => "Check for updates"
         }
-        chip_button(mut v, "upd_use", label, s.update.state == .Ready, s.accent, half, Msg.UseUpdate)
-        chip_button(mut v, "upd_auto", if s.auto_update { "Automatic: on" } else { "Automatic: off" }, false, s.accent, half, Msg.ToggleAutoUpdate)
+        chip_button(mut v, "upd_use", label, s.update.state == .Ready, s.accent, inner, Msg.UseUpdate)
     }
 }
 
-priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
-    put_text(mut v, key, text, INK_MUTED, 12.0, ui.FACE_MEDIUM)
-}
-
-/// Selectable theme row with a miniature of the layout.
-priv fn theme_card(mut v: ui.View<Msg>, s: PlayerState, lay: UiLayout) {
+/// Selectable miniature of a theme with its name below.
+priv fn theme_card(mut v: ui.View<Msg>, s: PlayerState, lay: UiLayout, w: f32) {
     let on = s.layout == lay
     let card = v.style(ui.Style {
-        bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x0b0b0cu32) })
-        hover_bg: .Some(if on { rgb(accent_dim_hex(s.accent)) } else { rgb(0x151517u32) })
-        border_w: 1.0
-        border: .Some(if on { rgb(accent_hex(s.accent), 0.85) } else { rgb(HAIRLINE) })
-        radius: 8.0
-        pad: ui.Insets.all(9.0)
+        bg: .Some(if on { rgb(CONTROL) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(CONTROL))
+        border_w: 1.5
+        border: .Some(if on { rgb(accent_hex(s.accent)) } else { rgb(CONTROL) })
+        radius: 10.0
     })
-    v.row("theme_${layout_tag(lay)}", ui.Box { style: card, w: .Fill, h: .Fixed { pt: 62.0 }, gap: 12.0, align: .Center }) { mut v =>
+    v.col("theme_${layout_tag(lay)}", ui.Box { style: card, w: .Fixed { pt: w }, h: .Fixed { pt: 84.0 }, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
         v.on_click(Msg.SetLayout(lay))
-        v.describe_label(layout_name(lay))
+        v.describe_label(if on { "${layout_name(lay)}, selected" } else { layout_name(lay) })
         theme_thumb(mut v, s, lay)
-        v.col("txt", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            put_text(mut v, "name", layout_name(lay), INK, 12.5, ui.FACE_MEDIUM)
-            put_text(mut v, "about", match lay {
-                .Obsidian => "Floating bar over the video"
-                .Studio => "Icon rail, deck, and queue"
-                .Minimal => "Full bleed with a thin rim"
-            }, INK_MUTED, 11.0)
-        }
+        put_text(mut v, "name", match lay { .Obsidian => "Obsidian", .Studio => "Studio", .Minimal => "Minimal" }, if on { INK } else { INK_SOFT }, 11.5, ui.FACE_MEDIUM)
     }
 }
 

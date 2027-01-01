@@ -1,18 +1,18 @@
-// Queue thumbnails from the Windows shell, one at a time on a worker thread, because decoding a
+// Pictures of files from the Windows shell, one at a time on a worker thread, because decoding a
 // frame of a large movie can take longer than a UI frame.
 #include "kineto_internal.h"
 
 enum { THUMB_IDLE = 0, THUMB_BUSY = 1, THUMB_READY = 2, THUMB_FAILED = 3 };
 static volatile LONG g_thumb_state = THUMB_IDLE;
 static wchar_t g_thumb_path[1024];
-static uint8_t g_thumb_rgba[KINETO_THUMB_PX * KINETO_THUMB_PX * 4];
+static uint8_t g_thumb_rgba[KINETO_THUMB_W * KINETO_THUMB_H * 4];
 
 static int render_thumbnail(void) {
     int ok = 0;
     IShellItemImageFactory *factory = NULL;
     HBITMAP bmp = NULL;
     if (FAILED(SHCreateItemFromParsingName(g_thumb_path, NULL, &IID_IShellItemImageFactory, (void **)&factory))) return 0;
-    SIZE want = { 256, 256 };
+    SIZE want = { 480, 480 };
     HRESULT hr = IShellItemImageFactory_GetImage(factory, want, SIIGBF_THUMBNAILONLY, &bmp);
     IShellItemImageFactory_Release(factory);
     if (FAILED(hr) || !bmp) return 0;
@@ -21,8 +21,8 @@ static int render_thumbnail(void) {
     GetObjectW(bmp, sizeof(info), &info);
     BITMAPINFO bmi = {0};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = KINETO_THUMB_PX;
-    bmi.bmiHeader.biHeight = -KINETO_THUMB_PX;
+    bmi.bmiHeader.biWidth = KINETO_THUMB_W;
+    bmi.bmiHeader.biHeight = -KINETO_THUMB_H;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -30,17 +30,19 @@ static int render_thumbnail(void) {
     HDC src = CreateCompatibleDC(NULL);
     HDC dst = CreateCompatibleDC(NULL);
     HBITMAP out = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-    int side = info.bmWidth < info.bmHeight ? info.bmWidth : info.bmHeight;
-    if (src && dst && out && bits && side > 0) {
+    // The largest part from the middle with the shape of the picture.
+    int w = info.bmWidth, h = info.bmWidth * KINETO_THUMB_H / KINETO_THUMB_W;
+    if (h > info.bmHeight) { h = info.bmHeight; w = h * KINETO_THUMB_W / KINETO_THUMB_H; }
+    if (src && dst && out && bits && w > 0 && h > 0) {
         HGDIOBJ old_src = SelectObject(src, bmp);
         HGDIOBJ old_dst = SelectObject(dst, out);
         SetStretchBltMode(dst, HALFTONE);
         SetBrushOrgEx(dst, 0, 0, NULL);
-        ok = StretchBlt(dst, 0, 0, KINETO_THUMB_PX, KINETO_THUMB_PX, src,
-            (info.bmWidth - side) / 2, (info.bmHeight - side) / 2, side, side, SRCCOPY) != 0;
+        ok = StretchBlt(dst, 0, 0, KINETO_THUMB_W, KINETO_THUMB_H, src,
+            (info.bmWidth - w) / 2, (info.bmHeight - h) / 2, w, h, SRCCOPY) != 0;
         GdiFlush();
         const uint8_t *in = (const uint8_t *)bits;
-        for (int i = 0; ok && i < KINETO_THUMB_PX * KINETO_THUMB_PX; i++) {
+        for (int i = 0; ok && i < KINETO_THUMB_W * KINETO_THUMB_H; i++) {
             g_thumb_rgba[i * 4 + 0] = in[i * 4 + 2];
             g_thumb_rgba[i * 4 + 1] = in[i * 4 + 1];
             g_thumb_rgba[i * 4 + 2] = in[i * 4 + 0];
@@ -79,7 +81,7 @@ int32_t kineto_thumb_request(const uint8_t *path_ptr, size_t path_len) {
     return 1;
 }
 
-// Collect the pending request: 0 = still loading or none, 1 = 96x96 RGBA copied out, -1 = no thumbnail.
+// Collect the pending request: 0 = still loading or none, 1 = 320x180 RGBA copied out, -1 = no thumbnail.
 int32_t kineto_thumb_take(uint8_t *out_ptr, size_t out_cap) {
     LONG st = InterlockedCompareExchange(&g_thumb_state, 0, 0);
     if (st != THUMB_READY && st != THUMB_FAILED) return 0;

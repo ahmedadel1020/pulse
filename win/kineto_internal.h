@@ -28,6 +28,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <audiopolicy.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -35,7 +36,8 @@
 #include <string.h>
 
 #define KINETO_MAX_HOLES 8
-#define KINETO_THUMB_PX 96
+#define KINETO_THUMB_W 320
+#define KINETO_THUMB_H 180
 #define KINETO_EQ_BANDS 5
 #define KINETO_EQ_CHANNELS 8
 
@@ -97,6 +99,7 @@ typedef struct KinetoWinCtx {
     RECT last_video_rect;
     int video_rect_valid;
     int pending_mouse_action;
+    int wheel; // Turned and not yet handled, in WHEEL_DELTA units.
     // Windows takes up to seconds for one jump, so only one runs at a time and the newest target waits.
     int starts_pending;      // Start calls that have not reported back.
     int seek_active;
@@ -135,6 +138,7 @@ typedef struct KinetoWinCtx {
 
     // Global media key edge tracking (works even when the EVR video window has focus).
     uint8_t prev_key_state[17];
+    ULONGLONG key_repeat_at[17];
     int hotkeys_init;
 } KinetoWinCtx;
 
@@ -149,6 +153,7 @@ int32_t kw_wide_to_utf8(const wchar_t *src, uint8_t *dst, size_t dst_cap);
 
 // host_window.c
 HWND kw_find_host_hwnd(void);
+void kw_take_drop(HDROP drop);
 int kw_window_dpi(HWND hwnd);
 float kw_window_scale(HWND hwnd);
 

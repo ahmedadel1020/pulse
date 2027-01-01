@@ -100,8 +100,16 @@ pub struct PlayerState {
     pub update: UpdateInfo = UpdateInfo {}
     /// Check when Pulse starts, and install when it closes.
     pub auto_update: bool = true
+    /// Pointer over the seek bar, and the time there.
+    pub seek_hover: Option<SeekHover> = .None
     pub thumbs: Vec<Thumb> = []
     pub thumb_pending: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub struct SeekHover {
+    pub x: f32
+    pub ms: u64
 }
 
 pub fn initial_state() -> PlayerState {

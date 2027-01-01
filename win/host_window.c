@@ -1,5 +1,6 @@
 // Pulse's main window, which Blood's `ui` creates: finding it, its drag strip, and pointer zones.
 #include "kineto_internal.h"
+#include <commctrl.h>
 
 // Exported by Blood's `ui` Windows host for `Toolbar.Unified` windows.
 extern uint32_t blood_win_set_titlebar(
@@ -94,6 +95,9 @@ int32_t kineto_poll_cursor_moved(void) {
     if (pt.y <= tl.y + top_zone || pt.y >= br.y - bot_zone) {
         return 1;
     }
+    // Over the video, the pointer goes away after two seconds. Moving it brings it back.
+    LASTINPUTINFO info = { sizeof(info), 0 };
+    if (WindowFromPoint(pt) == kw_ctx.video_hwnd && GetLastInputInfo(&info) && GetTickCount() - info.dwTime > 2000) SetCursor(NULL);
     return 0;
 }
 
@@ -115,4 +119,60 @@ int32_t kineto_right_edge_idle_ms(float width) {
     if (!GetLastInputInfo(&info)) return -1;
     DWORD idle = GetTickCount() - info.dwTime;
     return idle > 0x7FFFFFFF ? 0 : (int32_t)idle;
+}
+
+// Where the pointer is in the host, in points. Returns 0 when it is outside or over another app.
+int32_t kineto_cursor_at(float *x, float *y) {
+    POINT pt = {0};
+    HWND host = kw_find_host_hwnd();
+    if (!host || !GetCursorPos(&pt)) return 0;
+    HWND under = WindowFromPoint(pt);
+    if (!under || (GetAncestor(under, GA_ROOT) != host && under != kw_ctx.video_hwnd)) return 0;
+    ScreenToClient(host, &pt);
+    float s = kw_window_scale(host);
+    *x = (float)pt.x / s;
+    *y = (float)pt.y / s;
+    return 1;
+}
+
+// Files dropped on the host or the video, waiting for Blood to take them.
+#define MAX_DROPPED 500
+static wchar_t *dropped[MAX_DROPPED];
+static int dropped_count, dropped_next;
+
+void kw_take_drop(HDROP drop) {
+    UINT n = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
+    for (UINT i = 0; i < n && dropped_count < MAX_DROPPED; i++) {
+        UINT len = DragQueryFileW(drop, i, NULL, 0) + 1;
+        wchar_t *path = malloc(len * sizeof(wchar_t));
+        if (path && DragQueryFileW(drop, i, path, len)) dropped[dropped_count++] = path;
+        else free(path);
+    }
+    DragFinish(drop);
+    HWND host = kw_find_host_hwnd();
+    if (host) SetForegroundWindow(host);
+}
+
+static LRESULT CALLBACK host_drop_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
+    (void)data;
+    if (msg == WM_DROPFILES) { kw_take_drop((HDROP)wp); return 0; }
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, host_drop_proc, id);
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+int32_t kineto_take_dropped(uint8_t *out, size_t cap) {
+    static HWND ready;
+    HWND host = kw_find_host_hwnd();
+    if (host && host != ready && SetWindowSubclass(host, host_drop_proc, 1, 0)) {
+        DragAcceptFiles(host, TRUE);
+        ready = host;
+    }
+    while (dropped_next < dropped_count) {
+        wchar_t *path = dropped[dropped_next++];
+        int32_t n = kw_wide_to_utf8(path, out, cap);
+        free(path);
+        if (n > 0) return n;
+    }
+    dropped_next = dropped_count = 0;
+    return 0;
 }

@@ -14,8 +14,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.text.TextUtils
+import android.util.Log
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -35,17 +37,21 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import java.util.Locale
+import kotlin.math.abs
 
 private val ACCENTS = listOf(0xE50914, 0xFF2E3B, 0x9B111E, 0xF43F5E, 0xF59E0B, 0x38BDF8, 0x10B981, 0xA855F7).map { it or (0xFF shl 24) }
 private const val INK = 0xFFF5F5F5.toInt()
@@ -79,6 +85,8 @@ class MainActivity : Activity() {
     /** A file picker or Android's own page is in front, so the user is coming back. */
     private var away = false
     private var dragging = false
+    /** Subtitles were chosen for the open file, by the user or by [chooseSubtitles]. */
+    private var subtitlesChosen = false
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (player.isPlaying && shownPanel == null) showControls(false) }
@@ -204,6 +212,7 @@ class MainActivity : Activity() {
     private fun open(uris: List<Uri>, play: Boolean) {
         savePosition()
         renderers.delayMs = 0
+        forgetSubtitles()
         val items = uris.map {
             val name = name(it)
             MediaItem.Builder().setUri(it).setMediaId(id(it, name)).setMediaMetadata(MediaMetadata.Builder().setTitle(name).build()).build()
@@ -228,13 +237,58 @@ class MainActivity : Activity() {
         if (loaded == null) return tell("Choose an .srt, .vtt, .ass or .ssa file")
         val at = player.currentPosition
         val index = player.currentMediaItemIndex
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
-        player.replaceMediaItem(index, item.buildUpon().setSubtitleConfigurations(listOf(loaded)).build())
-        player.seekTo(index, at)
+        store.subtitles = true
+        forgetSubtitles()
+        // Replacing only this item would keep the open source, which has no such subtitles: the address is the same.
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }.toMutableList()
+        items[index] = item.buildUpon().setSubtitleConfigurations(listOf(loaded)).build()
+        player.setMediaItems(items, index, at)
         player.prepare()
         tell("Subtitles: ${loaded.label}")
     }
+
+    private fun forgetSubtitles() {
+        subtitlesChosen = false
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !store.subtitles).build()
+    }
+
+    /**
+     * Most files do not say which subtitles to show, and the player then shows none. Takes the loaded file first,
+     * then the language chosen last, the phone's language, and what the file prefers.
+     */
+    private fun chooseSubtitles(tracks: Tracks) {
+        val all = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (subtitlesChosen || all.isEmpty()) return
+        subtitlesChosen = true
+        if (!store.subtitles) return
+        val usable = all.flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+        if (usable.isEmpty()) return tell("This phone cannot show the subtitles in this file")
+        fun language(tag: String?) = tag?.let { Locale.forLanguageTag(it).language }.orEmpty()
+        val wanted = listOf(language(store.subtitleLanguage), Locale.getDefault().language)
+        val (group, index) = usable.minByOrNull { (group, i) ->
+            val format = group.getTrackFormat(i)
+            val spoken = wanted.indexOf(language(format.language))
+            val flags = format.selectionFlags
+            when {
+                isLoaded(format) -> 0
+                // Only for signs and foreign speech, so it looks as if nothing works.
+                flags and C.SELECTION_FLAG_FORCED != 0 -> 9
+                language(format.language).isNotEmpty() && spoken >= 0 -> 1 + spoken
+                flags and C.SELECTION_FLAG_DEFAULT != 0 -> 3
+                else -> 4
+            }
+        }!!
+        showSubtitles(group, index)
+    }
+
+    private fun showSubtitles(group: Tracks.Group, index: Int) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+    }
+
+    // The player puts the number of the source before the name given in loadSubtitle.
+    private fun isLoaded(format: Format) = format.id?.substringAfterLast(':') == LOADED
 
     private fun savePosition() {
         val id = player.currentMediaItem?.mediaId ?: return
@@ -256,6 +310,7 @@ class MainActivity : Activity() {
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return showFile()
             renderers.delayMs = 0
+            forgetSubtitles()
             val at = item?.let { store.position(it.mediaId) } ?: 0
             if (at > 0) player.seekTo(at)
             showFile()
@@ -269,7 +324,13 @@ class MainActivity : Activity() {
             if (sound.isNotEmpty() && sound.none { it.isSupported }) {
                 tell("No sound: this phone cannot play ${sound[0].getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "this"} audio")
             }
+            chooseSubtitles(tracks)
             if (shownPanel == Panel.SUBTITLES) fillPanel()
+        }
+
+        override fun onCues(cues: CueGroup) {
+            // For the emulator test, which cannot read text in the picture.
+            if (BuildConfig.DEBUG) Log.d("PulseCue", cues.cues.joinToString("|") { it.text ?: "picture" })
         }
     }
 
@@ -292,11 +353,28 @@ class MainActivity : Activity() {
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (player.currentMediaItem == null) return true
-                if (e.x < root.width / 2) { player.seekBack(); tell("−10 seconds") } else { player.seekForward(); tell("+10 seconds") }
+                if (player.isPlaying) { player.pause(); tell("Paused") } else { resumePlaying(); tell("Playing") }
+                return true
+            }
+            override fun onScroll(from: MotionEvent?, to: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (from == null || shownPanel != null || player.duration <= 0) return true
+                if (swipeFrom < 0) {
+                    // Swipes from the sides belong to Android's back gesture.
+                    val side = dp(24)
+                    if (abs(to.x - from.x) < abs(to.y - from.y) || from.x < side || from.x > root.width - side) return true
+                    startSwipe(to.x)
+                }
+                moveSwipe(to.x)
                 return true
             }
         })
-        video.setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
+        // Otherwise holding a finger still first would end the gesture.
+        gestures.setIsLongpressEnabled(false)
+        video.setOnTouchListener { _, e ->
+            gestures.onTouchEvent(e)
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endSwipe()
+            true
+        }
 
         home = column().apply {
             gravity = Gravity.CENTER
@@ -399,6 +477,45 @@ class MainActivity : Activity() {
         player.play()
     }
 
+    // Swiping sideways over the video
+
+    private var swipeFrom = -1L
+    private var swipeTo = 0L
+    private var swipeX = 0f
+    private var swipeSeekAt = 0L
+
+    private fun startSwipe(x: Float) {
+        swipeFrom = player.currentPosition
+        swipeTo = swipeFrom
+        swipeX = x
+        dragging = true
+        showControls(true)
+        ui.removeCallbacks(hide)
+        // Nearby full pictures show at once; the exact place follows when the finger lifts.
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+    }
+
+    private fun moveSwipe(x: Float) {
+        // Across the screen is two minutes, or the whole file when it is shorter.
+        val span = minOf(player.duration, 120_000L)
+        swipeTo = (swipeFrom + ((x - swipeX) / root.width * span).toLong()).coerceIn(0, player.duration)
+        seek.progress = (swipeTo * 1000 / player.duration).toInt()
+        clock.text = times(swipeTo)
+        val change = swipeTo - swipeFrom
+        tell("${if (change < 0) "−" else "+"}${time(abs(change))}   ${time(swipeTo)}")
+        val now = SystemClock.uptimeMillis()
+        if (now - swipeSeekAt > 200) { swipeSeekAt = now; player.seekTo(swipeTo) }
+    }
+
+    private fun endSwipe() {
+        if (swipeFrom < 0) return
+        swipeFrom = -1
+        dragging = false
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(swipeTo)
+        showControls(true)
+    }
+
     private fun rotate() {
         requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -487,6 +604,7 @@ class MainActivity : Activity() {
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val off = groups.none { it.isSelected }
         choice("Off", off) {
+            store.subtitles = false
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         }
         for (group in groups) for (i in 0 until group.length) if (group.isTrackSupported(i)) {
@@ -494,10 +612,12 @@ class MainActivity : Activity() {
             val language = format.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
             val label = listOfNotNull(language, format.label).distinct().joinToString(" · ").ifEmpty { "Track ${groups.indexOf(group) + 1}" }
             choice(label, group.isTrackSelected(i)) {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+                store.subtitles = true
+                if (!isLoaded(format)) format.language?.let { store.subtitleLanguage = it }
+                showSubtitles(group, i)
             }
         }
+        if (groups.isEmpty() && player.currentMediaItem != null) panelBody.addView(text("This file has no subtitles of its own", 13f, MUTED), line(28, 8))
         if (player.currentMediaItem != null) panelBody.addView(chip("Load subtitle file", false) { pick(PICK_SUBTITLE) }, line(40, 8))
         heading("Delay: ${String.format(Locale.ROOT, "%+.1f", renderers.delayMs / 1000f)} s")
         chips("−0.5" to { delay(-500) }, "−0.1" to { delay(-100) }, "0" to { delay(-renderers.delayMs) }, "+0.1" to { delay(100) }, "+0.5" to { delay(500) })

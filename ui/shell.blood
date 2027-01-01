@@ -2,10 +2,61 @@
 namespace kineto
 
 pub fn render_shell(mut v: ui.View<Msg>, s: PlayerState) {
-    match s.layout {
-        .Obsidian => render_obsidian(mut v, s)
-        .Studio => render_studio(mut v, s)
-        .Minimal => render_minimal(mut v, s)
+    v.stack("shell", ui.Box.fill()) { mut v =>
+        match s.layout {
+            .Obsidian => render_obsidian(mut v, s)
+            .Studio => render_studio(mut v, s)
+            .Minimal => render_minimal(mut v, s)
+        }
+        if s.seek_hover is .Some(at) { seek_tip(mut v, s, at) }
+    }
+}
+
+/// The time under the pointer, over the seek bar.
+priv fn seek_tip(mut v: ui.View<Msg>, s: PlayerState, at: SeekHover) {
+    let line = seek_line(ChromeInput { layout: s.layout, drawer_open: panel_shown(s), fullscreen: s.fullscreen, w: v.width(), h: v.height() })
+    let (left, top) = seek_tip_at(line, at.x, v.width())
+    v.col("tip_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        let box = v.style(ui.Style { bg: .Some(rgb(0x1c1c1fu32)), border_w: 1.0, border: .Some(rgb(0x3a3a3eu32)), radius: 7.0 })
+        v.row("tip", ui.Box { style: box, w: .Fixed { pt: SEEK_TIP_W }, h: .Fixed { pt: SEEK_TIP_H }, align: .Center, justify: .Center }) { mut v =>
+            put_text(mut v, "tip_time", format_timecode(at.ms), INK, 12.0, ui.FACE_TABULAR_MONO)
+        }
+    }
+}
+
+/// Before anything plays: what to open, and the files opened last.
+priv fn start_choices(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
+    v.row("start", ui.Box { w: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+        if s.queue.len() > 0 { chip_button(mut v, "start_play", "Continue", true, s.accent, 116.0, Msg.TogglePlay) }
+        chip_button(mut v, "start_open", "Open file", s.queue.len() == 0, s.accent, 116.0, Msg.OpenFile)
+        chip_button(mut v, "start_folder", "Open folder", false, s.accent, 116.0, Msg.OpenFolder)
+    }
+    let current = if current_track(s) is .Some(t) { t.path } else { "" }
+    let card_w: f32 = 196.0
+    let room = ((stage_w - 32.0) / (card_w + 16.0)).to_u64()
+    let shown: u64 = 0
+    v.row("start_recent", ui.Box { w: .Hug, gap: 16.0 }) { mut v =>
+        for i in 0..s.recent.len() {
+            if shown < room && shown < 4 && s.recent[i] != current {
+                shown += 1
+                recent_card(mut v, s, i, card_w)
+            }
+        }
+    }
+    put_text(mut v, "start_hint", "You can also drop files here", 0x77777eu32, 11.5)
+}
+
+/// Large picture of a file opened earlier, with its name. Opens on a click.
+priv fn recent_card(mut v: ui.View<Msg>, s: PlayerState, i: u64, w: f32) {
+    let p = s.recent[i]
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(CARD)), radius: 12.0, pad: ui.Insets.all(8.0) })
+    v.col("card_$i", ui.Box { style: st, w: .Fixed { pt: w }, gap: 6.0 }) { mut v =>
+        v.on_click(Msg.OpenRecent(i))
+        v.describe_label("Open ${file_title(p)}")
+        media_art(mut v, s, p, w - 16.0, (w - 16.0) * 0.5625, watched_part(s, p))
+        put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, w - 16.0), INK, 12.5, ui.FACE_MEDIUM)
+        hint(mut v, "about", recent_line(s, p))
     }
 }
 
@@ -24,19 +75,22 @@ priv fn stage_with_float(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
 
 /// What shows when no native video covers the stage. `clear` keeps text above floating chrome.
 priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
-    let title = current_title(s)
+    let title = if s.queue.len() == 0 { "What do you want to watch?" } else { current_title(s) }
+    let stage_w = v.width() - panel_width(s.layout, panel_shown(s)) - (if s.layout == .Studio { STUDIO_RAIL_W } else { 0.0 })
     let is_audio = if current_track(s) is .Some(t) { parse_media_kind(t.kind) == .Audio } else { false }
     v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: clear } }) { mut v =>
         v.col("stage_mid", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
             if is_audio {
                 mini_spectrum(mut v, s, "stage_viz", 48, 120.0)
-            } else {
+            } else if s.track_open || s.recent.len() < 2 {
+                // The start screen shows pictures of files in its place.
                 put_text(mut v, "stage_glyph", ICON_FILM, 0x3a3a3eu32, 44.0, ICON_FACE)
             }
             let shown = fit_text(mut v, title, 18.0, ui.FACE_MEDIUM, 420.0)
             put_text(mut v, "stage_title", shown, INK, 18.0, ui.FACE_MEDIUM)
             let note = fit_text(mut v, s.status_message, 12.0, ui.FACE_REGULAR, 480.0)
             put_text(mut v, "stage_note", note, INK_MUTED, 12.0)
+            if !s.track_open { start_choices(mut v, s, stage_w) }
         }
         if visible_subtitle(s) is .Some(cue) {
             put_text(mut v, "sub_text", cue, 0xffffffu32, 17.0, ui.FACE_MEDIUM)
@@ -46,7 +100,7 @@ priv fn render_stage(mut v: ui.View<Msg>, s: PlayerState, clear: f32) {
 
 /// Side panel with its own tab strip, used by the themes that have no icon rail.
 priv fn side_panel(mut v: ui.View<Msg>, s: PlayerState, top: f32) {
-    let side = v.style(ui.Style { bg: .Some(rgb(0x080809u32)), pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 14.0 } })
+    let side = v.style(ui.Style { bg: .Some(rgb(SURFACE)), pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 14.0 } })
     line_v(mut v, "panel_edge")
     v.col("panel", ui.Box { style: side, w: .Fixed { pt: PANEL_W - 1.0 }, h: .Fill, gap: 10.0 }) { mut v =>
         panel_tabs(mut v, s)

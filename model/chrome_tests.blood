@@ -47,3 +47,23 @@ test "crimson minimal reveals window buttons only on hover" {
     let hover = chrome_layout(ChromeInput { layout: .Minimal, caption_hover: true, w: 1280.0, h: 760.0 })
     assert hover.holes.len() == idle.holes.len() + 5
 }
+
+test "the seek bar shows the time under the pointer" {
+    let layouts: Vec<UiLayout> = [.Obsidian, .Studio, .Minimal]
+    for l in layouts {
+        for fullscreen in [false, true] {
+            let input = ChromeInput { layout: l, fullscreen, w: 1280.0, h: 760.0 }
+            let line = seek_line(input)
+            let middle = line.x + line.w * 0.5
+            let ratio = seek_ratio_at(line, middle, line.y) ?? 0.0
+            assert ratio > 0.49 && ratio < 0.51
+            assert seek_ratio_at(line, middle, line.y + 30.0) is .None
+            input.seek_x = .Some(middle)
+            let c = chrome_layout(input)
+            let at = c.holes.len() - 5
+            assert c.holes[at] < middle && c.holes[at] + c.holes[at + 2] > middle
+            assert c.holes[at + 1] + c.holes[at + 3] < line.top
+            assert 760.0 - c.bottom - c.subtitle_lift <= c.holes[at + 1]
+        }
+    }
+}

@@ -29,11 +29,19 @@ For Android 7 and later. It plays video and music from your phone, shows embedde
 1. On your phone, open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-android.apk`.
 2. Open it and allow your browser to install apps when Android asks.
 
+| Gesture on the picture | Effect |
+| --- | --- |
+| **Tap** | Show or hide the controls |
+| **Double-tap** | Play / Pause |
+| **Swipe left or right**, also after holding | Seek back or forward |
+
+Subtitles in a file show by themselves, in the language you chose last or else the phone's language.
+
 Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
 ## Play something
 
-Open a file from inside Pulse, or right-click it in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
+Use **Open file** or **Open folder** on the start screen, click one of your recent files there, or drop files, folders, or subtitles on the window. You can also right-click a file in File Explorer and choose **Open with → Pulse** (you may need **Choose another app** the first time).
 
 Pulse opens these file types; what plays also depends on the codecs installed in Windows:
 
@@ -46,7 +54,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Native Pure Black UI** — Built with Blood's GPU `ui` + `ui.kit` stack (Direct3D 12 / DirectWrite), hairline dark borders, rounded control deck, and zero background console window (`/SUBSYSTEM:WINDOWS`).
 - **Themes & Accent Colors** — Three frameless themes and eight accents (Crimson, Scarlet, Blood, Rose, Amber, Ice, Emerald, Violet), switched live from **Settings** and saved between sessions:
   - **Obsidian Cinema** — edge-to-edge video under a slim title bar, with a floating transport bar
-  - **Studio Deck** — icon rail, docked transport with level bars, and queue cards with file thumbnails
+  - **Studio Deck** — icon rail, dark gray panels, and large controls docked under the video
   - **Crimson Minimal** — full-bleed video inside a hairline rim, with a corner badge and one compact capsule; window buttons appear when the pointer nears the top edge
 - **Hardware-Accelerated Playback** — Windows **Media Foundation + EVR** backend isolated behind Blood's `MediaEngine` service boundary, preserving native picture & pixel aspect ratio with pure-black letterboxing.
 - **Pure-Blood `smear` Media Libraries** — Integrates vendored pure-Blood packages from [alecharmon/smear](https://github.com/alecharmon/smear) (`mp4`, `subs`, `mkv`, `loud`, `ac3`, `hevc`):
@@ -59,7 +67,7 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Equalizer** — Raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the font, size, and position. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step) tabs, with resume positions saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Equalizer**, **Color**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls
@@ -70,6 +78,9 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | **Left-click** | Play / Pause |
 | **Double left-click** | Toggle Fullscreen |
 | **Right-click** | Open / Toggle Settings |
+| **Wheel** | Volume ±5% |
+| **Point at the seek bar** | Show the time there |
+| **Drop files, a folder, or subtitles** | Play or load them |
 | **Top / Bottom edge hover** | Reveal fullscreen controls |
 
 ### Keyboard & Global Media Keys
@@ -77,12 +88,12 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 | --- | --- |
 | `Space` / Media Play-Pause | Play / Pause |
 | `F` / `Esc` | Toggle / Exit Fullscreen |
-| `Left` / `Right` | Seek ±5 seconds |
-| `Up` / `Down` | Volume ±5% |
+| `Left` / `Right` | Seek ±5 seconds; hold to go on |
+| `Up` / `Down` | Volume ±5%; hold to go on |
 | `M` | Mute |
 | `S` | Toggle Subtitles |
 | `,` / `.` | Frame step back / forward |
-| `[` / `]` | Cycle playback speed (`0.25x–4x`) |
+| `[` / `]` | Slower / Faster (`0.25x–4x`) |
 
 ## Build from source
 

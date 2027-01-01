@@ -50,19 +50,17 @@ pub fn icon_button(mut v: ui.View<Msg>, key: str, glyph: str, label: str, size: 
     v.describe_label(label)
 }
 
-/// Outlined text button that fills with the accent while `on`.
+/// Gray text button that fills with the accent while `on`.
 pub fn chip_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, accent: AccentColor, width: f32, move msg: Msg) {
     let st = v.style(ui.Style {
         font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
         color: .Some(rgb(if on { accent_ink_hex(accent) } else { INK_SOFT }))
-        bg: .Some(if on { rgb(accent_hex(accent)) } else { rgb(0x121214u32) })
-        hover_bg: .Some(if on { rgb(accent_hex(accent), 0.85) } else { rgb(0x232326u32) })
-        border_w: if on { 0.0 } else { 1.0 }
-        border: .Some(rgb(0x2a2a2eu32))
-        radius: 7.0
-        pad: one_line_pad(28.0, 12.0)
+        bg: .Some(if on { rgb(accent_hex(accent)) } else { rgb(CONTROL) })
+        hover_bg: .Some(if on { rgb(accent_hex(accent), 0.85) } else { rgb(CONTROL_HOVER) })
+        radius: 8.0
+        pad: one_line_pad(32.0, 12.0)
     })
-    v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+    v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 32.0 }, st, move msg)
 }
 
 /// Small accent bars; they move only while something is playing.
