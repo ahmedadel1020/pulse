@@ -59,6 +59,9 @@ const AC3_PACKET_FRAMES: i32 = 1536
 /// How far sound may run ahead of the video, or behind it, before it waits or skips.
 const EARLY_MS: u64 = 30
 const LATE_MS: u64 = 60
+/// The same for the first sound, which the rest follows. Together less than one packet, so that one fits.
+const START_EARLY_MS: u64 = 10
+const START_LATE_MS: u64 = 16
 /// Sound this far ahead means that the video is somewhere else.
 const LOST_MS: u64 = 3000
 pub const MAX_FAILURES: u64 = 50
@@ -147,8 +150,8 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
             sess.gap_ms = .Some(time)
             return false
         }
-        if time > heard + EARLY_MS { return false }
-        if heard > time + LATE_MS {
+        if time > heard + (if sess.wasapi_ready { EARLY_MS } else { START_EARLY_MS }) { return false }
+        if heard > time + (if sess.wasapi_ready { LATE_MS } else { START_LATE_MS }) {
             sess.next_packet += 1
             return true
         }
