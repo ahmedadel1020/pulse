@@ -15,7 +15,7 @@ private const val REACH = 60_000L
 private const val STEP = 100L
 private const val MOST_LINES = 4000
 /** Films are also sold at 25 instead of 23.976 pictures a second. In millionths. */
-private val RATES = longArrayOf(1_000_000, 1_042_709, 959_040)
+val FIT_RATES = longArrayOf(1_000_000, 1_042_709, 959_040)
 
 /** [percent] of the lines start together with one of the film. Times are in milliseconds. */
 data class LineFit(val percent: Int = 0, val shift: Long = 0, val rate: Long = 1_000_000) {
@@ -26,7 +26,7 @@ data class LineFit(val percent: Int = 0, val shift: Long = 0, val rate: Long = 1
 fun fitLines(film: List<Long>, lines: List<Long>): LineFit {
     var best = LineFit()
     if (film.size !in MIN_FILM_LINES..MOST_LINES * 4 || lines.size < 2) return best
-    for (rate in RATES) {
+    for (rate in FIT_RATES) {
         val found = fitAtRate(film, lines, rate)
         // Another rate has to be clearly better, as it can fit by chance a little more often.
         if (found.percent > best.percent + if (rate == 1_000_000L) 0 else 5) best = found
