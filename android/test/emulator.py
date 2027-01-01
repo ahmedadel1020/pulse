@@ -934,6 +934,7 @@ def next_episode():
     time.sleep(10)
     check(f"the next episode plays by itself ({session()})", session() == "PLAYING" and f'text="{second}"' in pause())
     at = play_the_end()
+    time.sleep(1)  # As above, until it runs.
     shell("input keyevent KEYCODE_HOME")
     time.sleep(55 - at)
     check(f"in the small window, too ({session()})", pinned() and session() == "PLAYING")
