@@ -909,9 +909,9 @@ void kw_a4k_stop(void) {
     }
     if (g.hwnd) DestroyWindow(g.hwnd);
     g.hwnd = NULL;
-    g.hwnd = NULL;
     finish_preparing();
-
+    // Otherwise the next video would be read with the size of this one, and stay black.
+    RELEASE(g.decoder);
     RELEASE(g.source_type);
     g.known_size = 0;
     g.frame_is_new = 0;
