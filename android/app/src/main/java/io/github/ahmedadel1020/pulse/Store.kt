@@ -3,6 +3,11 @@ package io.github.ahmedadel1020.pulse
 import android.content.Context
 import org.json.JSONObject
 
+enum class PictureSize(val label: String) { FIT("Fit"), FILL("Fill"), STRETCH("Stretch") }
+
+/** What happens to a playing file when the user goes to another app. */
+enum class WhenLeaving(val label: String) { SMALL("Small player"), SOUND("Sound only"), PAUSE("Pause") }
+
 /** Settings, the file opened last, and where each file was left. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("pulse", Context.MODE_PRIVATE)
@@ -34,6 +39,20 @@ class Store(context: Context) {
     var boost: Int
         get() = prefs.getInt("boost", 100)
         set(v) = prefs.edit().putInt("boost", v).apply()
+    /** An entry of SUBTITLE_COLORS. */
+    var subtitleColor: Int
+        get() = prefs.getInt("subtitle_color", 0)
+        set(v) = prefs.edit().putInt("subtitle_color", v).apply()
+    /** Percent of black behind the text. */
+    var subtitleBackground: Int
+        get() = prefs.getInt("subtitle_background", 0)
+        set(v) = prefs.edit().putInt("subtitle_background", v).apply()
+    var pictureSize: PictureSize
+        get() = PictureSize.entries.getOrElse(prefs.getInt("picture_size", 0)) { PictureSize.FIT }
+        set(v) = prefs.edit().putInt("picture_size", v.ordinal).apply()
+    var whenLeaving: WhenLeaving
+        get() = WhenLeaving.entries.getOrElse(prefs.getInt("when_leaving", 0)) { WhenLeaving.SMALL }
+        set(v) = prefs.edit().putInt("when_leaving", v.ordinal).apply()
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()

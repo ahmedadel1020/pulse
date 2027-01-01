@@ -307,6 +307,141 @@ shot("11-loaded")
 print(shell("logcat -d -s PulseCue", check=False))
 expect(f"the loaded file shows ({[l for l in lines_shown() if l][-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
 
+# Picture sizes, saved pictures, and subtitle colors. From here on, everything is tried before the test fails.
+failed = []
+
+
+def check(what, ok):
+    print(("ok: " if ok else "FAILED: ") + what, flush=True)
+    if not ok:
+        failed.append(what)
+        shot(f"failed-{len(failed)}")
+
+
+def pixels():
+    """Width of the screen, and its pixels as red, green, blue, and alpha."""
+    raw = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True).stdout
+    w, h = int.from_bytes(raw[:4], "little"), int.from_bytes(raw[4:8], "little")
+    return w, raw[-w * h * 4:]
+
+
+def is_black(x, y):
+    w, raw = pixels()
+    return max(raw[(y * w + x) * 4:][:3]) < 12
+
+
+def session():
+    """Whether Android thinks that Pulse plays, such as PLAYING or PAUSED."""
+    found = re.search(re.escape(PKG) + r"/.*?state=PlaybackState \{state=(\w+)", shell("dumpsys media_session"), re.S)
+    return found and found.group(1)
+
+
+def pinned():
+    return [l for l in shell("dumpsys activity activities").splitlines() if "pinned" in l and "Task{" in l and PKG in l]
+
+
+pause()
+shell("input swipe 1000 900 100 900 800")  # Back to the start.
+time.sleep(1)
+check("the whole picture shows at first", is_black(90, 600))
+tap("Settings")
+time.sleep(1)
+shot("12-settings")
+xml = screen()
+shell("input tap " + find("Fill", xml))
+time.sleep(1)
+check("Fill leaves no black bars", not is_black(90, 600))
+shot("12-fill")
+shell("input tap " + find("Save this picture", xml))
+time.sleep(4)
+saved = shell("content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height")
+check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/" in saved and "width=640, height=360" in saved)
+adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
+tap("Settings")
+time.sleep(1)
+shell("input tap " + find("Fit", screen()))
+time.sleep(1)
+check("Fit brings the bars back", is_black(90, 600))
+time.sleep(6)
+
+tap("Subtitles")
+time.sleep(1)
+xml = screen()
+shell("input tap " + find("Yellow text", xml) + "; input tap " + find("Background", xml))
+time.sleep(1)
+shot("13-subtitle-colors")
+check("the background changes", re.search(r"Background: [3-7]\d%", screen()))
+time.sleep(6)
+shell("input tap 540 900; input tap 540 900")
+yellow = 0
+for _ in range(4):
+    time.sleep(1)
+    yellow = max(yellow, pixels()[1].count(bytes([0xFF, 0xE1, 0x4D])))
+shot("13-yellow")
+check(f"subtitles are yellow ({yellow} pixels)", yellow > 200)
+
+# Leaving while it plays: the small window by default.
+shell("input keyevent KEYCODE_HOME")
+time.sleep(3)
+shot("14-small")
+check(f"leaving shows the small window ({session()})", pinned() and session() == "PLAYING")
+shell(f"am start -W -n {PKG}/.MainActivity")
+time.sleep(2)
+check("it grows back", not pinned() and session() == "PLAYING")
+pause()
+shot("14-back")
+
+tap("Settings")
+time.sleep(1)
+shell("input tap " + find("Sound only", screen()))
+time.sleep(7)
+shell("input swipe 1000 900 100 900 800")
+time.sleep(1)
+was = seconds()
+tap("Play")
+time.sleep(1)
+shell("input keyevent KEYCODE_HOME")
+time.sleep(6)
+shot("15-sound-only")
+check(f"only the sound goes on ({session()})", session() == "PLAYING" and not pinned())
+check("Android lets it go on", "isForeground=true" in shell(f"dumpsys activity services {PKG}"))
+shell("cmd statusbar expand-notifications; sleep 2")
+shot("15-notification")
+shell("cmd statusbar collapse; cmd media_session dispatch pause")
+time.sleep(1)
+check(f"headset buttons pause it ({session()})", session() == "PAUSED")
+shell(f"am start -W -n {PKG}/.MainActivity")
+time.sleep(3)
+shot("15-back")
+check(f"it went on meanwhile ({was} to {seconds()})", seconds() >= was + 5)
+check("the picture is back", not is_black(150, 1200))
+
+# Closing the small window ends the sound.
+tap("Settings")
+time.sleep(1)
+shell("input tap " + find("Small player", screen()))
+time.sleep(7)
+shell("input swipe 1000 900 100 900 800")
+time.sleep(1)
+tap("Play")
+time.sleep(1)
+shell("input keyevent KEYCODE_HOME")
+time.sleep(3)
+lines = pinned()
+print(lines)
+place = re.search(r"(?:mBounds|bounds)=(?:Rect\()?\[?(\d+), ?(\d+)(?:\]\[| - )(\d+), ?(\d+)", "\n".join(lines) + shell("dumpsys activity activities | grep -A12 pinned"))
+if place:
+    left, top, right, bottom = map(int, place.groups())
+    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
+    shot("16-menu")
+    shell(f"input tap {right - 50} {top + 50}")
+    time.sleep(3)
+shot("16-closed")
+check(f"closing the small window pauses ({place and place.groups()}, {session()})", place and not pinned() and session() != "PLAYING")
+if failed:
+    print(shell("logcat -d -t 400", check=False))
+    raise SystemExit("FAILED: " + "; ".join(failed))
+
 if signed:
     adb("uninstall", PKG)  # The test versions are signed with another key.
     adb("install", signed[0])
