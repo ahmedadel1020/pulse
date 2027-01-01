@@ -1296,11 +1296,9 @@ class MainActivity : Activity() {
         notes.removeAllViews()
         fillTabs(page == null)
         searchRow.visibility = if (found.isNullOrEmpty() || page != null) View.GONE else View.VISIBLE
-        if (page != null) {
-            lastCard.visibility = View.GONE
-            return fillShow(page, positions)
-        }
+        if (page != null) return fillShow(page, positions)
         val asShows = showsTab && shows.isNotEmpty()
+        search.hint = if (asShows) "Search your shows" else "Search your videos"
         val cards = if (asShows) {
             posters.want(shows)
             shows.filter { nameFits(it.title, typed) }.map(::showCard)
@@ -1405,7 +1403,7 @@ class MainActivity : Activity() {
         }
         adapter.picture(key, picture) { poster.setImageBitmap(it) }
         notes.addView(row().apply {
-            addView(icon(R.drawable.prev, "All shows") { closeShow() })
+            addView(icon(R.drawable.back, "All shows") { closeShow() })
             addView(poster, LinearLayout.LayoutParams(dp(72), dp(108)).apply { marginStart = dp(4); marginEnd = dp(14) })
             addView(column().apply {
                 addView(text(show.title, 18f, INK).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
@@ -1435,7 +1433,7 @@ class MainActivity : Activity() {
     /** The file that is open behind the main screen, which is the one from the last time after a start. */
     private fun showLast() {
         val item = player.currentMediaItem
-        lastCard.visibility = if (item == null) View.GONE else View.VISIBLE
+        lastCard.visibility = if (item == null || page() != null) View.GONE else View.VISIBLE
         if (item == null) return
         val name = item.mediaMetadata.title.toString()
         val label = if (runs()) "Playing" else if (player.currentPosition > 0) "Continue" else "Play again"

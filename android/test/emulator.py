@@ -1046,6 +1046,7 @@ def show_pages():
     shot("28-show")
     places = [xml.find(f'text="{e}"') for e in ("S1 E1", "S1 E2", "S2 E1")]
     check(f"a show lists its episodes in order ({places})", -1 < places[0] < places[1] < places[2] and 'text="Play S1 E1"' in xml)
+    check("the page has only the show", 'content-desc="Continue ' not in xml and "Search your" not in xml)
     at = find("S1 E1", xml)
     shell(f"input swipe {at} {at} 900")
     time.sleep(1.5)
