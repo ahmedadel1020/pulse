@@ -998,7 +998,24 @@ def skip_intro():
     check("the next episode has it, too", offered())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, online_subtitles):
+def seek_scene():
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    x, y = map(int, find("Position").split())
+    shell("logcat -c")
+    shell(f"input motionevent DOWN {x - 300} {y}; input motionevent MOVE {x - 100} {y}; input motionevent MOVE {x} {y}; sleep 2; input motionevent MOVE {x + 200} {y}; sleep 2")
+    shot("27-scene")
+    made = [int(line.split()[1]) / 1000 for line in logged("PulseScene")]
+    xml = screen()
+    shell(f"input motionevent UP {x + 200} {y}")
+    time.sleep(1)
+    at = seconds()
+    check(f"dragging the bar shows the scene there ({made}, then {at})", 'content-desc="Scene"' in xml and made and abs(made[-1] - at) <= 2)
+    check("it goes when the finger lifts", 'content-desc="Scene"' not in screen())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:

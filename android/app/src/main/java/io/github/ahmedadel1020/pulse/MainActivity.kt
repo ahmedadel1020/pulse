@@ -113,6 +113,8 @@ private const val ASK_VIDEOS = 4
 private const val HIDE_AFTER_MS = 3500L
 /** Long enough to reach for the phone. */
 private const val NEXT_WAIT_MS = 8000L
+/** Of the picture over the seek bar. */
+private const val SCENE_WIDTH = 200
 private const val CLOSE_PANEL_AFTER_MS = 5000L
 
 @OptIn(UnstableApi::class)
@@ -157,6 +159,11 @@ class MainActivity : Activity() {
     private var sleepChoice = 0
     private var sleepAt = 0L
     private lateinit var seek: SeekBar
+    /** The scene and the time where the finger is on the seek bar. */
+    private lateinit var scene: LinearLayout
+    private lateinit var scenePicture: ImageView
+    private lateinit var sceneTime: TextView
+    private val scenes by lazy { SeekPictures(this) { if (scene.visibility == View.VISIBLE) scenePicture.setImageBitmap(it) } }
     private lateinit var clock: TextView
     private lateinit var playButton: ImageButton
     private lateinit var notice: TextView
@@ -325,6 +332,7 @@ class MainActivity : Activity() {
         PulseService.stop(this)
         contentResolver.unregisterContentObserver(newVideos)
         adapter.close()
+        scenes.close()
         player.release()
         super.onDestroy()
     }
@@ -1004,11 +1012,15 @@ class MainActivity : Activity() {
             contentDescription = "Position"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, byUser: Boolean) {
-                    if (byUser) clock.text = times(player.duration.coerceAtLeast(0) * value / 1000)
+                    if (!byUser) return
+                    val at = player.duration.coerceAtLeast(0) * value / 1000
+                    clock.text = times(at)
+                    showScene(at)
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) { dragging = true; ui.removeCallbacks(hide) }
                 override fun onStopTrackingTouch(bar: SeekBar) {
                     dragging = false
+                    scene.visibility = View.GONE
                     player.seekTo(player.duration.coerceAtLeast(0) * bar.progress / 1000)
                     showControls(true)
                 }
@@ -1039,6 +1051,17 @@ class MainActivity : Activity() {
         }
         controls.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        scenePicture = ImageView(this).apply { setBackgroundColor(Color.BLACK); contentDescription = "Scene" }
+        sceneTime = text("", 13f, INK).apply { gravity = Gravity.CENTER }
+        scene = column().apply {
+            background = round(0xF01C1C1F.toInt(), 8)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(scenePicture, LinearLayout.LayoutParams(MATCH_PARENT, dp(108)))
+            addView(sceneTime, LinearLayout.LayoutParams(MATCH_PARENT, dp(24)))
+            visibility = View.GONE
+        }
+        root.addView(scene, FrameLayout.LayoutParams(dp(SCENE_WIDTH), WRAP_CONTENT, Gravity.BOTTOM or Gravity.LEFT))
 
         notice = text("", 14f, INK).apply {
             background = round(0xE6141416.toInt(), 10)
@@ -1391,6 +1414,25 @@ class MainActivity : Activity() {
     private var swipeTo = 0L
     private var swipeX = 0f
     private var swipeSeekAt = 0L
+
+    /** Web links have no pictures, as each would load a part of the film. */
+    private fun showScene(at: Long) {
+        val uri = uri(player.currentMediaItem)
+        if (player.duration <= 0 || isLink(uri.toString()) || player.videoSize.width == 0) return
+        if (scene.visibility != View.VISIBLE) {
+            scenePicture.setImageDrawable(null)
+            scene.visibility = View.VISIBLE
+        }
+        sceneTime.text = time(at)
+        val bar = IntArray(2).also { seek.getLocationInWindow(it) }
+        val over = IntArray(2).also { root.getLocationInWindow(it) }
+        val x = bar[0] - over[0] + seek.paddingLeft + (seek.width - seek.paddingLeft - seek.paddingRight) * (at.toFloat() / player.duration)
+        scene.layoutParams = (scene.layoutParams as FrameLayout.LayoutParams).apply {
+            leftMargin = (x - dp(SCENE_WIDTH) / 2f).toInt().coerceIn(dp(4), maxOf(dp(4), root.width - dp(SCENE_WIDTH) - dp(4)))
+            bottomMargin = root.height - (bar[1] - over[1]) + dp(6)
+        }
+        scenes.want(uri, at)
+    }
 
     private fun startSwipe(x: Float) {
         swipe = Swipe.SEEK
