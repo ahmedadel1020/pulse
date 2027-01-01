@@ -28,8 +28,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
 
-/** A video that Android knows of. [id] is as in MainActivity.id, so that it continues where it was left. */
-class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String)
+/** A video that Android knows of. [id] is as in MainActivity.id, so that it continues where it was left. [path] is that of its folder. */
+class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String, val path: String) {
+    /** The names of the folders that hold it, the nearest first. */
+    val folders get() = path.split('/').filter { it.isNotEmpty() }.reversed()
+}
 
 /** SOME are the videos that the user picked when Android asked. */
 enum class Access { NONE, SOME, ALL }
@@ -51,17 +54,29 @@ object Library {
     fun read(context: Context): List<PhoneVideo> {
         val all = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val columns = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE,
-            MediaStore.Video.Media.DURATION, MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            MediaStore.Video.Media.DURATION, MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            if (Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Video.Media.DATA)
         val found = ArrayList<PhoneVideo>()
         context.contentResolver.query(all, columns, null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use {
             while (it.moveToNext()) {
                 val uri = ContentUris.withAppendedId(all, it.getLong(0))
                 val name = it.getString(1) ?: continue
                 val size = it.getLong(2)
-                found += PhoneVideo(uri, it.getLong(0), if (size > 0) "$name|$size" else uri.toString(), name, it.getLong(3), it.getString(4).orEmpty())
+                found += PhoneVideo(uri, it.getLong(0), if (size > 0) "$name|$size" else uri.toString(), name, it.getLong(3), it.getString(4).orEmpty(),
+                    it.getString(5).orEmpty().substringBeforeLast('/', ""))
             }
         }
         return found
+    }
+
+    /** The episode after the video with this [id], from the same folder. Takes a moment, too. */
+    fun next(context: Context, id: String): PhoneVideo? {
+        if (access(context) == Access.NONE) return null
+        val all = read(context)
+        val now = all.firstOrNull { it.id == id } ?: return null
+        val near = all.filter { it.path == now.path }
+        val name = nextEpisode(now.name, near.map { it.name }, now.folders) ?: return null
+        return near.first { it.name == name }
     }
 
     fun picture(context: Context, video: PhoneVideo): Bitmap? = try {

@@ -60,6 +60,11 @@ class Store(context: Context) {
     var boost: Int
         get() = prefs.getInt("boost", 100)
         set(v) = prefs.edit().putInt("boost", v).apply()
+    /** Decibels for each of EQ_BANDS. */
+    var equalizer: List<Float>
+        get() = prefs.getString("equalizer", "")!!.split(',').mapNotNull { it.toFloatOrNull()?.coerceIn(-EQ_MOST.toFloat(), EQ_MOST.toFloat()) }
+            .takeIf { it.size == EQ_BANDS.size } ?: EQ_PRESETS[0].second
+        set(v) = prefs.edit().putString("equalizer", v.joinToString(",")).apply()
     /** An entry of SUBTITLE_COLORS. */
     var subtitleColor: Int
         get() = prefs.getInt("subtitle_color", 0)
@@ -93,6 +98,10 @@ class Store(context: Context) {
     var whenLeaving: WhenLeaving
         get() = WhenLeaving.entries.getOrElse(prefs.getInt("when_leaving", 0)) { WhenLeaving.SMALL }
         set(v) = prefs.edit().putInt("when_leaving", v.ordinal).apply()
+    /** Go on with the next episode in the folder when the queue ends. */
+    var autoNext: Boolean
+        get() = prefs.getBoolean("auto_next", true)
+        set(v) = prefs.edit().putBoolean("auto_next", v).apply()
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()

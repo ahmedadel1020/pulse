@@ -24,7 +24,7 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles with delay, colors, background, font, size, and position, and continues where you stopped. It closes by itself after the last video in the queue. It also plays web links, including `.m3u8` streams. Anime4K, the equalizer, and the color sliders are only on Windows.
+For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
@@ -40,11 +40,11 @@ When you go to another app while a video plays, it goes on in a small window. **
 | **Swipe up or down** on the left half | Screen brightness |
 | **Swipe up or down** on the right half | Volume |
 
-The main screen lists the videos on your phone, the newest first, with a line that shows how far you watched each. Android asks once whether Pulse may see them. **Back** returns from a video to this list.
+The main screen lists the videos on your phone, the newest first, with a line that shows how far you watched each. Android asks once whether Pulse may see them. **Back** returns from a video to this list. Type a few words of the name or folder in the search field to find a video.
 
 The list button has the queue, where you add files and web links, repeat a part of a video, and save the queue as a playlist. Playlists keep the files that you opened in Pulse itself; Android does not let Pulse open files again that came from another app.
 
-The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, and the audio delay.
+The lock button ignores all touches, until you touch the screen and then **Unlock**. The note button has the audio tracks, a volume boost of up to 200%, the equalizer with its presets, and the audio delay.
 
 Subtitles in a file show by themselves, in your languages for online subtitles, the one you chose last, or else the phone's language. Pulse finds others on the internet; see [Online subtitles](#online-subtitles).
 
@@ -61,6 +61,12 @@ Pulse opens these file types; what plays also depends on the codecs installed in
 - **Video:** `.mp4` `.mkv` `.avi` `.wmv` `.mov` `.webm`
 - **Audio:** `.mp3` `.flac` `.wav` `.m4a` `.aac` `.wma` `.ogg` `.opus`
 - **Subtitles:** `.srt`, `.vtt`, `.ass`, and `.ssa` files, plus text subtitles embedded in MKV/WebM and MP4. Picture-based subtitles (PGS, VobSub) are not supported.
+
+### Next episode and sleep timer
+
+When a file such as `Silo.S01E03.mkv` ends and nothing else is in the queue, Pulse plays `Silo.S01E04.mkv` from the same folder. A card shows it for 8 seconds first, with **Cancel** and **Play now**. The **Next** button goes there at once. Turn this off with **Settings → Play the next episode**.
+
+**Settings → Sleep timer** pauses after 15, 30, or 60 minutes, or stops when the file ends. Both work on Windows and Android. On Android, Pulse finds the next episode only when it may see your videos.
 
 ## Online subtitles
 

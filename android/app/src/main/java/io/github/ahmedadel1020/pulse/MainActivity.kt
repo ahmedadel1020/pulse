@@ -32,8 +32,10 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Log
 import android.util.Rational
 import android.view.GestureDetector
@@ -49,6 +51,8 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.AbsListView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridView
@@ -105,6 +109,8 @@ private const val PICK_SUBTITLE = 2
 private const val PICK_MORE = 3
 private const val ASK_VIDEOS = 4
 private const val HIDE_AFTER_MS = 3500L
+/** Long enough to reach for the phone. */
+private const val NEXT_WAIT_MS = 8000L
 private const val CLOSE_PANEL_AFTER_MS = 5000L
 
 @OptIn(UnstableApi::class)
@@ -128,6 +134,17 @@ class MainActivity : Activity() {
     private lateinit var notes: LinearLayout
     private lateinit var grid: GridView
     private lateinit var adapter: VideoAdapter
+    private lateinit var search: EditText
+    private lateinit var searchRow: LinearLayout
+    /** Says which episode starts soon. */
+    private lateinit var nextCard: LinearLayout
+    private lateinit var nextWhen: TextView
+    private lateinit var nextName: TextView
+    private var nextUp: PhoneVideo? = null
+    private var nextAt = 0L
+    /** The sleep timer: 0 is off, 1 stops at the end of the file, and the rest are minutes until [sleepAt]. */
+    private var sleepChoice = 0
+    private var sleepAt = 0L
     private lateinit var seek: SeekBar
     private lateinit var clock: TextView
     private lateinit var playButton: ImageButton
@@ -187,6 +204,17 @@ class MainActivity : Activity() {
     private val hide = Runnable { if (runs() && shownPanel == null) showControls(false) }
     private val closePanel = Runnable { showPanel(null) }
     private val hideUnlock = Runnable { unlock.visibility = View.GONE }
+    /** Counts down to the next episode. Anything else that plays meanwhile calls it off. */
+    private val countDown = object : Runnable {
+        override fun run() {
+            val next = nextUp ?: return
+            val left = nextAt - SystemClock.elapsedRealtime()
+            if (player.playbackState != Player.STATE_ENDED || atHome) return forgetNext()
+            if (left <= 0) return playNext(next)
+            nextWhen.text = "Next episode in ${(left + 999) / 1000} s"
+            ui.postDelayed(this, 200)
+        }
+    }
     private val hideNotice = Runnable { notice.visibility = View.GONE }
     private val readAgain = Runnable { if (atHome) readVideos() }
     /** Hears of new and deleted videos. Copying one file causes several calls. */
@@ -204,6 +232,7 @@ class MainActivity : Activity() {
             if (to != null && !dragging && player.isPlaying && player.currentPosition > to) loopFrom?.let(::loopBack)
             if (++ticks % 10 == 0) savePosition()
             searchByItself()
+            watchSleep()
             ui.postDelayed(this, 500)
         }
     }
@@ -227,6 +256,7 @@ class MainActivity : Activity() {
         player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.addListener(events)
         renderers.sound.boost = store.boost / 100f
+        renderers.sound.equalizer.bands = store.equalizer
         preferAudioLanguage()
         buildScreen()
         styleSubtitles()
@@ -266,6 +296,7 @@ class MainActivity : Activity() {
         super.onStop()
         Updater.front = null
         ui.removeCallbacksAndMessages(null)
+        forgetNext()
         if (goesOnWithoutPicture()) {
             showVideo(false)
             ui.post(tick)
@@ -310,10 +341,66 @@ class MainActivity : Activity() {
         WhenLeaving.PAUSE -> false
     }
 
+    /** The last file has played to its end. */
+    private fun goOnAtEnd() {
+        val item = player.currentMediaItem
+        if (!store.autoNext || item == null || !player.playWhenReady || away || atHome || dragging || swipe != Swipe.NONE) return closeAtEnd()
+        findNext(item) { next ->
+            if (player.playbackState != Player.STATE_ENDED) return@findNext
+            if (next == null) return@findNext closeAtEnd()
+            // Where a card cannot be seen or used, there is nothing to wait for.
+            if (!inFront || small || locked) return@findNext playNext(next)
+            nextUp = next
+            nextAt = SystemClock.elapsedRealtime() + NEXT_WAIT_MS
+            nextName.text = next.name
+            nextCard.visibility = View.VISIBLE
+            countDown.run()
+        }
+    }
+
+    /** Looks for the episode after [item], which is still the open file when [then] is called. */
+    private fun findNext(item: MediaItem, then: (PhoneVideo?) -> Unit) {
+        thread {
+            val next = try { Library.next(applicationContext, item.mediaId) } catch (e: Exception) { Log.w("PulseNext", e); null }
+            ui.post { if (!isDestroyed && player.currentMediaItem == item) then(next) }
+        }
+    }
+
+    /** Puts it at the end of the queue and plays it. */
+    private fun playNext(next: PhoneVideo) {
+        forgetNext()
+        savePosition()
+        player.addMediaItem(item(next.uri, next.id, next.name))
+        player.seekToDefaultPosition(player.mediaItemCount - 1)
+        resumePlaying()
+    }
+
+    private fun forgetNext() {
+        nextUp = null
+        nextCard.visibility = View.GONE
+    }
+
+    private fun sleepAfter(choice: Int) {
+        sleepChoice = choice
+        sleepAt = if (choice > 1) SystemClock.elapsedRealtime() + choice * 60_000L else 0
+        // Otherwise the next file in the queue would start.
+        player.pauseAtEndOfMediaItems = choice == 1
+    }
+
+    private fun watchSleep() {
+        if (sleepAt == 0L || SystemClock.elapsedRealtime() < sleepAt) return
+        sleepAfter(0)
+        forgetNext()
+        if (!runs()) return
+        player.pause()
+        savePosition()
+        tell("Paused by the sleep timer")
+    }
+
     /** The last file has played to its end, so Pulse closes, unless the user is doing something in it. */
-    private fun closeAtEnd() {
+    private fun closeAtEnd(asleep: Boolean = false) {
         val jumped = SystemClock.elapsedRealtime() - jumpedAt < 1500
-        if (!player.playWhenReady || away || jumped || dragging || swipe != Swipe.NONE) return
+        if (!player.playWhenReady && !asleep || away || jumped || dragging || swipe != Swipe.NONE) return
         // Without the focus, a question is open.
         if (inFront && (atHome || shownPanel != null || !hasWindowFocus())) return
         finishAndRemoveTask()
@@ -372,7 +459,7 @@ class MainActivity : Activity() {
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
         // Finishing would release the player, and sound may go on.
-        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome && search.text.isNotEmpty()) search.setText("") else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
     }
 
     // Opening files
@@ -646,7 +733,14 @@ class MainActivity : Activity() {
     }
 
     private val events = object : Player.Listener {
-        override fun onPlayWhenReadyChanged(now: Boolean, reason: Int) = showRunning()
+        override fun onPlayWhenReadyChanged(now: Boolean, reason: Int) {
+            showRunning()
+            if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM || sleepChoice != 1) return
+            sleepAfter(0)
+            savePosition()
+            tell("Stopped by the sleep timer")
+            closeAtEnd(asleep = true)
+        }
 
         override fun onPlaybackSuppressionReasonChanged(reason: Int) = showRunning()
 
@@ -677,7 +771,7 @@ class MainActivity : Activity() {
             showRunning()
             val from = loopFrom
             if (state != Player.STATE_ENDED) return
-            if (loopTo != null && from != null) loopBack(from) else closeAtEnd()
+            if (loopTo != null && from != null) loopBack(from) else goOnAtEnd()
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -852,7 +946,11 @@ class MainActivity : Activity() {
                 addView(row().apply {
                     addView(icon(R.drawable.prev, "Previous") { player.seekToPrevious(); afterError(); showControls(true) })
                     addView(playButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8); marginEnd = dp(8) })
-                    addView(icon(R.drawable.next, "Next") { player.seekToNext(); afterError(); showControls(true) })
+                    addView(icon(R.drawable.next, "Next") {
+                        val item = player.currentMediaItem
+                        if (!player.hasNextMediaItem() && item != null) findNext(item) { if (it != null) playNext(it) }
+                        player.seekToNext(); afterError(); showControls(true)
+                    })
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
                 addView(row().apply {
                     addView(icon(R.drawable.lock, "Lock screen") { if (player.currentMediaItem != null) lock(true) })
@@ -876,6 +974,22 @@ class MainActivity : Activity() {
             setPadding(dp(18), 0, dp(20), 0)
             visibility = View.GONE
         }
+        nextWhen = text("", 13f, MUTED)
+        nextName = text("", 15f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        nextCard = column().apply {
+            background = round(0xF51C1C1F.toInt(), 14)
+            setPadding(dp(16), dp(12), dp(16), dp(14))
+            isClickable = true
+            visibility = View.GONE
+            addView(nextWhen)
+            addView(nextName)
+            addView(row().apply {
+                addView(chip("Cancel", false) { forgetNext() }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(8) })
+                addView(chip("Play now", false) { nextUp?.let(::playNext) }.apply { typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            }, line(40, 10))
+        }
+        root.addView(nextCard, FrameLayout.LayoutParams(dp(300), WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+
         root.addView(unlock, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
 
         panelBody = column().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
@@ -907,6 +1021,7 @@ class MainActivity : Activity() {
             homeBody.setPadding(dp(16) + edge[0], dp(8) + edge[1], dp(16) + edge[2], 0)
             grid.setPadding(0, 0, 0, dp(16) + edge[3])
             notice.layoutParams = (notice.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(64) + edge[1] }
+            nextCard.layoutParams = (nextCard.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = dp(128) + edge[3] }
             panelBody.setPadding(dp(18), dp(18) + edge[1], dp(18) + edge[2], dp(18) + edge[3])
             insets
         }
@@ -932,6 +1047,33 @@ class MainActivity : Activity() {
             setOnClickListener { resumePlaying() }
         }
         notes = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val clear = icon(R.drawable.close, "Clear search") { search.setText("") }.apply { visibility = View.GONE }
+        search = EditText(this).apply {
+            hint = "Search your videos"
+            textSize = 15f
+            setTextColor(INK)
+            setHintTextColor(MUTED)
+            background = null
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+            setPadding(dp(14), 0, dp(8), 0)
+            setOnEditorActionListener { _, _, _ -> leaveSearch(); true }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence, at: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence, at: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable) {
+                    clear.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+                    fillHome()
+                }
+            })
+        }
+        searchRow = row().apply {
+            background = round(0xFF18181B.toInt(), 12)
+            visibility = View.GONE
+            addView(search, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            addView(clear)
+        }
         adapter = VideoAdapter(this, ::time)
         grid = GridView(this).apply {
             numColumns = GridView.AUTO_FIT
@@ -942,12 +1084,18 @@ class MainActivity : Activity() {
             clipToPadding = false
             isVerticalScrollBarEnabled = false
             adapter = this@MainActivity.adapter
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: AbsListView, state: Int) { if (state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE) leaveSearch() }
+                override fun onScroll(view: AbsListView, first: Int, shown: Int, all: Int) {}
+            })
             setOnItemClickListener { _, _, i, _ ->
                 val video = this@MainActivity.adapter.getItem(i)
                 open(listOf(item(video.uri, video.id, video.name)), play = true)
             }
         }
         val body = column().apply {
+            // Otherwise the search would be ready for typing from the start.
+            isFocusableInTouchMode = true
             addView(row().apply {
                 addView(text("Pulse", 22f, INK).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
@@ -955,6 +1103,7 @@ class MainActivity : Activity() {
                 addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
             }, line(52, 0))
             addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            addView(searchRow, line(44, 12))
             addView(notes, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
         }
@@ -983,6 +1132,7 @@ class MainActivity : Activity() {
             savePosition()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        if (!show) leaveSearch()
         atHome = show
         home.visibility = if (show) View.VISIBLE else View.GONE
         showControls(true)
@@ -1008,12 +1158,16 @@ class MainActivity : Activity() {
     private fun fillHome() {
         showLast()
         val found = videos
-        adapter.show(found.orEmpty(), store.positions(), accent)
+        val typed = search.text.toString()
+        searchRow.visibility = if (found.isNullOrEmpty()) View.GONE else View.VISIBLE
+        val fitting = found.orEmpty().filter { nameFits("${it.name} ${it.folder}", typed) }
+        adapter.show(fitting, store.positions(), accent)
         notes.removeAllViews()
         fun button(label: String, main: Boolean, act: () -> Unit) =
             notes.addView(chip(label, main, act), LinearLayout.LayoutParams(dp(200), dp(44)).apply { topMargin = dp(10) })
         fun say(words: String) = notes.addView(text(words, 15f, INK).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(72); bottomMargin = dp(8) })
+        if (!found.isNullOrEmpty() && fitting.isEmpty()) say("No video is called “${typed.trim()}”")
         when (Library.access(this)) {
             Access.NONE -> {
                 say("Allow Pulse to show the videos on this phone here")
@@ -1030,6 +1184,13 @@ class MainActivity : Activity() {
                 button("Web link", false) { askLink() }
             }
         }
+    }
+
+    /** Hides the keyboard. */
+    private fun leaveSearch() {
+        if (!search.hasFocus()) return
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+        (search.parent.parent as View).requestFocus()
     }
 
     /** The file that is open behind the main screen, which is the one from the last time after a start. */
@@ -1459,11 +1620,34 @@ class MainActivity : Activity() {
             store.boost = it
             renderers.sound.boost = it / 100f
         }
+        fillEqualizer()
         val delay = renderers.sound.delayMs
         heading("Audio delay: ${if (delay > 0) "+" else ""}$delay ms")
         chips("−250" to { delayAudio(delay - 250) }, "−50" to { delayAudio(delay - 50) }, "0" to { delayAudio(0) }, "+50" to { delayAudio(delay + 50) }, "+250" to { delayAudio(delay + 250) })
         panelBody.addView(text("Use + when you hear words before the lips move", 12f, MUTED), line(24, 6))
     }
+
+    private fun fillEqualizer() {
+        heading("Equalizer")
+        fun use(bands: List<Float>) {
+            store.equalizer = bands
+            renderers.sound.equalizer.bands = bands
+        }
+        for (some in EQ_PRESETS.chunked(3)) {
+            panelBody.addView(row().apply {
+                for ((name, bands) in some) addView(chip(name, store.equalizer == bands) { use(bands); fillPanel() }
+                    .apply { textSize = 13f }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(5) })
+            }, line(38, if (some[0].first == EQ_PRESETS[0].first) 0 else 5))
+        }
+        // In halves of a decibel.
+        EQ_BANDS.forEachIndexed { i, name ->
+            slider(name, -EQ_MOST * 2, EQ_MOST * 2, (store.equalizer[i] * 2).roundToInt(), done = ::fillPanel, show = ::decibels) { v ->
+                use(store.equalizer.mapIndexed { b, now -> if (b == i) v / 2f else now })
+            }
+        }
+    }
+
+    private fun decibels(halves: Int) = "${if (halves > 0) "+" else if (halves < 0) "−" else ""}${abs(halves) / 2}${if (halves % 2 != 0) ".5" else ""} dB"
 
     private fun delayAudio(ms: Long) {
         renderers.sound.delayMs = ms.coerceIn(-5000, 5000)
@@ -1681,6 +1865,19 @@ class MainActivity : Activity() {
             prepareSmall()
             fillPanel()
         }
+        panelBody.addView(chip(if (store.autoNext) "Play the next episode: on" else "Play the next episode: off", false) {
+            store.autoNext = !store.autoNext
+            forgetNext()
+            fillPanel()
+        }, line(40, 12))
+        heading("Sleep timer")
+        val sleeps = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 1 to "At end")
+        oneOf(sleeps.map { it.second }, sleeps.indexOfFirst { it.first == sleepChoice }) { sleepAfter(sleeps[it].first); fillPanel() }
+        panelBody.addView(text(when (sleepChoice) {
+            0 -> "Plays on until you stop it"
+            1 -> "Stops when this file ends"
+            else -> "Pauses in ${((sleepAt - SystemClock.elapsedRealtime()) / 60_000f).roundToInt().coerceAtLeast(1)} min"
+        }, 12f, MUTED), line(24, 6))
         heading("Accent")
         swatches(ACCENTS.mapIndexed { i, color -> "Accent ${i + 1}" to color }, store.accent) { store.accent = it; paintAccent() }
         heading("Updates")
@@ -1791,8 +1988,8 @@ class MainActivity : Activity() {
         for ((label, act) in all) addView(chip(label, false, act), LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
     })
 
-    private fun slider(label: String, from: Int, to: Int, value: Int, unit: String = "", change: (Int) -> Unit) {
-        heading("$label: $value$unit")
+    private fun slider(label: String, from: Int, to: Int, value: Int, unit: String = "", done: () -> Unit = {}, show: (Int) -> String = { "$it$unit" }, change: (Int) -> Unit) {
+        heading("$label: ${show(value)}")
         val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView
         panelBody.addView(SeekBar(this).apply {
             max = to - from
@@ -1802,10 +1999,10 @@ class MainActivity : Activity() {
             thumbTintList = ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, v: Int, byUser: Boolean) {
-                    if (byUser) { caption.text = "$label: ${v + from}$unit"; change(v + from) }
+                    if (byUser) { caption.text = "$label: ${show(v + from)}"; change(v + from) }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) {}
-                override fun onStopTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) = done()
             })
         }, line(36, 0))
     }

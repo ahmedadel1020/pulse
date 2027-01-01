@@ -872,7 +872,97 @@ def main_screen():
     check("then the videos are there", 'text="plain.mkv"' in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, online_subtitles):
+def add_videos(*names):
+    """Puts copies of a video on the phone, in a folder of their own."""
+    global rows
+    shell("mkdir -p /sdcard/Movies/Show")
+    for name in names:
+        adb("push", f"{files}/plain.mkv", f"/sdcard/Movies/Show/{name}")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    time.sleep(2)
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+
+
+def next_episode():
+    first, second = "Test.Show.S01E01.mkv", "Test.Show.S01E02.mkv"
+    add_videos(first, second)
+
+    def play_the_end():
+        shell(open_video(first))
+        time.sleep(4)
+        at = to_the_end()
+        tap("Play")
+        return at
+
+    def card():
+        for _ in range(20):
+            xml = screen()
+            if "Next episode in" in xml:
+                return xml
+        return ""
+
+    play_the_end()
+    xml = card()
+    shot("24-next")
+    check("a card names the next episode", f'text="{second}"' in xml)
+    shell("input tap " + find("Cancel", xml))
+    time.sleep(10)
+    xml = screen()
+    check("Cancel stays at the end of this one", is_open() and f'text="{first}"' in xml and second not in xml and session() != "PLAYING")
+    play_the_end()
+    check("the card shows again", card())
+    time.sleep(10)
+    check(f"the next episode plays by itself ({session()})", session() == "PLAYING" and f'text="{second}"' in pause())
+    at = play_the_end()
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(55 - at)
+    check(f"in the small window, too ({session()})", pinned() and session() == "PLAYING")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(2)
+    check("it is the next one there", f'text="{second}"' in pause())
+    shell(open_video(first))
+    time.sleep(4)
+    pause()
+    from_panel("Settings", "At end")
+    shot("24-sleep")
+    check("the sleep timer says when it stops", "Stops when this file ends" in screen())
+    time.sleep(7)
+    at = to_the_end()
+    tap("Play")
+    time.sleep(56 - at)
+    check("with the sleep timer, the next episode does not start", not is_open())
+
+
+def search_and_equalizer():
+    start_again()
+    tap("Search your videos")
+    time.sleep(1)
+    shell("input text 's01e02'")
+    time.sleep(1.5)
+    xml = screen()
+    shot("25-search")
+    check("searching shows only what fits", 'text="Test.Show.S01E02.mkv"' in xml and 'text="plain.mkv"' not in xml)
+    shell("input text 'zzz'")
+    time.sleep(1.5)
+    check("it says when nothing fits", "No video is called" in screen())
+    tap("Clear search")
+    time.sleep(1.5)
+    xml = screen()
+    check("clearing it shows all videos again", "No video is called" not in xml and 'text="Test.Show.S01E01.mkv"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    shell(OPEN)
+    time.sleep(4)
+    pause()
+    from_panel("Audio", "Bass")
+    xml = screen()
+    shot("25-equalizer")
+    check("a preset sets the equalizer", 'text="60 Hz: +7 dB"' in xml)
+    shell("input tap " + find("Flat", xml))
+    time.sleep(1)
+    check("Flat sets it back", 'text="60 Hz: 0 dB"' in screen())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, online_subtitles):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:

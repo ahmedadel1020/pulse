@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,5 +76,32 @@ class SoundShaperTest {
         val out = play(shaper, flat, start = false)
         assertTrue(out.zipWithNext().all { (a, b) -> abs(b - a) <= 4 })
         assertEquals(15000, shaper.let { shaper.boost = 1.5f; play(shaper, flat, start = false).last() })
+    }
+
+    private fun tuned(hz: Int, bands: List<Float>): Double {
+        val sound = ShortArray(24000) { (4000 * sin(2 * PI * hz * it / rate)).toInt().toShort() }
+        val out = play(SoundShaper().apply { equalizer.bands = bands }, sound).drop(12000)
+        return 20 * log10(out.maxOf { abs(it) } / 4000.0)
+    }
+
+    @Test fun theEqualizerChangesItsBands() {
+        for ((band, hz) in listOf(60, 230, 910, 4000, 14000).withIndex()) for (db in listOf(6f, -6f)) {
+            val bands = List(5) { if (it == band) db else 0f }
+            assertEquals("$hz Hz", db.toDouble(), tuned(hz, bands), 0.8)
+            // Far away from it, nothing changes.
+            assertEquals("beside $hz Hz", 0.0, tuned(if (band < 3) 14000 else 60, bands), 0.5)
+        }
+    }
+
+    @Test fun theEqualizerChangesInSmallStepsAndGoesBackToNothing() {
+        val shaper = SoundShaper()
+        play(shaper, steps)
+        shaper.equalizer.bands = EQ_PRESETS[1].second
+        val quiet = tone(48000, 3000.0)
+        val out = play(shaper, quiet, start = false)
+        assertTrue(out.zipWithNext().all { (a, b) -> abs(b - a) < 500 })
+        shaper.equalizer.bands = EQ_PRESETS[0].second
+        play(shaper, quiet, start = false)
+        assertEquals(steps.map { it.toInt() }, play(shaper, steps, start = false))
     }
 }

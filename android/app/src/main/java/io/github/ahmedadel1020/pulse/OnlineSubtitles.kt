@@ -72,9 +72,9 @@ fun readMatches(text: String, g: TitleGuess): List<TitleMatch> = objects(text, "
     }.take(5)
 
 /** To compare titles. */
-private fun simple(title: String) = titleWords(title).filter { it != "the" }.joinToString("")
+fun simple(title: String) = titleWords(title).filter { it != "the" }.joinToString("")
 
-private fun titleWords(text: String) = text.lowercase().replace(Regex("['’]"), "").split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
+fun titleWords(text: String) = text.lowercase().replace(Regex("['’]"), "").split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
 
 /** The subtitles in [languages] from the answer of [service]. [file] is the name of the video. */
 fun readListing(text: String, service: String, file: String, languages: List<String>): List<OnlineSubtitle> {
