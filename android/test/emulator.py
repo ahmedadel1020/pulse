@@ -1051,6 +1051,8 @@ def show_pages():
     time.sleep(1.5)
     xml = screen()
     check("holding an episode marks it as watched", 'text="Watched"' in xml and 'text="3 episodes, 1 watched"' in xml and 'text="Play S1 E2"' in xml)
+    # Later, the search for subtitles sends the name of the episode that plays.
+    check(f"no names are sent while posters are off ({subtitle_service[before:]})", len(subtitle_service) == before)
     shell("input tap " + find("Play S1 E2", xml))
     time.sleep(4)
     at = to_the_end()
@@ -1068,7 +1070,7 @@ def show_pages():
     check("an episode played to its end is watched", 'text="3 episodes, 2 watched"' in xml and 'text="Play S2 E1"' in xml)
     shell("input keyevent KEYCODE_BACK")
     time.sleep(1.5)
-    check("no names are sent before posters are on", len(subtitle_service) == before)
+    before = len(subtitle_service)
     shell("logcat -c")
     tap("Posters: off")
     time.sleep(1)
