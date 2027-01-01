@@ -29,6 +29,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -154,7 +155,12 @@ class MainActivity : Activity() {
     /** What was begun and not finished, to scroll sideways. */
     private lateinit var unfinished: LinearLayout
     private lateinit var unfinishedRow: View
-    private val posters by lazy { Posters(applicationContext, store) { if (atHome && !isDestroyed) fillHome() } }
+    private val posters by lazy { Posters(applicationContext, store) {
+        // Many come one after the other.
+        ui.removeCallbacks(fillAgain)
+        ui.postDelayed(fillAgain, 700)
+    } }
+    private val fillAgain = Runnable { if (atHome && !isDestroyed) fillHome() }
     private lateinit var search: EditText
     private lateinit var searchRow: LinearLayout
     /** Says which episode starts soon. */
@@ -197,6 +203,14 @@ class MainActivity : Activity() {
     private var atHome = false
     /** Null until they are read. */
     private var videos: List<PhoneVideo>? = null
+    /** They are being read, and something has changed since. */
+    private var reading = false
+    private var readOnceMore = false
+    /** How many of the videos that fit are in the list, and whether there are more. */
+    private var listed = PAGE
+    private var moreToList = false
+    /** What [unfinished] shows. */
+    private var unfinishedShown = ""
     /** Another app opened the file, so Back returns there. */
     private var fromOutside = false
     private var askedAt = 0L
@@ -253,6 +267,8 @@ class MainActivity : Activity() {
     private var jumpedAt = 0L
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
+    /** For what other threads have found. Unlike those of [ui], these are kept while Pulse is not visible. */
+    private val results = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (runs() && shownPanel == null) showControls(false) }
     private val closePanel = Runnable { showPanel(null) }
     private val hideUnlock = Runnable { unlock.visibility = View.GONE }
@@ -346,7 +362,7 @@ class MainActivity : Activity() {
         ui.post(drawOnline)
         showControls(true)
         if (shownPanel != null) showPanel(shownPanel)
-        if (atHome) readVideos()
+        if (atHome && !reading) readVideos()
     }
 
     override fun onStop() {
@@ -701,8 +717,15 @@ class MainActivity : Activity() {
     private fun restoreLast() {
         val last = store.lastUri
         val uri = Uri.parse(last)
-        if (last.isEmpty() || !lasts(uri)) return showFile()
-        open(listOf(item(uri)), play = false, connect = !isLink(last))
+        if (last.isEmpty()) return showFile()
+        // Android may take long to answer, and the screen would stay black.
+        thread {
+            val found = if (lasts(uri)) item(uri) else null
+            results.post {
+                if (isDestroyed || player.mediaItemCount > 0) return@post
+                if (found == null) showFile() else open(listOf(found), play = false, connect = !isLink(last))
+            }
+        }
     }
 
     private fun openSubtitle(uri: Uri) {
@@ -1333,6 +1356,7 @@ class MainActivity : Activity() {
                 override fun onTextChanged(s: CharSequence, at: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable) {
                     clear.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+                    listed = PAGE
                     fillHome()
                 }
             })
@@ -1355,7 +1379,12 @@ class MainActivity : Activity() {
             adapter = this@MainActivity.adapter
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: AbsListView, state: Int) { if (state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE) leaveSearch() }
-                override fun onScroll(view: AbsListView, first: Int, shown: Int, all: Int) {}
+                override fun onScroll(view: AbsListView, first: Int, shown: Int, all: Int) {
+                    if (!moreToList || all == 0 || first + shown < all) return
+                    moreToList = false
+                    // Not while the list is being laid out.
+                    view.post { if (atHome) { listed += PAGE; fillHome() } }
+                }
             })
             setOnItemClickListener { _, _, i, _ -> this@MainActivity.adapter.getItem(i).open() }
             setOnItemLongClickListener { _, _, i, _ -> this@MainActivity.adapter.getItem(i).hold?.invoke() != null }
@@ -1411,6 +1440,10 @@ class MainActivity : Activity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         if (!show) leaveSearch()
+        adapter.paused = !show
+        if (!show) Library.stopPictures()
+        // Pictures may be missing that were not made while a video played.
+        unfinishedShown = ""
         atHome = show
         home.visibility = if (show) View.VISIBLE else View.GONE
         showControls(true)
@@ -1427,22 +1460,41 @@ class MainActivity : Activity() {
         }
         fillHome()
         if (Library.access(this) == Access.NONE) return
+        readOnceMore = reading
+        if (reading) return
+        reading = true
         thread {
-            val found = try { Library.read(applicationContext) } catch (e: Exception) { Log.w("PulseVideos", e); emptyList() }
+            val found = try {
+                Library.read(applicationContext) { page -> results.post { if (videos == null) showVideos(page) } }
+            } catch (e: Exception) { Log.w("PulseVideos", e); emptyList() }
+            results.post { showVideos(found) }
+            // With many videos, finding the titles takes a while.
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val grouped = groupShows(found) { it.guess }
             val single = groupFilms(found, { it.name }, { it.guess }, { it.length })
-            if (BuildConfig.DEBUG) Log.d("PulseVideos", "found ${found.size}")
-            ui.post {
-                videos = found
+            for (video in found) video.words
+            results.post {
+                reading = false
                 shows = grouped
                 films = single
-                if (atHome && !isDestroyed) fillHome()
+                if (BuildConfig.DEBUG) Log.d("PulseVideos", "grouped ${found.size}")
+                if (isDestroyed) return@post
+                if (readOnceMore) readVideos() else if (atHome) fillHome()
             }
         }
     }
 
+    private fun showVideos(found: List<PhoneVideo>) {
+        if (isDestroyed || Library.access(this) == Access.NONE) return
+        if (BuildConfig.DEBUG) Log.d("PulseVideos", "found ${found.size}")
+        if (found == videos) return
+        videos = found
+        if (atHome) fillHome()
+    }
+
     private fun fillHome() {
         showLast()
+        moreToList = false
         val found = videos
         val typed = search.text.toString()
         val positions = store.positions()
@@ -1454,13 +1506,19 @@ class MainActivity : Activity() {
         film()?.let { return fillFilm(it, positions) }
         val shown = shownTab()
         search.hint = "Search your ${shown.title.lowercase()}"
+        val watched = store.watched
         val cards = if (shown == HomeTab.SHOWS) {
             posters.want(shows.map { it.key to TitleGuess(it.title, 0, 1, 1) })
-            shows.filter { nameFits(it.title, typed) }.map(::showCard)
+            shows.filter { nameFits(it.title, typed) }.map { showCard(it, watched) }
         } else if (shown == HomeTab.FILMS) {
             posters.want(films.map { it.key to it.guess })
-            films.filter { nameFits("${it.title} ${it.year}", typed) }.map { filmCard(it, positions) }
-        } else found.orEmpty().filter { nameFits("${it.name} ${it.folder}", typed) }.map { videoCard(it, it.name, it.folder, positions) }
+            films.filter { nameFits("${it.title} ${it.year}", typed) }.map { filmCard(it, positions, watched) }
+        } else {
+            val words = titleWords(typed)
+            val fitting = if (words.isEmpty()) found.orEmpty() else found.orEmpty().filter { wordsFit(it.words, words) }
+            moreToList = fitting.size > listed
+            fitting.take(listed).map { videoCard(it, it.name, it.folder, positions) }
+        }
         grid.columnWidth = dp(if (shown == HomeTab.VIDEOS) 140 else 104)
         adapter.show(cards, accent)
         fun button(label: String, main: Boolean, act: () -> Unit) =
@@ -1493,9 +1551,9 @@ class MainActivity : Activity() {
         }
 
     /** With its poster, or else a picture of its first episode. */
-    private fun showCard(show: TvShow<PhoneVideo>): Card {
+    private fun showCard(show: TvShow<PhoneVideo>, watched: Set<String>): Card {
         val (key, picture) = showPicture(show)
-        return Card(show.title, showLine(show, store.watched), key, picture, tall = true) {
+        return Card(show.title, showLine(show, watched), key, picture, tall = true) {
             openPage(show.key)
         }
     }
@@ -1507,9 +1565,9 @@ class MainActivity : Activity() {
         grid.setSelection(0)
     }
 
-    private fun filmCard(film: Film<PhoneVideo>, positions: Map<String, Long>): Card {
+    private fun filmCard(film: Film<PhoneVideo>, positions: Map<String, Long>, watched: Set<String>): Card {
         val (key, picture) = filmPicture(film)
-        val seen = film.key in store.watched
+        val seen = film.key in watched
         val at = if (seen || film.file.length <= 0) 0f else ((positions[film.file.id] ?: 0L).toFloat() / film.file.length).coerceIn(0f, 1f)
         return Card(film.title, if (seen) "Watched" else if (film.year > 0) "${film.year}" else "", key, picture, seen = at, tall = true, dim = seen) { openPage(film.key) }
     }
@@ -1522,13 +1580,16 @@ class MainActivity : Activity() {
 
     /** What was begun last comes first. The file that is open has its own card. Screens that are not tall have no room for it. */
     private fun fillUnfinished(found: List<PhoneVideo>, positions: Map<String, Long>, visible: Boolean) {
-        unfinished.removeAllViews()
         val open = player.currentMediaItem?.mediaId
         val watched = store.watched
         val byId = found.associateBy { it.id }
         val left = if (!visible || resources.configuration.screenHeightDp < 560) emptyList() else positions.keys.reversed().mapNotNull { byId[it] }
             .filter { it.id != open && isUnfinished(positions[it.id] ?: 0L, it.length) && watchKey(it.name, it.guess, it.length).let { key -> key.isEmpty() || key !in watched } }
         unfinishedRow.visibility = if (left.isEmpty()) View.GONE else View.VISIBLE
+        val now = left.take(20).joinToString("\n", "$accent\n") { "${it.uri} ${positions[it.id]}" }
+        if (now == unfinishedShown) return
+        unfinishedShown = now
+        unfinished.removeAllViews()
         for (video in left.take(20)) unfinished.addView(unfinishedCard(video, positions[video.id] ?: 0L), LinearLayout.LayoutParams(dp(136), WRAP_CONTENT).apply { marginEnd = dp(12) })
     }
 
@@ -1588,6 +1649,7 @@ class MainActivity : Activity() {
             if (one == HomeTab.SHOWS && shows.isEmpty() || one == HomeTab.FILMS && films.isEmpty()) continue
             tabs.addView(chip(one.title, shownTab() == one) {
                 tab = one
+                listed = PAGE
                 fillHome()
                 grid.setSelection(0)
             }, LinearLayout.LayoutParams(dp(64), MATCH_PARENT).apply { marginEnd = dp(6) })

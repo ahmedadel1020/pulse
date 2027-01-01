@@ -158,13 +158,14 @@ class Store(context: Context) {
         get() = prefs.getBoolean("show_posters", false)
         set(v) = prefs.edit().putBoolean("show_posters", v).apply()
 
-    private fun posters() = try { JSONObject(prefs.getString("posters", "{}")!!) } catch (_: JSONException) { JSONObject() }
+    /** Read only once, as the main screen asks for each show and film. */
+    private val posters by lazy { try { JSONObject(prefs.getString("posters", "{}")!!) } catch (_: JSONException) { JSONObject() } }
 
     /** Null when it was not looked for yet. */
-    fun poster(show: String): ShowPoster? = posters().optJSONArray(show)?.let { ShowPoster(it.optString(0), it.optString(1)) }
+    fun poster(show: String): ShowPoster? = posters.optJSONArray(show)?.let { ShowPoster(it.optString(0), it.optString(1)) }
 
     fun setPoster(show: String, poster: ShowPoster) =
-        prefs.edit().putString("posters", posters().put(show, JSONArray(listOf(poster.id, poster.url))).toString()).apply()
+        prefs.edit().putString("posters", posters.put(show, JSONArray(listOf(poster.id, poster.url))).toString()).apply()
 
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 
