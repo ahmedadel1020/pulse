@@ -122,7 +122,7 @@ fun shortRelease(label: String, title: String): String {
 }
 
 /** Finds and downloads subtitles for one file. Everything here is called on the main thread, and answers there. */
-class OnlineSearch(private val store: Store, private val changed: () -> Unit, private val tell: (String) -> Unit, private val show: (OnlineSubtitle) -> Unit) {
+class OnlineSearch(private val store: Store, private val changed: () -> Unit, private val tell: (String) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
     /** The file that was looked at, whether or not it was searched for. */
     var file = ""
     var guess = TitleGuess()
@@ -201,12 +201,13 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
         else if (next != null || found.all { it.failed }) end("The subtitles could not be downloaded")
     }
 
-    fun pick(subtitle: OnlineSubtitle) = if (subtitle.lines != null) show(subtitle) else download(subtitle, best = false)
+    /** With [second], it shows above the first subtitles. */
+    fun pick(subtitle: OnlineSubtitle, second: Boolean) = if (subtitle.lines != null) show(subtitle, second) else download(subtitle, best = false, second)
 
-    private fun download(subtitle: OnlineSubtitle, best: Boolean) = later("Downloading…", { fetch(subtitle.url)?.let(::readCues) }) {
+    private fun download(subtitle: OnlineSubtitle, best: Boolean, second: Boolean = false) = later("Downloading…", { fetch(subtitle.url)?.let(::readCues) }) {
         subtitle.lines = it
         subtitle.failed = it == null
-        if (it != null) show(subtitle) else if (best) showBest() else tell("These subtitles could not be downloaded")
+        if (it != null) show(subtitle, second) else if (best) showBest() else tell("These subtitles could not be downloaded")
     }
 
     private fun end(why: String) {

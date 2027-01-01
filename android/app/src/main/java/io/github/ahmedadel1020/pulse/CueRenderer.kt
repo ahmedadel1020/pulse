@@ -23,11 +23,11 @@ import androidx.media3.extractor.text.CueDecoder
  * one keeps the lines of the last while, and a new delay shows at once.
  */
 @OptIn(UnstableApi::class)
-class CueRenderer(private val output: TextOutput, looper: Looper?) : BaseRenderer(C.TRACK_TYPE_TEXT) {
+class CueRenderer(private val output: TextOutput, looper: Looper?, type: Int = C.TRACK_TYPE_TEXT) : BaseRenderer(type) {
     private val main = looper?.let { Handler(it) }
     private val buffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
     private val decoder = CueDecoder()
-    private val timeline = CueTimeline<Cue>()
+    val timeline = CueTimeline<Cue>()
     /** Each line takes the place of the one before, as in most subtitles that are pictures. */
     private var alone = false
     private var ended = false
@@ -39,6 +39,8 @@ class CueRenderer(private val output: TextOutput, looper: Looper?) : BaseRendere
 
     override fun supportsFormat(format: Format): Int = RendererCapabilities.create(
         when {
+            // That one gets its track from PulseTracks.
+            trackType == SECOND_SUBTITLES -> C.FORMAT_UNSUPPORTED_TYPE
             format.sampleMimeType != MimeTypes.APPLICATION_MEDIA3_CUES -> C.FORMAT_UNSUPPORTED_TYPE
             format.cryptoType != C.CRYPTO_TYPE_NONE -> C.FORMAT_UNSUPPORTED_DRM
             else -> C.FORMAT_HANDLED
@@ -114,23 +116,26 @@ class CueRenderer(private val output: TextOutput, looper: Looper?) : BaseRendere
     }
 }
 
-/** The subtitle lines of a file that were read, in the order of their times. */
+/** The subtitle lines of a file that were read, in the order of their times. The player reads on a thread of its own. */
 class CueTimeline<T> {
     private class Line<T>(val content: List<T>, val from: Long, var to: Long)
 
     private val lines = ArrayList<Line<T>>()
 
+    /** When each line starts, and what it is. */
+    @Synchronized fun all(): List<Pair<Long, List<T>>> = lines.map { it.from to it.content }
+
     /** [to] is null for a line that stays. With [alone], the line before it goes when this one comes. */
-    fun add(content: List<T>, from: Long, to: Long?, alone: Boolean) {
+    @Synchronized fun add(content: List<T>, from: Long, to: Long?, alone: Boolean) {
         var place = lines.size
         while (place > 0 && lines[place - 1].from > from) place--
         if (alone && place > 0) lines[place - 1].to = minOf(lines[place - 1].to, from)
         lines.add(place, Line(content, from, to ?: Long.MAX_VALUE))
     }
 
-    fun clear() = lines.clear()
+    @Synchronized fun clear() = lines.clear()
 
-    fun at(time: Long): List<T> {
+    @Synchronized fun at(time: Long): List<T> {
         val shown = ArrayList<T>()
         for (line in lines) {
             if (line.from > time) break
@@ -140,7 +145,7 @@ class CueTimeline<T> {
     }
 
     /** Forgets the first lines, as far as they were over before [time]. */
-    fun forgetBefore(time: Long) {
+    @Synchronized fun forgetBefore(time: Long) {
         while (lines.isNotEmpty() && lines[0].to < time) lines.removeAt(0)
     }
 }

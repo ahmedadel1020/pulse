@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -23,13 +24,19 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 
-/** Plays sound through [sound], and shows subtitles with a delay that can change at any time. */
+/** Plays sound through [sound], and shows subtitles with a delay that can change at any time. [drawSecond] gets other ones. */
 @OptIn(UnstableApi::class)
-class PulseRenderers(context: Context) : DefaultRenderersFactory(context) {
+class PulseRenderers(context: Context, private val drawSecond: (List<Cue>) -> Unit) : DefaultRenderersFactory(context) {
     val sound = SoundShaper()
     private var cues: CueRenderer? = null
+    private var second: CueRenderer? = null
     var delayMs = 0L
         private set
+    var secondDelayMs = 0L
+        private set
+    /** What was read of the subtitles in the file, around the current place. */
+    val lines get() = cues?.timeline
+    val secondLines get() = second?.timeline
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(SoundProcessor(sound))).build()
@@ -37,6 +44,10 @@ class PulseRenderers(context: Context) : DefaultRenderersFactory(context) {
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
         // The first one that knows a format gets it. The player's own is left with the captions of TV streams.
         cues = CueRenderer(output, outputLooper).also { out.add(it) }
+        val above = object : TextOutput {
+            override fun onCues(group: CueGroup) = drawSecond(group.cues)
+        }
+        second = CueRenderer(above, outputLooper, SECOND_SUBTITLES).also { out.add(it) }
         super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
     }
 
@@ -44,6 +55,11 @@ class PulseRenderers(context: Context) : DefaultRenderersFactory(context) {
     fun delaySubtitles(player: ExoPlayer, ms: Long) {
         delayMs = ms
         cues?.let { player.createMessage(it).setType(CueRenderer.DELAY).setPayload(ms).send() }
+    }
+
+    fun delaySecond(player: ExoPlayer, ms: Long) {
+        secondDelayMs = ms
+        second?.let { player.createMessage(it).setType(CueRenderer.DELAY).setPayload(ms).send() }
     }
 }
 

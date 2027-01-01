@@ -45,6 +45,7 @@ import android.view.PixelCopy
 import android.view.ScaleGestureDetector
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -86,6 +87,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -206,16 +208,29 @@ class MainActivity : Activity() {
     /** Draws them over the video without opening the file again. */
     private val drawOnline = object : Runnable {
         override fun run() {
-            val lines = onlineShown?.lines ?: return
-            val now = lines.at((player.currentPosition - renderers.delayMs) * 1000)
-            if (now != onlineDrawn) {
+            val first = onlineShown?.lines
+            val second = secondShown?.online?.lines
+            if (first == null && second == null) return
+            val now = first?.at((player.currentPosition - renderers.delayMs) * 1000)
+            if (now != null && now != onlineDrawn) {
                 onlineDrawn = now
                 video.subtitleView?.setCues(now)
                 logCues(now)
             }
+            if (second != null) drawSecond(second.at((player.currentPosition - renderers.secondDelayMs) * 1000))
             ui.postDelayed(this, 50)
         }
     }
+    private lateinit var tracks: PulseTracks
+    /** Other subtitles above the first, and the strip they are in. */
+    private var secondShown: Subtitles? = null
+    private var secondDrawn = ""
+    private lateinit var secondView: SubtitleView
+    /** The panel lists what to choose them from, and its delay buttons are for them. */
+    private var choosingSecond = false
+    private var timingSecond = false
+    /** The panel shows lines to press the heard one in, the first of them from this time. */
+    private var matchFrom: Long? = null
     /** The place of the audio track that the user chose for the open file. */
     private var audioChosen: Int? = null
     /** Touches do nothing but offer to unlock. */
@@ -274,11 +289,12 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        renderers = PulseRenderers(this)
+        renderers = PulseRenderers(this, ::drawSecond)
         renderers.setEnableDecoderFallback(true)
         // Many links go on from http to https.
         val web = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-        player = ExoPlayer.Builder(this, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, web))).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
+        tracks = PulseTracks(this)
+        player = ExoPlayer.Builder(this, renderers).setTrackSelector(tracks).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, web))).setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_NETWORK)
@@ -715,6 +731,8 @@ class MainActivity : Activity() {
 
     private fun forgetSubtitles() {
         subtitlesChosen = false
+        matchFrom = null
+        showSecond(null)
         online.forget()
         hideOnline()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -751,6 +769,104 @@ class MainActivity : Activity() {
             }
         }!!
         showSubtitles(group, index)
+        findSecond()
+    }
+
+    private fun firstShown(): Subtitles? {
+        onlineShown?.let { return Subtitles(null, 0, it) }
+        val wanted = player.trackSelectionParameters
+        if (C.TRACK_TYPE_TEXT in wanted.disabledTrackTypes) return null
+        val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        for (group in groups) wanted.overrides[group.mediaTrackGroup]?.trackIndices?.firstOrNull()?.let { return Subtitles(group, it, null) }
+        for (group in groups) for (i in 0 until group.length) if (group.isTrackSelected(i)) return Subtitles(group, i, null)
+        return null
+    }
+
+    /** What the user can choose above the first subtitles. */
+    private fun secondChoices(): List<Subtitles> {
+        val own = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) && canBeSecond(group.getTrackFormat(it)) }.map { Subtitles(group, it, null) } }
+        val first = firstShown()
+        return (own + online.found.filter { !it.failed }.map { Subtitles(null, 0, it) }).filter { !it.same(first) }
+    }
+
+    /** Shows [what] as the first subtitles. When they were the second, the two change places. */
+    private fun chooseFirst(what: Subtitles) {
+        val old = firstShown()
+        val wasSecond = what.same(secondShown)
+        val delay = renderers.delayMs
+        val secondDelay = renderers.secondDelayMs
+        store.subtitles = true
+        subtitlesChosen = true
+        matchFrom = null
+        if (wasSecond) showSecond(null)
+        val found = what.online
+        if (found != null) {
+            onlineShown = found
+            onlineDrawn = null
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            ui.removeCallbacks(drawOnline)
+            ui.post(drawOnline)
+        } else {
+            hideOnline()
+            showSubtitles(what.group!!, what.index)
+        }
+        if (!wasSecond || old == null || old.group != null && !canBeSecond(old.group.getTrackFormat(old.index))) return findSecond()
+        chooseSecond(old)
+        renderers.delaySubtitles(player, secondDelay)
+        renderers.delaySecond(player, delay)
+    }
+
+    private fun chooseSecond(what: Subtitles) {
+        store.secondLanguage = what.language
+        showSecond(what)
+    }
+
+    private fun showSecond(what: Subtitles?) {
+        secondShown = what
+        drawSecond(emptyList())
+        renderers.delaySecond(player, 0)
+        tracks.showSecond(what?.group?.mediaTrackGroup, what?.index ?: 0)
+        if (what?.online == null) return
+        ui.removeCallbacks(drawOnline)
+        ui.post(drawOnline)
+    }
+
+    /** Shows second subtitles in the language that they had last, when there are any. */
+    private fun findSecond() {
+        val language = store.secondLanguage
+        if (secondShown != null || language.isEmpty() || !store.subtitles || firstShown() == null) return
+        val found = secondChoices().firstOrNull {
+            it.language == language && (it.group == null || it.group.getTrackFormat(it.index).selectionFlags and C.SELECTION_FLAG_FORCED == 0)
+        } ?: return
+        if (found.online != null) online.pick(found.online, second = true) else showSecond(found)
+    }
+
+    /** Only the words, because a place that the file gives them could be that of the first subtitles. */
+    private fun drawSecond(cues: List<Cue>) {
+        val now = if (secondShown == null) "" else cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        if (now == secondDrawn) return
+        secondDrawn = now
+        secondView.setCues(if (now.isEmpty()) emptyList() else listOf(Cue.Builder().setText(now).build()))
+        if (BuildConfig.DEBUG) Log.d("PulseSecond", now.replace('\n', '|'))
+    }
+
+    private fun timesSecond() = timingSecond && secondShown != null
+
+    private fun timedDelay() = if (timesSecond()) renderers.secondDelayMs else renderers.delayMs
+
+    private fun delay(ms: Long) {
+        val most = ms.coerceIn(-300_000, 300_000)
+        if (timesSecond()) renderers.delaySecond(player, most) else renderers.delaySubtitles(player, most)
+    }
+
+    /** The lines whose timing is being set, as far as they are known. */
+    private fun heardLines(): List<HeardLine> {
+        val lines = if (timesSecond()) secondShown?.online?.lines ?: renderers.secondLines else onlineShown?.lines ?: renderers.lines
+        return lines?.all().orEmpty().mapNotNull { (from, cues) ->
+            val words = cues.mapNotNull { it.text?.toString()?.trim() }.joinToString(" ").replace('\n', ' ')
+            if (words.isBlank()) null else HeardLine(from / 1000, words)
+        }
     }
 
     private fun showSubtitles(group: Tracks.Group, index: Int) {
@@ -806,14 +922,9 @@ class MainActivity : Activity() {
         online.search(item.mediaId, title(item), guess ?: guess(item), before, byItself = false)
     }
 
-    private fun showOnline(subtitle: OnlineSubtitle) {
-        store.subtitles = true
-        subtitlesChosen = true
-        onlineShown = subtitle
-        onlineDrawn = null
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-        ui.removeCallbacks(drawOnline)
-        ui.post(drawOnline)
+    private fun showOnline(subtitle: OnlineSubtitle, second: Boolean) {
+        val what = Subtitles(null, 0, subtitle)
+        if (second) { if (!what.same(firstShown())) chooseSecond(what) } else chooseFirst(what)
         if (shownPanel == Panel.SUBTITLES) fillPanel()
         tell("${subtitle.language} subtitles found online")
     }
@@ -821,7 +932,6 @@ class MainActivity : Activity() {
     private fun hideOnline() {
         if (onlineShown == null) return
         onlineShown = null
-        ui.removeCallbacks(drawOnline)
         video.subtitleView?.setCues(emptyList())
     }
 
@@ -931,6 +1041,9 @@ class MainActivity : Activity() {
             player = this@MainActivity.player
         }
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        secondView = SubtitleView(this)
+        // In the same frame, which has the shape of the picture.
+        video.subtitleView?.let { first -> (first.parent as ViewGroup).apply { addView(secondView, indexOfChild(first) + 1, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             /** The tap has already jumped, so it does not show or hide the controls. */
             private var jumped = false
@@ -1123,7 +1236,7 @@ class MainActivity : Activity() {
         panel = object : ScrollView(this) {
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 ui.removeCallbacks(closePanel)
-                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) closeLater()
                 return super.dispatchTouchEvent(e)
             }
         }.apply {
@@ -1759,14 +1872,21 @@ class MainActivity : Activity() {
     private fun showPanel(which: Panel?) {
         shownPanel = which
         updateLine = null
+        matchFrom = null
         ui.removeCallbacks(closePanel)
         panel.visibility = if (which == null) View.GONE else View.VISIBLE
         if (which != null) {
             fillPanel()
             panel.scrollTo(0, 0)
-            ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
+            closeLater()
         }
         showControls(true)
+    }
+
+    private fun closeLater() {
+        ui.removeCallbacks(closePanel)
+        // The line that the user waits for may be a while away.
+        if (matchFrom == null) ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
     }
 
     private fun sizePanel() {
@@ -1933,7 +2053,7 @@ class MainActivity : Activity() {
             panelBody.addView(text(title.toString(), 14f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, line(22, 10))
         }
         for (subtitle in online.found) if (!subtitle.failed) {
-            choice("${subtitle.language} · ${shortRelease(subtitle.label, match?.name.orEmpty())}", subtitle === onlineShown) { online.pick(subtitle) }
+            choice("${subtitle.language} · ${shortRelease(subtitle.label, match?.name.orEmpty())}", subtitle === onlineShown) { online.pick(subtitle, second = false) }
         }
         val words = online.busy.ifEmpty { online.note }
         if (words.isNotEmpty()) panelBody.addView(text(words, 13f, MUTED), line(24, 8))
@@ -1996,35 +2116,31 @@ class MainActivity : Activity() {
     }
 
     private fun fillSubtitles() {
+        matchFrom?.let { return fillMatch(it) }
         heading("Subtitles", first = true)
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-        val off = groups.none { it.isSelected } && onlineShown == null
-        choice("Off", off) {
+        val first = firstShown()
+        choice("Off", first == null) {
             store.subtitles = false
             hideOnline()
+            showSecond(null)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            fillPanel()
         }
         for (group in groups) for (i in 0 until group.length) if (group.isTrackSupported(i)) {
             val format = group.getTrackFormat(i)
-            choice(trackName(format, groups.indexOf(group)), group.isTrackSelected(i)) {
-                store.subtitles = true
-                hideOnline()
+            val what = Subtitles(group, i, null)
+            choice(trackName(format, groups.indexOf(group)), what.same(first)) {
                 if (!isLoaded(format)) format.language?.let { store.subtitleLanguage = it }
-                showSubtitles(group, i)
+                chooseFirst(what)
+                fillPanel()
             }
         }
         if (groups.isEmpty() && player.currentMediaItem != null) panelBody.addView(text("This file has no subtitles of its own", 13f, MUTED), line(28, 8))
         if (player.currentMediaItem != null) panelBody.addView(chip("Load subtitle file", false) { pick(PICK_SUBTITLE) }, line(40, 8))
+        if (first != null) fillSecond(groups)
+        if (first != null) fillTiming()
         fillOnline()
-        fun label() = "Delay: ${String.format(Locale.ROOT, "%+.1f", renderers.delayMs / 1000f)} s"
-        heading(label())
-        val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView
-        fun delay(ms: Long) {
-            renderers.delaySubtitles(player, ms.coerceIn(-60_000, 60_000))
-            caption.text = label()
-        }
-        fun by(change: Long): () -> Unit = { delay(renderers.delayMs + change) }
-        chips("−0.5" to by(-500), "−0.1" to by(-100), "0" to { delay(0) }, "+0.1" to by(100), "+0.5" to by(500))
         heading("Text color")
         swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
         heading("Background color")
@@ -2043,6 +2159,65 @@ class MainActivity : Activity() {
         oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
         heading("Edge")
         oneOf(SUBTITLE_EDGES.map { it.first }, store.subtitleEdge) { store.subtitleEdge = it; styleSubtitles(); fillPanel() }
+    }
+
+    private fun nameOf(what: Subtitles, groups: List<Tracks.Group>) =
+        what.online?.let { "${it.language} · ${shortRelease(it.label, online.matches.getOrNull(online.matchAt)?.name.orEmpty())}" }
+            ?: trackName(what.group!!.getTrackFormat(what.index), groups.indexOfFirst { it.mediaTrackGroup == what.group.mediaTrackGroup })
+
+    private fun fillSecond(groups: List<Tracks.Group>) {
+        val now = secondShown
+        val all = secondChoices()
+        if (all.isEmpty()) return
+        heading("Second subtitles")
+        if (!choosingSecond) {
+            return panelBody.addView(chip(if (now == null) "Add another language above" else nameOf(now, groups), now != null) { choosingSecond = true; fillPanel() }
+                .apply { contentDescription = "Choose second subtitles"; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, dp(10), 0) }, line(40, 0))
+        }
+        fun second(label: String, on: Boolean, act: () -> Unit) {
+            choice(label, on) { choosingSecond = false; act(); fillPanel() }
+            // The first subtitles have buttons of the same names.
+            panelBody.getChildAt(panelBody.childCount - 1).contentDescription = "Second: $label"
+        }
+        second("None", now == null) { store.secondLanguage = ""; showSecond(null) }
+        for (what in all) second(nameOf(what, groups), what.same(now)) {
+            if (what.online != null) online.pick(what.online, second = true) else chooseSecond(what)
+        }
+    }
+
+    private fun fillTiming() {
+        fun label() = "Delay: ${String.format(Locale.ROOT, "%+.1f", timedDelay() / 1000f)} s"
+        heading(label())
+        val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView
+        if (secondShown != null) {
+            oneOf(listOf("First", "Second"), if (timingSecond) 1 else 0) { timingSecond = it == 1; fillPanel() }
+            panelBody.addView(View(this), line(6, 0))
+        }
+        fun by(change: Long): () -> Unit = { delay(timedDelay() + change); caption.text = label() }
+        chips("−0.5" to by(-500), "−0.1" to by(-100), "0" to { delay(0); caption.text = label() }, "+0.1" to by(100), "+0.5" to by(500))
+        if (heardLines().isNotEmpty()) panelBody.addView(chip("Match a line I hear", false) {
+            matchFrom = startBefore(heardLines(), player.currentPosition - timedDelay() + 1, MATCH_BEFORE + 1)
+            fillPanel()
+            panel.scrollTo(0, 0)
+            closeLater()
+        }, line(40, 8))
+    }
+
+    /** Lines around the current one. Pressing one sets the delay so that it shows now. */
+    private fun fillMatch(from: Long) {
+        fun stop() { matchFrom = null; fillPanel(); closeLater() }
+        heading(if (timesSecond()) "Match the second subtitles" else "Match a line", first = true)
+        panelBody.addView(text("Tap a line at the moment you hear it", 13f, MUTED), line(24, 0))
+        for (line in linesFrom(heardLines(), from, MATCH_LINES)) choice("${time(line.at)}  ${line.words}", false) {
+            delay(player.currentPosition - REACTION_MS - line.at)
+            stop()
+        }
+        panelBody.addView(row().apply {
+            fun add(label: String, act: () -> Unit) = addView(chip(label, false, act), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) })
+            add("Earlier") { matchFrom = startBefore(heardLines(), from, MATCH_LINES); fillPanel() }
+            add("Later") { linesFrom(heardLines(), from, MATCH_LINES + 1).getOrNull(MATCH_LINES)?.let { matchFrom = it.at; fillPanel() } }
+            add("Cancel") { stop() }
+        }, line(40, 8))
     }
 
     private fun sizePicture() {
@@ -2109,9 +2284,15 @@ class MainActivity : Activity() {
         // A black edge would not show on black letters.
         val edge = if (color == Color.BLACK) Color.WHITE else Color.BLACK
         val font = Typeface.create(SUBTITLE_FONTS.at(store.subtitleFont).second, if (store.subtitleBold) Typeface.BOLD else Typeface.NORMAL)
-        view.setStyle(CaptionStyleCompat(color, back, Color.TRANSPARENT, SUBTITLE_EDGES.at(store.subtitleEdge).second, edge, font))
-        view.setFractionalTextSize(store.subtitleSize / 720f * 1.3f)
-        view.setBottomPaddingFraction(0.06f + store.subtitlePosition / 100f)
+        val style = CaptionStyleCompat(color, back, Color.TRANSPARENT, SUBTITLE_EDGES.at(store.subtitleEdge).second, edge, font)
+        val size = store.subtitleSize / 720f * 1.3f
+        val place = 0.06f + store.subtitlePosition / 100f
+        view.setStyle(style)
+        view.setFractionalTextSize(size)
+        view.setBottomPaddingFraction(place)
+        secondView.setStyle(style)
+        secondView.setFractionalTextSize(size * SECOND_SIZE)
+        secondView.setBottomPaddingFraction(secondPlace(place, size))
     }
 
     private fun fillSettings() {

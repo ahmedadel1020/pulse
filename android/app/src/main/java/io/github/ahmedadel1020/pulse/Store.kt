@@ -38,6 +38,10 @@ class Store(context: Context) {
     var subtitleLanguage: String
         get() = prefs.getString("subtitle_language", "")!!
         set(v) = prefs.edit().putString("subtitle_language", v).apply()
+    /** What to choose the second subtitles by, or nothing to show none. */
+    var secondLanguage: String
+        get() = prefs.getString("second_language", "")!!
+        set(v) = prefs.edit().putString("second_language", v).apply()
     /** Names from LANGUAGES, the one to show first in front. */
     var subtitleLanguages: List<String>
         get() = prefs.getString("subtitle_languages", "")!!.split(',').filter { it in LANGUAGES }

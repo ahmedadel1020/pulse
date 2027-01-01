@@ -24,7 +24,7 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
+For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles, also in two languages at once, with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
 
@@ -113,6 +113,8 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 - **Repeat a Part** — Press `L` where a part starts and again where it ends, and it repeats until you press `L` once more. **Queue** has a button for it too, and white marks on the seek bar show the part.
 - **Playlists** — **Queue → Playlists** saves the queue under a name and plays it again later. Deleting a playlist leaves your files alone.
 - **Equalizer** — In **Sound**, raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
+- **Subtitle Timing** — When subtitles are early or late, choose **Match a line I hear** in the subtitles panel and press the line at the moment you hear it. Also on Android.
+- **Two Languages at Once** — Add **Second subtitles** in the same panel, such as English below and Arabic above. Each has a delay of its own. Other files with both languages then show both. Also on Android.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the color, background, font, size, position, weight, and edge. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
 - **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Shows**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.

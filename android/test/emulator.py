@@ -54,6 +54,17 @@ def tap(label):
     shell(f"input tap {find(label)}")
 
 
+def reach(label):
+    """Scrolls the open panel until something in it can be tapped."""
+    for _ in range(6):
+        m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), screen())
+        if m and int(m[4]) < 2200:
+            return f"{(int(m[1]) + int(m[3])) // 2} {(int(m[2]) + int(m[4])) // 2}"
+        shell("input swipe 800 1700 800 1100 300; sleep 0.4")
+    shot("missing")
+    raise SystemExit(f"'{label}' is not in the panel")
+
+
 def quick(at, count):
     """Taps like a fast finger. Android takes two taps within 40 ms for one."""
     return "; sleep 0.07; ".join([f"input tap {at}"] * count)
@@ -475,15 +486,13 @@ time.sleep(6)
 
 tap("Subtitles")
 time.sleep(1)
-xml = screen()
-shell("input tap " + find("Yellow text", xml) + "; sleep 1; input tap " + find("Navy background", xml))
+shell("input tap " + reach("Yellow text"))
+shell("input tap " + reach("Navy background"))
 time.sleep(1)
-xml = screen()
 shot("13-subtitle-colors")
-check("a background color shows at once", "Background strength: 60%" in xml)
-# Below the edge of the screen or under Android's own buttons.
-shell("input swipe 800 1700 800 1000 300; sleep 0.5")
+reach("Background strength")
 xml = screen()
+check("a background color shows at once", "Background strength: 60%" in xml)
 bar = re.search(r'content-desc="Background strength"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
 if bar:
     left, top, right, bottom = map(int, bar.groups())
@@ -744,6 +753,64 @@ def subtitle_delay():
     time.sleep(7)
 
 
+def second_subtitles():
+    def second():
+        return [l for l in logged("PulseSecond") if l]
+    shell(open_video("plain.mkv"))
+    time.sleep(4)
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Choose second subtitles") + "; sleep 0.5")
+    shell("input tap " + reach("Second: Arabic"))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(6)
+    shot("22-two")
+    check(f"two languages show ({lines_shown()[-2:]}, {second()[-2:]})", any("English line" in l for l in lines_shown()) and any("\u0633\u0637\u0631" in l for l in second()))
+    check(f"and it plays on ({session()}, {logged('PulseJump')})", session() == "PLAYING" and not logged("PulseJump"))
+
+    # A line that is two after the current one is heard now.
+    pause()
+    at = seconds()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Match a line I hear"))
+    time.sleep(6)
+    xml = screen()
+    shot("22-match")
+    heard = re.findall(r'text="(\d+:\d+  English line (\d+))"', xml)
+    check(f"the panel waits with the lines around the current one ({at}, {heard})", len(heard) >= 4)
+    label, number = heard[-1]
+    shell("logcat -c; input tap " + find(label, xml))
+    time.sleep(1)
+    delay = re.search(r'text="Delay: ([-+][\d.]+) s"', screen())
+    wanted = at - (int(number) - 1) * 2
+    check(f"the line shows at once ({number}, {lines_shown()})", lines_shown()[-1:] == [f"English line {number}"])
+    check(f"the delay fits ({delay and delay[1]}, about {wanted})", delay and abs(float(delay[1]) - wanted) < 1.5)
+
+    # The first and the second change places.
+    shell("logcat -c; input tap " + reach("Arabic"))
+    time.sleep(3)
+    check(f"they change places ({lines_shown()}, {second()})", any("\u0633\u0637\u0631" in l for l in lines_shown()) and any("English line" in l for l in second()))
+    time.sleep(5)
+    shell("logcat -c")
+    shell(OPEN)
+    time.sleep(6)
+    check(f"another file shows two as well ({lines_shown()[-1:]}, {second()[-1:]})", lines_shown() and any("English line" in l for l in second()))
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("English"))
+    shell("sleep 1; input tap " + reach("Choose second subtitles") + "; sleep 0.5")
+    shell("input tap " + reach("Second: None"))
+    time.sleep(7)
+    shell(f"logcat -c; input tap {play}")
+    time.sleep(5)
+    check(f"without the second, only one shows ({second()})", not second() and any("English line" in l for l in lines_shown()))
+    pause()
+
+
 def online_subtitles():
     adb("push", f"{files}/plain.mkv", "/sdcard/Movies/Silo.S01E03.1080p.WEB.mkv")
     shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
@@ -782,8 +849,7 @@ def online_subtitles():
     # An add-on, and its language first.
     tap("Subtitles")
     time.sleep(1)
-    shell("input swipe 800 1600 800 900 300; sleep 0.5")
-    shell("input tap " + find("Add SubSource, SubDL, or another", screen()))
+    shell("input tap " + reach("Add SubSource, SubDL, or another"))
     time.sleep(1)
     type_line("http://10.0.2.2:8123/releases/addon/manifest.json")
     time.sleep(3)
@@ -1082,7 +1148,7 @@ def show_pages():
     check(f"posters come after asking ({subtitle_service[before:]}, {logged('PulsePoster')})", logged("PulsePoster") == ["tt7 Page Show"] and 'text="Posters: on"' in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages):
+for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages):
     try:
         part()
     except (SystemExit, IndexError, AttributeError, TypeError) as e:
