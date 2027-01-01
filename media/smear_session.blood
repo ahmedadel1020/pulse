@@ -22,6 +22,8 @@ pub struct SmearSession {
     pub cluster_ts_ms: u64 = 0
     pub position_ms: u64 = 0
     pub audio_track_num: u64 = 0
+    /// Its place among the audio tracks, counted from 1.
+    pub audio_number: u64 = 0
     /// Length of one packet, for packets that share a block.
     pub packet_ns: u64 = 32_000_000
     /// Bytes the file leaves off the front of every packet.
@@ -57,6 +59,9 @@ const AC3_PACKET_FRAMES: i32 = 1536
 /// How far sound may run ahead of the video, or behind it, before it waits or skips.
 const EARLY_MS: u64 = 30
 const LATE_MS: u64 = 60
+/// The same for the first sound, which the rest follows. Together less than one packet, so that one fits.
+const START_EARLY_MS: u64 = 10
+const START_LATE_MS: u64 = 16
 /// Sound this far ahead means that the video is somewhere else.
 const LOST_MS: u64 = 3000
 pub const MAX_FAILURES: u64 = 50
@@ -86,14 +91,17 @@ pub fn open_smear_session(path: str, number: u64) -> SmearSession needs { std.sy
     let f = mkv.File.read_headers(fd) catch { _ => return SmearSession {} }
     let sess = SmearSession { path: path.clone(), file_size, tick_ns: f.tick }
     let chosen = pick_dolby_track(f.tracks.view_of(), number)
+    let audio_seen: u64 = 0
     for i in 0..f.tracks.len() {
         let t = f.tracks[i]
+        if t.kind == 2 { audio_seen += 1 }
         if t.kind == 1 && sess.video_w == 0 {
             sess.video_w = if t.shown_width > 0 { t.shown_width } else { t.width }
             sess.video_h = if t.shown_height > 0 { t.shown_height } else { t.height }
         } else if chosen == .Some(i) {
             sess.active = true
             sess.audio_track_num = t.number
+            sess.audio_number = audio_seen
             if t.step > 0 { sess.packet_ns = t.step }
             sess.packet_front = f.head.view_of()[t.front.at..t.front.at + t.front.len].to_vec()
         }
@@ -142,8 +150,8 @@ priv fn play_next_packet(mut sess: SmearSession, clock: Option<u64>) -> bool nee
             sess.gap_ms = .Some(time)
             return false
         }
-        if time > heard + EARLY_MS { return false }
-        if heard > time + LATE_MS {
+        if time > heard + (if sess.wasapi_ready { EARLY_MS } else { START_EARLY_MS }) { return false }
+        if heard > time + (if sess.wasapi_ready { LATE_MS } else { START_LATE_MS }) {
             sess.next_packet += 1
             return true
         }

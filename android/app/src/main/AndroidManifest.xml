@@ -9,6 +9,7 @@
         android:label="Pulse"
         android:icon="@mipmap/icon"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true"
         android:theme="@style/Pulse">
         <activity

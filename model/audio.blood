@@ -1,0 +1,70 @@
+/// The audio tracks of a file, and the delay and boost of its sound.
+namespace kineto
+
+pub struct AudioTrack {
+    pub label: str
+    /// Format and channels, such as "AAC 5.1".
+    pub format: str
+    /// Language code as the file writes it, or nothing.
+    pub language: str
+}
+
+pub const AUDIO_DELAY_MAX_MS: i64 = 5000
+pub const AUDIO_BOOST_MAX: f32 = 2.0
+
+pub fn clamp_audio_delay(ms: i64) -> i64 { std.num.clamp(ms, 0 - AUDIO_DELAY_MAX_MS, AUDIO_DELAY_MAX_MS) }
+
+pub fn clamp_audio_boost(boost: f32) -> f32 {
+    if boost > AUDIO_BOOST_MAX { return AUDIO_BOOST_MAX }
+    if boost > 1.0 { boost } else { 1.0 }
+}
+
+/// "0 ms", "+50 ms", or "−250 ms".
+pub fn format_audio_delay(ms: i64) -> str {
+    if ms < 0 { return "−${0 - ms} ms" }
+    if ms > 0 { "+$ms ms" } else { "0 ms" }
+}
+
+pub fn audio_format(codec: str, channels: u64) -> str {
+    let layout = match channels {
+        0 => ""
+        1 => "mono"
+        2 => "stereo"
+        6 => "5.1"
+        8 => "7.1"
+        _ => "$channels ch"
+    }
+    if codec.is_empty() { return layout.clone() }
+    if layout.is_empty() { codec.clone() } else { "$codec $layout" }
+}
+
+/// Reads the lines of `mf_audio_tracks`.
+pub fn parse_audio_tracks(text: str) -> Vec<AudioTrack> {
+    let tracks: Vec<AudioTrack> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 4 { continue }
+        tracks.push(AudioTrack {
+            label: track_label(parts[0], parts[1], tracks.len() + 1)
+            format: audio_format(parts[2], std.num.parse_u64(parts[3]) ?? 0)
+            language: parts[0].clone()
+        })
+    }
+    tracks
+}
+
+/// The number, counted from 1, of the first track in the language of `code` that is not a commentary, or 0.
+pub fn audio_in_language(tracks: [AudioTrack], code: str) -> u64 {
+    let wanted = language_name(code)
+    if wanted.is_empty() { return 0 }
+    for i in 0..tracks.len() {
+        if language_name(tracks[i].language) == wanted && !std.text.ascii_lower_str(tracks[i].label).contains("comment") { return i + 1 }
+    }
+    0
+}
+
+/// The place in the file whose sound is heard at `position_ms` of the video.
+pub fn audio_place(position_ms: u64, delay_ms: i64) -> u64 {
+    let at = position_ms.to_i64() - delay_ms
+    if at > 0 { at.to_u64() } else { 0 }
+}

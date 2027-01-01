@@ -194,6 +194,10 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Test the sound
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Build
         working-directory: android
         run: |
@@ -229,8 +233,8 @@ jobs:
           write("ar.srt", "\u0633\u0637\u0631 \u0639\u0631\u0628\u064a")
           write("loaded.srt", "\u0645\u0646 \u0645\u0644\u0641", "cp1256")
           PY
-          source="-f lavfi -i testsrc2=s=640x360:r=24:d=50 -f lavfi -i sine=440:d=50 -i ar.srt -i en.srt
-            -map 0 -map 1 -map 2 -map 3 -c:v libx264 -g 48 -pix_fmt yuv420p -c:a aac
+          source="-f lavfi -i testsrc2=s=640x360:r=24:d=50 -f lavfi -i sine=440:d=50 -f lavfi -i sine=880:d=50 -i ar.srt -i en.srt
+            -map 0 -map 1 -map 2 -map 3 -map 4 -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn -c:v libx264 -g 48 -pix_fmt yuv420p -c:a aac
             -metadata:s:s:0 language=ara -metadata:s:s:1 language=eng"
           # One file says which subtitles to show. The others, like most movies, do not.
           ffmpeg -v error $source -c:s srt -disposition:s:0 default -disposition:s:1 0 default.mkv

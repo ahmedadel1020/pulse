@@ -65,6 +65,17 @@ pub struct PlayerState {
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     /// A sample line shows until then, so that style changes can be seen between lines.
     pub subtitle_preview_until_ms: u64 = 0
+    /// The media file that the next four belong to.
+    pub audio_for: str = ""
+    pub audio_tracks: Vec<AudioTrack> = []
+    /// The track chosen by the user and the one that plays, counted from 1, or 0.
+    pub audio_number: u64 = 0
+    pub audio_playing: u64 = 0
+    /// Above zero, sound plays later.
+    pub audio_delay_ms: i64 = 0
+    /// Of the track chosen last. Other files start with this language when they have it.
+    pub audio_language: str = ""
+    pub audio_boost: f32 = 1.0
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
     /// Neural upscaling for anime, its mode, and whether to use the larger networks.
@@ -178,6 +189,16 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitle_delay_ms = 0
 }
 
+/// Starts over with the audio track and delay when `path` is another file than before.
+pub fn note_audio_file(mut s: PlayerState, path: str) {
+    if s.audio_for == path { return }
+    s.audio_for = path.clone()
+    s.audio_tracks = []
+    s.audio_number = 0
+    s.audio_playing = 0
+    s.audio_delay_ms = 0
+}
+
 /// Selects queue entry `idx` at its saved position. It opens when it is played.
 pub fn select_unopened(mut s: PlayerState, idx: u64) {
     let track = s.queue[idx].clone()
@@ -209,6 +230,8 @@ pub struct PersistedState {
     pub subtitle_style: SubtitleStyle = SubtitleStyle {}
     pub layout: str = "obsidian"
     pub accent: str = "crimson"
+    pub audio_language: str = ""
+    pub audio_boost: f32 = 1.0
     pub eq: EqBands = EqBands {}
     pub video_adjust: VideoAdjust = VideoAdjust {}
     pub anime4k: bool = false
@@ -240,6 +263,8 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         subtitle_style: valid_subtitle_style(s.subtitle_style)
         layout: layout_tag(s.layout)
         accent: accent_tag(s.accent)
+        audio_language: s.audio_language.clone()
+        audio_boost: s.audio_boost
         eq: s.eq
         video_adjust: s.video_adjust
         anime4k: s.anime4k
@@ -264,6 +289,8 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)
+    s.audio_language = saved.audio_language.clone()
+    s.audio_boost = clamp_audio_boost(saved.audio_boost)
     s.eq = saved.eq
     s.video_adjust = saved.video_adjust
     s.anime4k = saved.anime4k

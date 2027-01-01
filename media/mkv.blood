@@ -114,6 +114,22 @@ pub fn mkv_audio_label(path: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
+/// The audio tracks that the headers of an MKV/WebM file list.
+pub fn mkv_audio_tracks(path: str) -> Vec<AudioTrack> needs { std.sys.Fs } {
+    let out: Vec<AudioTrack> = []
+    if !is_mkv_or_webm(path) { return out }
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
+    defer std.sys.Fs.close_quiet(move fd)
+    let f = mkv.File.read_headers(fd) catch { _ => return out }
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.kind != 2 { continue }
+        let codec = if t.codec_id.starts_with("A_DTS") { "DTS" } else if t.codec == .Other { "" } else { smear_codec_label(t.codec) }
+        out.push(AudioTrack { label: track_label(t.language, t.name, out.len() + 1), format: codec.clone(), language: t.language.clone() })
+    }
+    out
+}
+
 /// Splits block content into its packets. `lacing` is the two-bit field of the block flags: none, Xiph,
 /// fixed size, or EBML (RFC 9559, "Block Lacing"). Returns `(start, end)` offsets, none when damaged.
 pub fn split_laces(data: [u8], lacing: u64) -> Vec<(u64, u64)> {

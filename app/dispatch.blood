@@ -7,7 +7,7 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         return
     }
     let is_fullscreen_enter = false
-    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_)
+    let skip_persist = msg is .SeekMs(_) || msg is .SetVolume(_) || msg is .SetEq(_, _) || msg is .SetAudioBoost(_) || msg is .SetVideoParam(_, _) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_)
     if msg is .SetSubtitleFont(_) || msg is .SetSubtitleSize(_) || msg is .SetSubtitlePosition(_) || msg is .ResetSubtitleStyle {
         s.subtitle_preview_until_ms = KinetoWinSys.now_ms() + 2500
     }
@@ -34,6 +34,10 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)
         }
+        .SelectAudio(idx) => {
+            select_audio_track(mut s, idx)
+            persist_state_native(s)
+        }
         .SelectSubtitle(idx) => {
             select_subtitle(mut s, idx)
             push_overlay_subtitle(s)
@@ -43,7 +47,8 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             let was_fs = s.fullscreen
             let sets_anime4k = other is .ToggleAnime4K || other is .SetAnime4KMode(_) || other is .SetAnime4KHigh(_)
             let sets_colors = other is .SetVideoParam(_, _) || other is .ResetColors
-            let sets_equalizer = other is .SetEq(_, _) || other is .SetEqPreset(_)
+            let sets_equalizer = other is .SetEq(_, _) || other is .SetEqPreset(_) || other is .SetAudioBoost(_)
+            let sets_delay = other is .ShiftAudio(_) || other is .ResetAudioDelay
             let moved = other is .SeekMs(_) || other is .Stop || other is .TrackEnded
             // Sound that follows a video also restarts with it, so that both begin together.
             let restarted = moved || other is .TogglePlay || other is .StepFrame(_) || other is .CycleSpeed || other is .SlowDown
@@ -52,9 +57,10 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
             if sets_anime4k { apply_anime4k(mut s) }
             if sets_colors { apply_colors(mut s) }
             if sets_equalizer { apply_equalizer(mut s) }
+            if sets_delay { apply_audio_delay(mut s) }
             if panel_shown(s) && s.drawer_tab == .Subtitles { ensure_subtitles_listed(mut s) }
             if s.smear.active && (moved || (restarted && s.smear.companion)) {
-                resync_smear(mut s.smear, s.position_ms)
+                resync_smear(mut s.smear, if s.smear.companion { audio_place(s.position_ms, s.audio_delay_ms) } else { s.position_ms })
             }
             is_fullscreen_enter = !was_fs && s.fullscreen
             if s.smear.active {

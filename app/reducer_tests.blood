@@ -226,3 +226,24 @@ test "each equalizer preset differs, keeps to the limits, and can be changed by 
         assert s.eq == EqBands.flat()
     }
 }
+
+test "another file starts without the audio delay and track, but keeps the boost and language" {
+    provide { MediaEngine.Memory } {
+        let s = three_tracks()
+        apply_msg(mut s, Msg.SelectTrack(0))
+        s.audio_number = 2
+        s.audio_language = "ara"
+        apply_msg(mut s, Msg.ShiftAudio(250))
+        apply_msg(mut s, Msg.ShiftAudio(-50))
+        apply_msg(mut s, Msg.SetAudioBoost(1.5))
+        assert s.audio_delay_ms == 200
+        // Opening the same file again keeps them.
+        apply_msg(mut s, Msg.SelectTrack(0))
+        assert s.audio_delay_ms == 200 && s.audio_number == 2
+        apply_msg(mut s, Msg.SelectTrack(1))
+        assert s.audio_delay_ms == 0 && s.audio_number == 0
+        let next = initial_state()
+        apply_persisted(mut next, to_persisted(s))
+        assert next.audio_boost == 1.5 && next.audio_language == "ara"
+    }
+}

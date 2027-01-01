@@ -24,7 +24,7 @@ priv fn advance_playback(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
         apply_msg(mut s, .SyncClock)
         // The decoder cannot change speed, so other speeds play without sound.
         if s.smear.active && s.speed == 1.0 {
-            let going = pump_smear_audio(mut s.smear, .Some(MediaEngine.position_ms()))
+            let going = pump_smear_audio(mut s.smear, .Some(audio_place(MediaEngine.position_ms(), s.audio_delay_ms)))
             if !going && s.smear.failures >= MAX_FAILURES {
                 close_smear_audio(mut s.smear)
                 s.smear.active = false

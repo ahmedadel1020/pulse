@@ -11,6 +11,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .UseUpdate => {}
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
+        .SelectAudio(_) => {}
         .SyncClock => {
             let live_pos = MediaEngine.position_ms()
             let live_dur = MediaEngine.duration_ms()
@@ -226,6 +227,18 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .SelectTab(tab) => {
             open_panel_tab(mut s, tab)
         }
+        .ShiftAudio(ms) => {
+            s.audio_delay_ms = clamp_audio_delay(s.audio_delay_ms + ms)
+            MediaEngine.set_audio_delay(s.audio_delay_ms)
+        }
+        .ResetAudioDelay => {
+            s.audio_delay_ms = 0
+            MediaEngine.set_audio_delay(0)
+        }
+        .SetAudioBoost(boost) => {
+            s.audio_boost = clamp_audio_boost(boost)
+            MediaEngine.set_audio_boost(s.audio_boost)
+        }
         .SetEq(band, db) => {
             let v = clamp_eq_db(db)
             if band == 0 { s.eq.b60 = v }
@@ -307,6 +320,9 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
     s.needs_fallback = false
     s.check_audio = false
     s.notice = ""
+    note_audio_file(mut s, t.path)
+    MediaEngine.set_audio(s.audio_number, s.audio_language)
+    MediaEngine.set_audio_delay(s.audio_delay_ms)
     let opened_dur = MediaEngine.open(t.path) catch {
         EngineError.OpenFailed { reason } => {
             fail_track(mut s, idx, "Cannot play ${t.title}: $reason")

@@ -18,6 +18,11 @@ pub service MediaEngine {
     fn set_volume(volume: f32)
     fn set_muted(muted: bool)
     fn set_speed(speed: f32)
+    /// The audio track for the next `open`, counted from 1, or 0 for the first one in `language`.
+    fn set_audio(number: u64, language: str)
+    /// Above zero, sound plays later. Takes effect at the next seek.
+    fn set_audio_delay(ms: i64)
+    fn set_audio_boost(boost: f32)
     fn set_eq(eq: EqBands)
     fn set_video_adjust(adj: VideoAdjust)
     fn position_ms() -> u64
@@ -42,6 +47,9 @@ pub layer MediaEngine.Memory: MediaEngine {
     fn set_volume(_volume: f32) {}
     fn set_muted(_muted: bool) {}
     fn set_speed(_speed: f32) {}
+    fn set_audio(_number: u64, _language: str) {}
+    fn set_audio_delay(_ms: i64) {}
+    fn set_audio_boost(_boost: f32) {}
     fn set_eq(_eq: EqBands) {}
     fn set_video_adjust(_adj: VideoAdjust) {}
     fn position_ms() -> u64 { 0 }

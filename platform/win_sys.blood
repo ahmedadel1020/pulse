@@ -7,6 +7,16 @@ pub extern service KinetoWinSys {
     /// 0 when the open file's sound plays, or it has none. Otherwise only its video plays: a positive
     /// number is the audio track, counted from 1, to decode here, and -1 means there is none.
     fn mf_missing_audio() -> i32 = "kineto_mf_missing_audio"
+    /// What the next file opens with: an audio track, counted from 1, or with 0 the first one in `language`.
+    fn mf_want_audio(number: i32, language: [u8]) = "kineto_mf_want_audio"
+    /// The audio track that plays, counted from 1, or 0.
+    fn mf_audio_number() -> i32 = "kineto_mf_audio_number"
+    /// Writes a line for each audio track and returns the length. See `parse_audio_tracks`.
+    fn mf_audio_tracks(mut out_buf: [u8]) -> i32 = "kineto_mf_audio_tracks"
+    /// Above zero, sound plays later. Takes effect at the next seek.
+    fn mf_set_audio_delay(ms: i32) = "kineto_mf_set_audio_delay"
+    /// 1 for the loudness of the file, up to 2 for twice that.
+    fn set_audio_boost(boost: f32) = "kineto_set_audio_boost"
     fn mf_play() = "kineto_mf_play"
     fn mf_pause() = "kineto_mf_pause"
     fn mf_stop() = "kineto_mf_stop"
@@ -59,10 +69,10 @@ pub extern service KinetoWinSys {
     /// Draws the video with Anime4K: `mode` is 0 for off, or 1 to 3 for A to C. Shows at once,
     /// unless `mf_needs_reopen`.
     fn set_anime4k(mode: i32, high: i32) = "kineto_set_anime4k"
-    /// Whether the file must be opened again for the Anime4K setting, changed colors, or the equalizer to
+    /// Whether the file must be opened again for the Anime4K setting, changed colors, or the sound settings to
     /// take effect. Windows plays files that need none of these on its own.
     fn mf_needs_reopen() -> i32 = "kineto_mf_needs_reopen"
-    /// Whether the open file plays sound that the equalizer cannot change.
+    /// Whether the open file plays sound that the sound settings cannot change.
     fn mf_equalizer_failed() -> i32 = "kineto_mf_equalizer_failed"
     /// 0 when Windows draws the open video, 1 when Pulse does, 2 when the graphics card is too slow for
     /// that, and -1 when it has failed.

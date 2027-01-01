@@ -47,6 +47,7 @@ priv fn settle_fallback(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, st
     let .Some(track) = current_track(s) else { return }
     ensure_subtitles_listed(mut s)
     if opened {
+        list_audio(mut s)
         s.quick_spots = mkv_quick_spots(track.path)
         check_anime4k_opened(mut s)
     }
@@ -67,9 +68,10 @@ priv fn start_companion_audio(mut s: PlayerState, path: str, number: u64) needs 
     if smear.active {
         smear.companion = true
         s.smear = move smear
-        seek_smear_stream(mut s.smear, s.position_ms, s.smear.index.duration_ms)
+        seek_smear_stream(mut s.smear, audio_place(s.position_ms, s.audio_delay_ms), s.smear.index.duration_ms)
         return
     }
+    s.audio_playing = 0
     let format = mkv_audio_label(path) ?? "this file's"
     show_notice(mut s, "No sound: Windows cannot decode $format audio")
 }
@@ -82,7 +84,10 @@ priv fn show_notice(mut s: PlayerState, text: str) needs { KinetoWinSys } {
 
 /// Plays what `smear` can decode of an MKV/WebM that Media Foundation refused.
 priv fn start_smear_fallback(mut s: PlayerState, path: str, summary: str) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
-    let smear = open_smear_session(path, 0)
+    s.audio_tracks = mkv_audio_tracks(path)
+    let number = if s.audio_number > 0 { s.audio_number } else { audio_in_language(s.audio_tracks.view_of(), s.audio_language) }
+    let smear = open_smear_session(path, number)
+    s.audio_playing = smear.audio_number
     if !smear.active {
         s.status_message = "${s.status_message}  [$summary]"
         return

@@ -1,0 +1,73 @@
+/// Chooses the audio track of the open file, and applies the delay and boost of its sound.
+namespace kineto
+
+/// Call after a file was opened: fills the list of its audio tracks.
+priv fn list_audio(mut s: PlayerState) needs { KinetoWinSys } {
+    let buf: Vec<u8> = Vec.filled(8192, 0u8)
+    let n = KinetoWinSys.mf_audio_tracks(mut buf.items.slice_mut(0, 8192))
+    s.audio_tracks = []
+    if n > 0 {
+        let text = std.text.from_utf8(buf.slice(0, n.to_u64())) catch { _ => "" }
+        s.audio_tracks = parse_audio_tracks(text)
+    }
+    s.audio_playing = KinetoWinSys.mf_audio_number().to_u64()
+}
+
+/// Plays entry `idx` of the list, and prefers its language in other files from now on.
+priv fn select_audio_track(mut s: PlayerState, idx: u64) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if idx >= s.audio_tracks.len() || s.audio_playing == idx + 1 || !s.track_open { return }
+    let track = AudioTrack { label: s.audio_tracks[idx].label.clone(), format: s.audio_tracks[idx].format.clone(), language: s.audio_tracks[idx].language.clone() }
+    let before = s.audio_playing
+    s.audio_number = idx + 1
+    if s.smear.active && !s.smear.companion {
+        reopen_sound(mut s)
+    } else {
+        reopen_track(mut s)
+    }
+    if s.audio_playing == idx + 1 {
+        if !language_name(track.language).is_empty() { s.audio_language = track.language.clone() }
+        show_brief(mut s, "Audio: ${track.label}")
+        return
+    }
+    show_notice(mut s, "Pulse cannot play this track: ${if track.format.is_empty() { track.label } else { track.format }}")
+    // Another track may have been opened in its place, so go back to the one from before.
+    s.audio_number = before
+    if before > 0 && s.audio_playing != before {
+        let notice = s.notice.clone()
+        reopen_track(mut s)
+        show_notice(mut s, notice)
+    }
+}
+
+/// Starts the sound again where it is, with the chosen track, in a file that Windows cannot open.
+priv fn reopen_sound(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let .Some(track) = current_track(s) else { return }
+    let at = s.position_ms
+    let status = s.status
+    close_smear_audio(mut s.smear)
+    start_smear_fallback(mut s, track.path, probe_mkv_summary(track.path) ?? "")
+    s.position_ms = at
+    resync_smear(mut s.smear, at)
+    s.status = status
+    s.smear.paused = status != .Playing
+}
+
+/// Plays the open file with a new delay.
+priv fn apply_audio_delay(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if !s.track_open || (s.smear.active && !s.smear.companion) { return }
+    if s.smear.active {
+        resync_smear(mut s.smear, audio_place(s.position_ms, s.audio_delay_ms))
+    } else if KinetoWinSys.mf_needs_reopen() != 0 {
+        reopen_track(mut s)
+    } else if s.status != .Stopped {
+        // Sound that is already on its way has the old delay.
+        MediaEngine.seek_ms(MediaEngine.position_ms())
+    }
+    check_sound_settings(mut s)
+}
+
+priv fn check_sound_settings(mut s: PlayerState) needs { KinetoWinSys } {
+    if s.track_open && KinetoWinSys.mf_equalizer_failed() != 0 {
+        show_notice(mut s, "The sound of this file cannot be changed")
+    }
+}
