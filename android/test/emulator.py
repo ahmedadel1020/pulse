@@ -288,8 +288,12 @@ def prepare():
     """What the other parts need of the first one."""
     global play
     adb("install", "-r", new)
-    shell(f"pm grant {PKG} android.permission.READ_MEDIA_VIDEO; pm grant {PKG} android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
     shell("settings put secure immersive_mode_confirmations confirmed")
+    # Pulse asks by itself only once, so the question has to be answered and not avoided.
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    tap("ALLOW ALL")
+    time.sleep(2)
     put_videos()
     time.sleep(3)
     shell(OPEN)
