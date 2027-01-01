@@ -26,6 +26,14 @@ class Store(context: Context) {
     var subtitleLanguage: String
         get() = prefs.getString("subtitle_language", "")!!
         set(v) = prefs.edit().putString("subtitle_language", v).apply()
+    /** Of the audio track chosen last. Other files start with this language when they have it. */
+    var audioLanguage: String
+        get() = prefs.getString("audio_language", "")!!
+        set(v) = prefs.edit().putString("audio_language", v).apply()
+    /** In percent. */
+    var boost: Int
+        get() = prefs.getInt("boost", 100)
+        set(v) = prefs.edit().putInt("boost", v).apply()
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()

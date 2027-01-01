@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.view.GestureDetector
@@ -52,6 +54,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val ACCENTS = listOf(0xE50914, 0xFF2E3B, 0x9B111E, 0xF43F5E, 0xF59E0B, 0x38BDF8, 0x10B981, 0xA855F7).map { it or (0xFF shl 24) }
 private const val INK = 0xFFF5F5F5.toInt()
@@ -63,7 +66,8 @@ private const val CLOSE_PANEL_AFTER_MS = 5000L
 
 @OptIn(UnstableApi::class)
 class MainActivity : Activity() {
-    private enum class Panel { SUBTITLES, SETTINGS }
+    private enum class Panel { AUDIO, SUBTITLES, SETTINGS }
+    private enum class Swipe { NONE, SEEK, BRIGHTNESS, VOLUME }
 
     private lateinit var store: Store
     private lateinit var renderers: PulseRenderers
@@ -78,6 +82,7 @@ class MainActivity : Activity() {
     private lateinit var clock: TextView
     private lateinit var playButton: ImageButton
     private lateinit var notice: TextView
+    private lateinit var unlock: TextView
     private lateinit var panel: ScrollView
     private lateinit var panelBody: LinearLayout
     private var updateLine: TextView? = null
@@ -87,10 +92,15 @@ class MainActivity : Activity() {
     private var dragging = false
     /** Subtitles were chosen for the open file, by the user or by [chooseSubtitles]. */
     private var subtitlesChosen = false
+    /** The place of the audio track that the user chose for the open file. */
+    private var audioChosen: Int? = null
+    /** Touches do nothing but offer to unlock. */
+    private var locked = false
     private var ticks = 0
     private val ui = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (player.isPlaying && shownPanel == null) showControls(false) }
     private val closePanel = Runnable { showPanel(null) }
+    private val hideUnlock = Runnable { unlock.visibility = View.GONE }
     private val hideNotice = Runnable { notice.visibility = View.GONE }
     private val tick = object : Runnable {
         override fun run() {
@@ -115,6 +125,8 @@ class MainActivity : Activity() {
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
         player.addListener(events)
+        renderers.sound.boost = store.boost / 100f
+        preferAudioLanguage()
         buildScreen()
         styleSubtitles()
         if (!openFrom(intent)) restoreLast()
@@ -124,6 +136,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        lock(false)
         openFrom(intent)
     }
 
@@ -160,7 +173,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
-        if (shownPanel != null) showPanel(null) else @Suppress("DEPRECATION") super.onBackPressed()
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     // Opening files
@@ -212,6 +225,7 @@ class MainActivity : Activity() {
     private fun open(uris: List<Uri>, play: Boolean) {
         savePosition()
         renderers.delayMs = 0
+        forgetAudio()
         forgetSubtitles()
         val items = uris.map {
             val name = name(it)
@@ -245,6 +259,30 @@ class MainActivity : Activity() {
         player.setMediaItems(items, index, at)
         player.prepare()
         tell("Subtitles: ${loaded.label}")
+    }
+
+    private fun preferAudioLanguage() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(store.audioLanguage.ifEmpty { null }).build()
+    }
+
+    private fun forgetAudio() {
+        renderers.sound.delayMs = 0
+        audioChosen = null
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
+    }
+
+    private fun audioTracks() = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+
+    /** Loading subtitles opens the file again, which forgets the chosen audio track. */
+    private fun keepAudio() {
+        val (group, index) = audioTracks().getOrNull(audioChosen ?: return) ?: return
+        if (!group.isTrackSelected(index)) showAudio(group, index)
+    }
+
+    private fun showAudio(group: Tracks.Group, index: Int) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
     }
 
     private fun forgetSubtitles() {
@@ -310,9 +348,12 @@ class MainActivity : Activity() {
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return showFile()
             renderers.delayMs = 0
+            val delayed = renderers.sound.delayMs != 0L
+            forgetAudio()
             forgetSubtitles()
             val at = item?.let { store.position(it.mediaId) } ?: 0
-            if (at > 0) player.seekTo(at)
+            // The sound keeps its delay until the next seek.
+            if (at > 0 || delayed) player.seekTo(at.coerceAtLeast(1))
             showFile()
         }
 
@@ -324,8 +365,10 @@ class MainActivity : Activity() {
             if (sound.isNotEmpty() && sound.none { it.isSupported }) {
                 tell("No sound: this phone cannot play ${sound[0].getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "this"} audio")
             }
+            keepAudio()
             chooseSubtitles(tracks)
-            if (shownPanel == Panel.SUBTITLES) fillPanel()
+            if (BuildConfig.DEBUG) for ((group, i) in audioTracks()) if (group.isTrackSelected(i)) Log.d("PulseAudio", "track ${trackName(group.getTrackFormat(i), 0)}")
+            if (shownPanel == Panel.SUBTITLES || shownPanel == Panel.AUDIO) fillPanel()
         }
 
         override fun onCues(cues: CueGroup) {
@@ -357,20 +400,28 @@ class MainActivity : Activity() {
                 return true
             }
             override fun onScroll(from: MotionEvent?, to: MotionEvent, dx: Float, dy: Float): Boolean {
-                if (from == null || shownPanel != null || player.duration <= 0) return true
-                if (swipeFrom < 0) {
-                    // Swipes from the sides belong to Android's back gesture.
+                if (from == null || shownPanel != null || player.currentMediaItem == null) return true
+                if (swipe == Swipe.NONE) {
+                    // Swipes from the edges belong to Android: back, home, and its own bars.
                     val side = dp(24)
-                    if (abs(to.x - from.x) < abs(to.y - from.y) || from.x < side || from.x > root.width - side) return true
-                    startSwipe(to.x)
+                    val end = dp(48)
+                    if (from.x < side || from.x > root.width - side || from.y < end || from.y > root.height - end) return true
+                    if (abs(to.x - from.x) >= abs(to.y - from.y)) {
+                        if (player.duration <= 0) return true
+                        startSwipe(to.x)
+                    } else startLevel(if (from.x < root.width / 2) Swipe.BRIGHTNESS else Swipe.VOLUME, to.y)
                 }
-                moveSwipe(to.x)
+                if (swipe == Swipe.SEEK) moveSwipe(to.x) else moveLevel(to.y)
                 return true
             }
         })
         // Otherwise holding a finger still first would end the gesture.
         gestures.setIsLongpressEnabled(false)
         video.setOnTouchListener { _, e ->
+            if (locked) {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) offerUnlock()
+                return@setOnTouchListener true
+            }
             gestures.onTouchEvent(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endSwipe()
             true
@@ -393,6 +444,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(8), dp(8), dp(20))
             addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
+            addView(icon(R.drawable.audio, "Audio") { togglePanel(Panel.AUDIO) })
             addView(icon(R.drawable.cc, "Subtitles") { togglePanel(Panel.SUBTITLES) })
             addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
         }
@@ -426,7 +478,10 @@ class MainActivity : Activity() {
                     addView(playButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginStart = dp(8); marginEnd = dp(8) })
                     addView(icon(R.drawable.next, "Next") { player.seekToNext(); showControls(true) })
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-                addView(icon(R.drawable.rotate, "Rotate screen") { rotate() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+                addView(row().apply {
+                    addView(icon(R.drawable.lock, "Lock screen") { if (player.currentMediaItem != null) lock(true) })
+                    addView(icon(R.drawable.rotate, "Rotate screen") { rotate() })
+                }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         controls.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -438,6 +493,14 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(notice, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+
+        unlock = chip("Unlock", false) { lock(false) }.apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0)
+            compoundDrawablePadding = dp(8)
+            setPadding(dp(18), 0, dp(20), 0)
+            visibility = View.GONE
+        }
+        root.addView(unlock, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
 
         panelBody = column().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
         // Every touch in the panel starts the five seconds again.
@@ -477,14 +540,16 @@ class MainActivity : Activity() {
         player.play()
     }
 
-    // Swiping sideways over the video
+    // Swiping over the video
 
-    private var swipeFrom = -1L
+    private var swipe = Swipe.NONE
+    private var swipeFrom = 0L
     private var swipeTo = 0L
     private var swipeX = 0f
     private var swipeSeekAt = 0L
 
     private fun startSwipe(x: Float) {
+        swipe = Swipe.SEEK
         swipeFrom = player.currentPosition
         swipeTo = swipeFrom
         swipeX = x
@@ -508,12 +573,60 @@ class MainActivity : Activity() {
     }
 
     private fun endSwipe() {
-        if (swipeFrom < 0) return
-        swipeFrom = -1
+        val done = swipe
+        swipe = Swipe.NONE
+        if (done != Swipe.SEEK) return
         dragging = false
         player.setSeekParameters(SeekParameters.EXACT)
         player.seekTo(swipeTo)
         showControls(true)
+    }
+
+    private val audio get() = getSystemService(AUDIO_SERVICE) as AudioManager
+    private var levelFrom = 0f
+    private var levelY = 0f
+
+    private fun startLevel(which: Swipe, y: Float) {
+        swipe = which
+        levelY = y
+        levelFrom = if (which == Swipe.VOLUME) {
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        } else window.attributes.screenBrightness.takeIf { it >= 0 } ?: try {
+            // Not set for this app yet, so it starts at the phone's own.
+            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        } catch (_: Settings.SettingNotFoundException) { 0.5f }
+    }
+
+    /** Most of the height of the screen goes from nothing to full. */
+    private fun moveLevel(y: Float) {
+        val level = (levelFrom + (levelY - y) / (root.height * 0.7f)).coerceIn(0f, 1f)
+        if (swipe == Swipe.VOLUME) {
+            val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (level * most).roundToInt(), 0) } catch (_: SecurityException) {}
+            tell("Volume ${audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / most}%")
+        } else {
+            window.attributes = window.attributes.apply { screenBrightness = level.coerceAtLeast(0.01f) }
+            tell("Brightness ${(level * 100).roundToInt()}%")
+        }
+    }
+
+    private fun lock(on: Boolean) {
+        if (locked == on) return
+        locked = on
+        showPanel(null)
+        if (on) {
+            tell("Screen locked")
+            offerUnlock()
+        } else {
+            ui.removeCallbacks(hideUnlock)
+            unlock.visibility = View.GONE
+        }
+    }
+
+    private fun offerUnlock() {
+        unlock.visibility = View.VISIBLE
+        ui.removeCallbacks(hideUnlock)
+        ui.postDelayed(hideUnlock, 3000)
     }
 
     private fun rotate() {
@@ -544,7 +657,8 @@ class MainActivity : Activity() {
         return if (s >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(Locale.ROOT, "%02d:%02d", s / 60, s % 60)
     }
 
-    private fun showControls(show: Boolean) {
+    private fun showControls(wanted: Boolean) {
+        val show = wanted && !locked
         controls.visibility = if (show) View.VISIBLE else View.GONE
         ui.removeCallbacks(hide)
         if (show && player.isPlaying) ui.postDelayed(hide, HIDE_AFTER_MS)
@@ -593,11 +707,50 @@ class MainActivity : Activity() {
     private fun fillPanel() {
         panelBody.removeAllViews()
         when (shownPanel) {
+            Panel.AUDIO -> fillAudio()
             Panel.SUBTITLES -> fillSubtitles()
             Panel.SETTINGS -> fillSettings()
             null -> {}
         }
     }
+
+    /** "English · Commentary", or "Track 2" when the file says nothing. */
+    private fun trackName(format: Format, place: Int): String {
+        val language = format.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
+        return listOfNotNull(language, format.label).distinct().joinToString(" · ").ifEmpty { "Track ${place + 1}" }
+    }
+
+    private fun fillAudio() {
+        heading("Audio track", first = true)
+        val tracks = audioTracks()
+        tracks.forEachIndexed { place, (group, i) ->
+            val format = group.getTrackFormat(i)
+            val channels = when (format.channelCount) { 6 -> " · 5.1"; 8 -> " · 7.1"; else -> "" }
+            choice(trackName(format, place) + channels, group.isTrackSelected(i)) {
+                audioChosen = place
+                format.language?.takeIf { it != "und" }?.let { store.audioLanguage = it; preferAudioLanguage() }
+                showAudio(group, i)
+            }
+        }
+        if (tracks.isEmpty()) panelBody.addView(text(if (player.currentMediaItem == null) "Open a file to see its audio tracks" else "This file has no sound that plays here", 13f, MUTED), line(28, 0))
+        slider("Volume boost", 100, 200, store.boost, "%") {
+            store.boost = it
+            renderers.sound.boost = it / 100f
+        }
+        val delay = renderers.sound.delayMs
+        heading("Audio delay: ${if (delay > 0) "+" else ""}$delay ms")
+        chips("−250" to { delayAudio(delay - 250) }, "−50" to { delayAudio(delay - 50) }, "0" to { delayAudio(0) }, "+50" to { delayAudio(delay + 50) }, "+250" to { delayAudio(delay + 250) })
+        panelBody.addView(text("Use + when you hear words before the lips move", 12f, MUTED), line(24, 6))
+    }
+
+    private fun delayAudio(ms: Long) {
+        renderers.sound.delayMs = ms.coerceIn(-5000, 5000)
+        seekInPlace()
+        fillPanel()
+    }
+
+    /** Starts sound and subtitles again. While paused, the player ignores a seek to the place where it is. */
+    private fun seekInPlace() = player.seekTo(player.currentPosition + if (player.isPlaying) 0 else 1)
 
     private fun fillSubtitles() {
         heading("Subtitles", first = true)
@@ -609,9 +762,7 @@ class MainActivity : Activity() {
         }
         for (group in groups) for (i in 0 until group.length) if (group.isTrackSupported(i)) {
             val format = group.getTrackFormat(i)
-            val language = format.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
-            val label = listOfNotNull(language, format.label).distinct().joinToString(" · ").ifEmpty { "Track ${groups.indexOf(group) + 1}" }
-            choice(label, group.isTrackSelected(i)) {
+            choice(trackName(format, groups.indexOf(group)), group.isTrackSelected(i)) {
                 store.subtitles = true
                 if (!isLoaded(format)) format.language?.let { store.subtitleLanguage = it }
                 showSubtitles(group, i)
@@ -628,7 +779,7 @@ class MainActivity : Activity() {
     private fun delay(change: Long) {
         renderers.delayMs = (renderers.delayMs + change).coerceIn(-60_000, 60_000)
         // Lines that were already passed have to be read again.
-        player.seekTo(player.currentPosition)
+        seekInPlace()
         fillPanel()
     }
 
@@ -748,8 +899,8 @@ class MainActivity : Activity() {
         for ((label, act) in all) addView(chip(label, false, act), LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
     })
 
-    private fun slider(label: String, from: Int, to: Int, value: Int, change: (Int) -> Unit) {
-        heading("$label: $value")
+    private fun slider(label: String, from: Int, to: Int, value: Int, unit: String = "", change: (Int) -> Unit) {
+        heading("$label: $value$unit")
         val caption = panelBody.getChildAt(panelBody.childCount - 1) as TextView
         panelBody.addView(SeekBar(this).apply {
             max = to - from
@@ -759,7 +910,7 @@ class MainActivity : Activity() {
             thumbTintList = ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, v: Int, byUser: Boolean) {
-                    if (byUser) { caption.text = "$label: ${v + from}"; change(v + from) }
+                    if (byUser) { caption.text = "$label: ${v + from}$unit"; change(v + from) }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) {}
                 override fun onStopTrackingTouch(bar: SeekBar) {}

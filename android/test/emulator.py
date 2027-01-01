@@ -207,6 +207,79 @@ time.sleep(1)
 xml = screen()
 expect("double taps play and pause", 'content-desc="Play"' in xml and seconds() > 0)
 
+# Swiping up and down: brightness on the left, volume on the right.
+def volume():
+    return int(re.search(r"volume is (\d+)", shell("cmd media_session volume --stream 3 --get")).group(1))
+
+
+def brightness():
+    found = re.findall(r"sbrt=([\d.]+)", shell("dumpsys window windows"))
+    return float(found[0]) if found else None
+
+
+shell("cmd media_session volume --stream 3 --set 5")
+at = seconds()
+shell("input swipe 800 1400 800 900 600")
+shot("8-volume")
+time.sleep(1)
+loud = volume()
+shell("input swipe 800 900 800 1400 600")
+time.sleep(1)
+expect(f"swiping on the right changes the volume (5, {loud}, {volume()})", loud > 7 and volume() < loud - 2)
+shell("input swipe 300 900 300 1700 600")
+time.sleep(1)
+dark = brightness()
+shell("input swipe 300 1700 300 900 600")
+shot("8-brightness")
+time.sleep(1)
+expect(f"swiping on the left changes the brightness ({dark}, {brightness()})", dark is not None and brightness() > dark + 0.2)
+expect("swiping up and down does not seek", abs(seconds() - at) <= 1)
+
+# A locked screen ignores everything but the unlock button.
+tap("Lock screen")
+time.sleep(4)
+shell("input swipe 300 900 700 900 500; input keyevent KEYCODE_BACK")
+xml = screen()
+shot("8-locked")
+expect("the locked screen shows only the unlock button", 'text="Unlock"' in xml and 'content-desc="Play"' not in xml)
+# The button hides again after three seconds, and any touch shows it.
+shell("input tap 540 600; input tap " + find("Unlock", xml))
+time.sleep(1)
+expect("unlocking brings the controls back, at the same place", 'content-desc="Play"' in screen() and abs(seconds() - at) <= 1)
+
+
+def logged(tag):
+    return [l.split(tag + ": ", 1)[1].strip() for l in shell(f"logcat -d -s {tag}").splitlines() if tag + ": " in l]
+
+
+# The audio track, delay, and boost.
+shell("logcat -c")
+tap("Audio")
+time.sleep(1)
+shot("8-audio")
+xml = screen()
+expect("both audio tracks are listed", 'text="English"' in xml and 'text="Japanese"' in xml)
+shell("input tap " + find("Japanese", xml))
+time.sleep(1.5)
+expect(f"the other audio track plays ({logged('PulseAudio')})", logged("PulseAudio")[-1:] == ["track Japanese"])
+xml = screen()
+shell("input tap " + find("+250", xml))
+time.sleep(1.5)
+xml = screen()
+expect(f"the audio delay changes ({logged('PulseSound')[-1:]})", "Audio delay: +250 ms" in xml and logged("PulseSound")[-1:] == ["delay 250 boost 1.0"])
+x, y = find("Volume boost", xml).split()
+shell(f"input tap {x} {y}")
+time.sleep(1)
+xml = screen()
+expect("the boost changes", re.search(r"Volume boost: 1[2-8]\d%", xml))
+shot("8-audio-changed")
+time.sleep(7)
+shell("logcat -c")
+shell(open_video("plain.mkv"))
+time.sleep(5)
+expect(f"the next file keeps the language, without the delay ({logged('PulseAudio')}, {logged('PulseSound')[-1:]})",
+       logged("PulseAudio")[-1:] == ["track Japanese"] and re.match(r"delay 0 boost 1\.[2-8]", logged("PulseSound")[-1]))
+
 # Most files do not say which subtitles to show. The phone is in English.
 for name in ("plain.mkv", "plain.mp4"):
     shell("logcat -c")

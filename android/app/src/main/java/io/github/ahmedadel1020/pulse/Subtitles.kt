@@ -11,16 +11,22 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.text.TextOutput
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 
-/** Shows subtitles [delayMs] later than the file says, or earlier when negative. */
+/** Shows subtitles [delayMs] later than the file says, or earlier when negative, and plays sound through [sound]. */
 @OptIn(UnstableApi::class)
 class PulseRenderers(context: Context) : DefaultRenderersFactory(context) {
     @Volatile var delayMs = 0L
+    val sound = SoundShaper()
+
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(SoundProcessor(sound))).build()
 
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
         val plain = ArrayList<Renderer>()
