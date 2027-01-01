@@ -34,7 +34,7 @@ Package {
                 "win/input.c"
                 "win/files.c"
                 "win/updater.c"
-                "win/thumbnails.c", "win/seek_picture.c"
+                "win/thumbnails.c", "win/seek_picture.c", "win/picture_file.c"
             ]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
             libs: [
@@ -55,6 +55,7 @@ Package {
                 "dxgi"
                 "dxguid"
                 "winhttp"
+                "windowscodecs"
                 "bcrypt"
                 "version"
                 "comctl32"

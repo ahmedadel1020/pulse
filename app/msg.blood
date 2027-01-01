@@ -106,6 +106,14 @@ pub enum Msg {
     SkipIntro
     /// Mark the start of the intro of this show, then its end, and then forget it.
     MarkIntro
+    /// The shows tab: a show by its key, and an episode by its file or key.
+    OpenShow(str)
+    CloseShow
+    PlayFile(str)
+    ToggleWatched(str)
+    TogglePosters
+    AddShowFolder
+    DropShowFolder(u64)
     /// Show the playlists in the queue tab, or the queue.
     ShowPlaylists(bool)
     PlayPlaylist(u64)

@@ -23,6 +23,9 @@ pub struct IntroState {
     /// Empty when it is no episode. Then nothing can be marked.
     pub show: str = ""
     pub title: str = ""
+    /// From `episode_key`, and whether it was marked as watched since it opened.
+    pub episode: str = ""
+    pub watched_noted: bool = false
     pub place: Option<Intro> = .None
     pub from_chapters: bool = false
     /// The start, while the end is not marked yet.
@@ -61,7 +64,7 @@ pub fn show_key(g: TitleGuess) -> str { if g.episode > 0 { simple(g.title) } els
 /// Takes what is known about the file at `path` that has just opened.
 pub fn note_intro(mut s: PlayerState, path: str, chapters: [Chapter]) {
     let g = guess_title(path)
-    s.intro = IntroState { path: path.clone(), show: show_key(g), title: g.title.clone(), place: intro_in(chapters, s.duration_ms) }
+    s.intro = IntroState { path: path.clone(), show: show_key(g), title: g.title.clone(), episode: episode_key(g), place: intro_in(chapters, s.duration_ms) }
     s.intro.from_chapters = s.intro.place.is_some()
     if s.intro.from_chapters || s.intro.show.is_empty() { return }
     for known in s.intros { if known.show == s.intro.show { s.intro.place = .Some(Intro { from_ms: known.from_ms, to_ms: known.to_ms }) } }

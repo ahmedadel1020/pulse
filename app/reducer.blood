@@ -39,6 +39,18 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             if offers_intro(s) { if s.intro.place is .Some(intro) { apply_msg(mut s, .SeekMs(intro.to_ms)) } }
         }
         .MarkIntro => mark_intro(mut s)
+        .OpenShow(key) => { s.show_open = move key }
+        .CloseShow => { s.show_open = "" }
+        .ToggleWatched(key) => {
+            let on = !is_one_of(key, s.watched.view_of())
+            set_watched(mut s.watched, key, on)
+        }
+        .TogglePosters => { s.show_posters = !s.show_posters }
+        .DropShowFolder(idx) => {
+            if idx < s.show_folders.len() { let _ = s.show_folders.remove(idx) ?? "" }
+            s.shows_fresh = false
+        }
+        .PlayFile(_) | .AddShowFolder => {}
         .ShowPlaylists(on) => {
             s.playlists_shown = on
             s.playlist_doomed = .None

@@ -17,7 +17,12 @@ pub enum DrawerTab {
     Subtitles
     Look
     Recent
+    Shows
 }
+
+/// What the web is being asked for a poster.
+@derive(Copy, Eq, Show)
+pub enum PosterStep { Idle, Title, Picture }
 
 /// Whether the open file gives pictures for the seek bar.
 @derive(Copy, Eq, Show)
@@ -142,6 +147,22 @@ pub struct PlayerState {
     /// Where the open file has its intro, and the ones marked for whole shows.
     pub intro: IntroState = IntroState {}
     pub intros: Vec<ShowIntro> = []
+    /// Shows in the folders of played episodes and in `show_folders`, as of the last look.
+    pub shows: Vec<TvShow> = []
+    pub shows_fresh: bool = false
+    pub show_folders: Vec<str> = []
+    /// The key of the show whose page is open, or empty.
+    pub show_open: str = ""
+    /// From `episode_key`.
+    pub watched: Vec<str> = []
+    /// Get posters from the internet, which tells the service the names of the shows.
+    pub show_posters: bool = false
+    pub posters: Vec<ShowPoster> = []
+    pub poster_images: Vec<PosterImage> = []
+    /// Not tried again until Pulse starts anew.
+    pub posters_failed: Vec<str> = []
+    pub poster_step: PosterStep = .Idle
+    pub poster_show: str = ""
     pub playlists: Vec<Playlist> = []
     /// The queue tab shows the playlists.
     pub playlists_shown: bool = false
@@ -327,6 +348,10 @@ pub struct PersistedState {
     pub resume: Vec<ResumeEntry> = []
     pub playlists: Vec<Playlist> = []
     pub intros: Vec<ShowIntro> = []
+    pub show_folders: Vec<str> = []
+    pub watched: Vec<str> = []
+    pub show_posters: bool = false
+    pub posters: Vec<ShowPoster> = []
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
@@ -368,6 +393,10 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         resume: move resume
         playlists: s.playlists.clone()
         intros: s.intros.clone()
+        show_folders: s.show_folders.clone()
+        watched: s.watched.clone()
+        show_posters: s.show_posters
+        posters: s.posters.clone()
     }
 }
 
@@ -401,6 +430,10 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.resume = saved.resume.clone()
     s.playlists = saved.playlists.clone()
     s.intros = saved.intros.clone()
+    s.show_folders = saved.show_folders.clone()
+    s.watched = saved.watched.clone()
+    s.show_posters = saved.show_posters
+    s.posters = saved.posters.clone()
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)

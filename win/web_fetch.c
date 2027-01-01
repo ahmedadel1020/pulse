@@ -104,3 +104,25 @@ int32_t kineto_web_take(uint8_t *out_ptr, size_t out_cap) {
     g_web = NULL;
     return size;
 }
+
+// Writes what has arrived to a new file, in a folder that is made for it, and forgets it.
+int32_t kineto_web_save(const uint8_t *path_ptr, size_t path_len) {
+    wchar_t path[1024], dir[1024];
+    int32_t ok = 0;
+    if (kineto_web_state() == 1 && kw_utf8_to_wide(path_ptr, path_len, path, 1024)) {
+        wcscpy_s(dir, 1024, path);
+        wchar_t *end = wcsrchr(dir, L'\\');
+        if (end) *end = 0;
+        CreateDirectoryW(dir, NULL);
+        HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        DWORD wrote = 0;
+        if (file != INVALID_HANDLE_VALUE) {
+            ok = WriteFile(file, g_web->bytes, g_web->size, &wrote, NULL) && wrote == g_web->size;
+            CloseHandle(file);
+            if (!ok) DeleteFileW(path);
+        }
+    }
+    release_job(g_web);
+    g_web = NULL;
+    return ok;
+}

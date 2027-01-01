@@ -92,6 +92,16 @@ pub fn main() -> u8 {
                             s.seek_picture.image = image
                             r.invalidate_all()
                         }
+                        if watch_shows(mut s) { r.invalidate_all() }
+                        if watch_posters(mut s) is .Some(loaded) {
+                            let (show, rgba) = move loaded
+                            let image = ui.ImageId.none()
+                            let _ = r.with_window(ui.app.MAIN) { mut win =>
+                                image = win.upload_image(rgba.view_of(), POSTER_W, POSTER_H)
+                            }
+                            s.poster_images.push(PosterImage { show, image })
+                            r.invalidate_all()
+                        }
                         if poll_thumbnail(mut s) is .Some(rgba) {
                             let image = ui.ImageId.none()
                             if rgba.len() > 0 {

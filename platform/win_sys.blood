@@ -17,6 +17,10 @@ pub extern service KinetoWinSys {
     fn web_state() -> i32 = "kineto_web_state"
     /// Hands over the text as UTF-8 and forgets it. Returns its length, or a negative number.
     fn web_take(mut out_buf: [u8]) -> i32 = "kineto_web_take"
+    /// Writes what has arrived to a file, in a folder that is made for it, and forgets it. Returns 0 when that failed.
+    fn web_save(path: [u8]) -> i32 = "kineto_web_save"
+    /// Reads a picture file, stretched to this size. Returns 0 when it cannot be read.
+    fn picture_load(path: [u8], w: i32, h: i32, mut out_rgba: [u8]) -> i32 = "kineto_picture_load"
     /// Closes the open file, for when the next one is not ready yet.
     fn mf_close() = "kineto_mf_close"
     /// Keeps the picture on screen while the open file is opened again.

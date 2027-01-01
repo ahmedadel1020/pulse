@@ -48,6 +48,8 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .SubmitEntry => submit_entry(mut s)
         .PlayPlaylist(idx) => play_playlist(mut s, idx)
         .OpenRecent(idx) => open_recent(mut s, idx)
+        .PlayFile(path) => play_from_show(mut s, path)
+        .AddShowFolder => add_show_folder(mut s)
         .OpenSubtitle => {
             open_subtitle_file(mut s)
             push_overlay_subtitle(s)

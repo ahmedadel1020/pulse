@@ -1,0 +1,151 @@
+/// Finds the user's shows on the disk, notes what was watched, and gets posters.
+namespace kineto
+
+const MAX_SHOW_FOLDERS: u64 = 400
+const POSTER_W: u64 = 200
+const POSTER_H: u64 = 300
+
+/// Keeps the list of shows fresh while it is open, and notes a watched episode. Returns whether something changed.
+priv fn watch_shows(mut s: PlayerState) -> bool needs { std.sys.Fs, KinetoWinSys } {
+    let changed = note_watched(mut s)
+    if !(panel_shown(s) && s.drawer_tab == .Shows) {
+        s.shows_fresh = false
+        return changed
+    }
+    if s.shows_fresh { return changed }
+    s.shows_fresh = true
+    s.shows = group_shows(show_files(s).view_of())
+    true
+}
+
+priv fn note_watched(mut s: PlayerState) -> bool needs { KinetoWinSys } {
+    if s.intro.watched_noted || s.intro.episode.is_empty() || !s.track_open || !is_watched_at(s.position_ms, s.duration_ms) { return false }
+    // Another file may have just opened.
+    let same = if current_track(s) is .Some(track) { track.path == s.intro.path } else { false }
+    if !same { return false }
+    s.intro.watched_noted = true
+    set_watched(mut s.watched, s.intro.episode, true)
+    persist_state_native(s)
+    true
+}
+
+/// Media files in the added folders and below, and in the folders of episodes that were played.
+priv fn show_files(s: PlayerState) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let left = MAX_SHOW_FOLDERS
+    for dir in s.show_folders { walk_folder(dir, 3, mut seen, mut left, mut out) }
+    for e in s.resume {
+        if is_link(e.path) || guess_title(e.path).episode == 0 { continue }
+        let (dir, name) = split_folder(e.path)
+        if dir.is_empty() { continue }
+        let (above, _) = split_folder(dir)
+        if is_season_folder(file_title(dir)) && !above.is_empty() && name != "" {
+            walk_folder(above, 1, mut seen, mut left, mut out)
+        } else {
+            walk_folder(dir, 0, mut seen, mut left, mut out)
+        }
+    }
+    out
+}
+
+priv fn split_folder(path: str) -> (str, str) {
+    let parts = path.split("\\")
+    let name = parts.pop() catch { _ => return ("", "") }
+    (std.text.join(parts, "\\"), name)
+}
+
+priv fn walk_folder(dir: str, depth: u64, mut seen: Set<str>, mut left: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if left == 0 || !seen.insert(std.text.ascii_lower_str(dir)) { return }
+    left -= 1
+    out.append_move(folder_media(dir))
+    if depth == 0 { return }
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
+    for entry in entries {
+        if entry.kind == .Dir && !entry.hidden { walk_folder("$dir\\${entry.name}", depth - 1, mut seen, mut left, mut out) }
+    }
+}
+
+priv fn add_show_folder(mut s: PlayerState) needs { KinetoWinSys } {
+    let .Some(dir) = pick_native_folder() else { return }
+    s.shows_fresh = false
+    if !s.show_folders.contains(dir) { s.show_folders.push(dir) }
+    persist_state_native(s)
+}
+
+/// Plays an episode, or looks at the folders again when it is gone.
+priv fn play_from_show(mut s: PlayerState, path: str) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if std.sys.Fs.exists(path) ?? false {
+        play_episode(mut s, path)
+    } else {
+        s.shows_fresh = false
+        show_notice(mut s, "${file_title(path)} was moved or deleted")
+    }
+}
+
+priv fn poster_path(s: PlayerState, id: str) -> str {
+    let (dir, _) = split_folder(s.state_path.replace("/", "\\"))
+    "$dir\\posters\\$id.img"
+}
+
+/// Gets one missing poster at a time, while the shows are open and the user wants them. Returns its show and pixels.
+priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { KinetoWinSys, std.sys.Fs } {
+    // Both use the same place for answers from the web, and subtitles go first.
+    if s.online.step != .Idle {
+        s.poster_step = .Idle
+        return .None
+    }
+    if s.poster_step != .Idle {
+        if KinetoWinSys.web_state() == 0 { return .None }
+        let show = s.poster_show.clone()
+        let step = s.poster_step
+        s.poster_step = .Idle
+        if step == .Title {
+            let found: Option<ShowPoster> = if take_web() is .Some(text) { read_poster(text, show) } else { .None }
+            if found is .Some(poster) {
+                s.posters.push(ShowPoster { show: poster.show.clone(), id: poster.id.clone(), url: poster.url.clone() })
+                persist_state_native(s)
+            } else {
+                s.posters_failed.push(show)
+            }
+            return .None
+        }
+        for p in s.posters {
+            if p.show == show {
+                let path = poster_path(s, p.id)
+                if KinetoWinSys.web_save(std.bytes.of_str(path).view_of()) == 0 { s.posters_failed.push(show.clone()) }
+            }
+        }
+        return .None
+    }
+    if !s.show_posters || !panel_shown(s) || s.drawer_tab != .Shows { return .None }
+    for show in s.shows {
+        if s.posters_failed.contains(show.key) { continue }
+        let known: Option<u64> = .None
+        for i in 0..s.posters.len() { if s.posters[i].show == show.key { known = .Some(i) } }
+        let .Some(i) = known else {
+            s.poster_step = .Title
+            s.poster_show = show.key.clone()
+            fetch_web(title_query(TitleGuess { title: show.title.clone(), season: 1, episode: 1 }))
+            return .None
+        }
+        if s.posters[i].id.is_empty() { continue }
+        let loaded = false
+        for image in s.poster_images { if image.show == show.key { loaded = true } }
+        if loaded { continue }
+        let path = poster_path(s, s.posters[i].id)
+        if !(std.sys.Fs.exists(path) ?? false) {
+            s.poster_step = .Picture
+            s.poster_show = show.key.clone()
+            fetch_web(s.posters[i].url)
+            return .None
+        }
+        let size = POSTER_W * POSTER_H * 4
+        let buf: Vec<u8> = Vec.filled(size, 0u8)
+        if KinetoWinSys.picture_load(std.bytes.of_str(path).view_of(), POSTER_W.to_i32(), POSTER_H.to_i32(), mut buf.items.slice_mut(0, size)) != 0 {
+            return .Some((show.key.clone(), move buf))
+        }
+        s.posters_failed.push(show.key.clone())
+    }
+    .None
+}
