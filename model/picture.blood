@@ -1,0 +1,54 @@
+/// How the picture fills the window.
+namespace kineto
+
+@derive(Copy, Eq, Show)
+pub enum PictureFit {
+    /// All of the picture, with black bars beside or above it.
+    Fit
+    /// No bars; what does not fit is cut off.
+    Fill
+    /// No bars and nothing cut off, in the wrong shape.
+    Stretch
+}
+
+pub fn picture_fit_name(fit: PictureFit) -> str {
+    match fit {
+        .Fit => "Fit"
+        .Fill => "Fill"
+        .Stretch => "Stretch"
+    }
+}
+
+pub fn picture_fit_hint(fit: PictureFit) -> str {
+    match fit {
+        .Fit => "Shows the whole picture."
+        .Fill => "Removes black bars by cutting off the edges."
+        .Stretch => "Removes black bars by changing the shape."
+    }
+}
+
+/// The name in the settings file.
+pub fn picture_fit_tag(fit: PictureFit) -> str { std.text.ascii_lower_str(picture_fit_name(fit)) }
+
+pub fn parse_picture_fit(tag: str) -> PictureFit {
+    match tag {
+        "fill" => .Fill
+        "stretch" => .Stretch
+        _ => .Fit
+    }
+}
+
+/// The number that `KinetoWinSys.set_picture_fit` takes.
+pub fn picture_fit_code(fit: PictureFit) -> i32 {
+    match fit { .Fit => 0, .Fill => 1, .Stretch => 2 }
+}
+
+pub fn next_picture_fit(fit: PictureFit) -> PictureFit {
+    match fit { .Fit => .Fill, .Fill => .Stretch, .Stretch => .Fit }
+}
+
+/// Name for a saved picture: the title, cut when it is long, and the time in the file.
+pub fn saved_picture_name(title: str, at_ms: u64) -> str {
+    let short = if title.len() > 90 { title[0..title.floor_char_boundary(90)].clone() } else { title.clone() }
+    "$short ${format_timecode(at_ms)}"
+}

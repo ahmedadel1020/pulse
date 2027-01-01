@@ -26,7 +26,7 @@ Package {
                 "win/context.c"
                 "win/host_window.c"
                 "win/video_window.c"
-                "win/subtitle_overlay.c"
+                "win/subtitle_overlay.c", "win/mini_player.c", "win/snapshot.c"
                 "win/media_session.c", "win/patched_file.c"
                 "win/anime4k.c"
                 "win/equalizer.c"

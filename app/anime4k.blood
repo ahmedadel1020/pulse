@@ -70,7 +70,7 @@ priv fn watch_anime4k(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std
     let state = KinetoWinSys.anime4k_state()
     if state == 2 && s.anime4k && !s.anime4k_slow_told {
         s.anime4k_slow_told = true
-        show_notice(mut s, if s.anime4k_high { "Anime4K is too slow here. Choose Fast in Color" } else { "Anime4K is too slow for this video" })
+        show_notice(mut s, if s.anime4k_high { "Anime4K is too slow here. Choose Fast in Picture" } else { "Anime4K is too slow for this video" })
     }
     if state == -1 {
         let was_on = s.anime4k

@@ -69,6 +69,8 @@ typedef struct KinetoWinCtx {
     // See kineto_mf_missing_audio.
     int missing_audio;
     int fullscreen;
+    int mini; // See mini_player.c.
+    int picture_fit; // 0 shows all of the picture, 1 fills the window and cuts off the rest, 2 stretches.
     // The next session draws video as Windows does, whatever the settings.
     int plain_video;
     // The next session plays sound without the equalizer.
@@ -124,6 +126,8 @@ typedef struct KinetoWinCtx {
     wchar_t sub_font[LF_FACESIZE];
     int sub_size;
     int sub_position;
+    uint32_t sub_color; // 0xRRGGBB
+    int sub_background; // Percent of black behind the text.
     char last_error[256];
     IMFMediaSession *session;
     IMFMediaSource *source;
@@ -145,8 +149,8 @@ typedef struct KinetoWinCtx {
     KwEqualizer wasapi_eq;
 
     // Global media key edge tracking (works even when the EVR video window has focus).
-    uint8_t prev_key_state[17];
-    ULONGLONG key_repeat_at[17];
+    uint8_t prev_key_state[20];
+    ULONGLONG key_repeat_at[20];
     int hotkeys_init;
 } KinetoWinCtx;
 
@@ -171,6 +175,13 @@ void kw_pump_session(void);
 IMFByteStream *kw_open_patched_file(const wchar_t *wpath, const uint8_t *header, size_t header_len, uint64_t resume_at);
 void kw_show_just_above(HWND hwnd, HWND base, int x, int y, int w, int h);
 HWND kw_ensure_video_window(void);
+double kw_video_aspect(void);
+void kw_fit_picture(int fit, double aspect, int win_w, int win_h, int *w, int *h);
+void kw_size_video(int w, int h);
+
+// mini_player.c
+void kw_sync_mini(void);
+int kw_mini_mouse(UINT msg);
 
 // subtitle_overlay.c
 void kw_update_subtitle_overlay_bounds(int force_repaint);
@@ -197,6 +208,9 @@ int kw_a4k_still_done(void);
 void kw_a4k_end_still(void);
 void kw_a4k_shutdown(void);
 void kw_a4k_resize(int w, int h);
+void kw_a4k_set_fit(int fit);
+double kw_a4k_aspect(void);
+uint8_t *kw_a4k_picture(int *w, int *h);
 
 // media_session.c
 float kw_effective_volume(void);

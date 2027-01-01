@@ -9,6 +9,7 @@ priv fn hydrate_state(mut s: PlayerState) needs { std.sys.Env, std.sys.Fs, Media
     MediaEngine.set_eq(s.eq)
     MediaEngine.set_audio_boost(s.audio_boost)
     MediaEngine.set_video_adjust(s.video_adjust)
+    KinetoWinSys.set_picture_fit(picture_fit_code(s.picture_fit))
     MediaEngine.set_volume(s.volume)
     MediaEngine.set_muted(s.muted)
     MediaEngine.set_speed(s.speed)

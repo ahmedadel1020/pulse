@@ -107,9 +107,10 @@ priv fn studio_deck(mut v: ui.View<Msg>, s: PlayerState, deck_w: f32) {
                     icon_button(mut v, "btn_repeat", if s.repeat == .One { ICON_REPEAT_ONE } else { ICON_REPEAT }, repeat_label(s.repeat), 38.0, 15.0, if s.repeat == .Off { INK_MUTED } else { accent_text_hex(s.accent) }, Msg.CycleRepeat)
                 }
                 v.row("right", ui.Box { w: .Fixed { pt: side }, gap: 8.0, align: .Center, justify: .End }) { mut v =>
-                    volume_control(mut v, s, 100.0, look)
+                    volume_control(mut v, s, if side > 330.0 { 100.0 } else { 70.0 }, look)
                     anime4k_button(mut v, s)
                     cc_button(mut v, s)
+                    mini_button(mut v)
                     fullscreen_button(mut v, s)
                 }
             }

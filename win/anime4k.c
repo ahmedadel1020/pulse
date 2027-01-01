@@ -63,6 +63,11 @@ static struct {
 
     // Shared, under `lock`.
     int quit;
+    int fit; // As `picture_fit` in kineto_internal.h.
+    int shot_wanted;
+    uint8_t *shot;
+    int shot_w, shot_h;
+    HANDLE shot_done;
     int mode; // 0 off, 1 to 3 for A to C.
     int high;
     uint8_t *frame;
@@ -102,6 +107,7 @@ static struct {
     struct { const uint32_t *code; ID3D11PixelShader *shader; } shaders[160];
     int shader_count;
     float drawn_adjust[3];
+    int drawn_fit;
     int prepared; // Bits of the presets that have been drawn on this device.
 } g;
 
@@ -357,15 +363,14 @@ static int upload(const uint8_t *nv12, const FrameFormat *f) {
     return 1;
 }
 
+static double shape_of(const FrameFormat *f) {
+    return (double)f->width * f->pixel_aspect / (double)f->height;
+}
+
 // Draws the uploaded frame into `target`, which is `win_w` by `win_h`, with black around it.
 static int render(const FrameFormat *f, int mode, int high, ID3D11RenderTargetView *target, int win_w, int win_h) {
-    float aspect = (float)f->width * f->pixel_aspect / (float)f->height;
-    int out_w = win_w, out_h = (int)((float)win_w / aspect + 0.5f);
-    if (out_h > win_h) {
-        out_h = win_h;
-        out_w = (int)((float)win_h * aspect + 0.5f);
-        if (out_w > win_w) out_w = win_w;
-    }
+    int out_w, out_h;
+    kw_fit_picture(g.drawn_fit, shape_of(f), win_w, win_h, &out_w, &out_h);
     if (out_w < 1 || out_h < 1) return 1;
 
     for (int i = 0; i < A4K_MAX_TEXTURES; i++) g.pool[i].in_use = g.pool[i].touched = 0;
@@ -477,6 +482,51 @@ static int present(const FrameFormat *f, int mode, int high) {
     return ok && SUCCEEDED(IDXGISwapChain_Present(g.swap, 0, 0));
 }
 
+// Draws all of the picture on its own, and keeps the pixels in `g.shot`.
+static void take_shot(const FrameFormat *f, int mode, int high) {
+    int w = (int)((double)f->height * shape_of(f) + 0.5), h = f->height;
+    // Anime4K has more to show than the file has.
+    if (mode > 0 && w <= 2048 && h <= 2048) { w *= 2; h *= 2; }
+    D3D11_TEXTURE2D_DESC td = {0};
+    td.Width = (UINT)w;
+    td.Height = (UINT)h;
+    td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D *drawn = NULL, *copy = NULL;
+    ID3D11RenderTargetView *target = NULL;
+    uint8_t *pixels = NULL;
+    int fit = g.drawn_fit;
+    g.drawn_fit = 0;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(g.device, &td, NULL, &drawn)) &&
+        SUCCEEDED(ID3D11Device_CreateRenderTargetView(g.device, (ID3D11Resource *)drawn, NULL, &target)) &&
+        render(f, mode, high, target, w, h)) {
+        td.BindFlags = 0;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(g.device, &td, NULL, &copy))) {
+            ID3D11DeviceContext_CopyResource(g.ctx, (ID3D11Resource *)copy, (ID3D11Resource *)drawn);
+            if (SUCCEEDED(ID3D11DeviceContext_Map(g.ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &map))) {
+                pixels = malloc((size_t)w * (size_t)h * 4);
+                for (int y = 0; pixels && y < h; y++) memcpy(pixels + (size_t)y * (size_t)w * 4, (uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)w * 4);
+                ID3D11DeviceContext_Unmap(g.ctx, (ID3D11Resource *)copy, 0);
+            }
+        }
+    }
+    g.drawn_fit = fit;
+    ID3D11DeviceContext_OMSetRenderTargets(g.ctx, 0, NULL, NULL);
+    RELEASE(copy);
+    RELEASE(target);
+    RELEASE(drawn);
+    EnterCriticalSection(&g.lock);
+    free(g.shot);
+    g.shot = pixels;
+    g.shot_w = w;
+    g.shot_h = h;
+    LeaveCriticalSection(&g.lock);
+}
+
 static DWORD WINAPI render_main(LPVOID arg) {
     (void)arg;
     uint8_t *mine = NULL;
@@ -489,6 +539,8 @@ static DWORD WINAPI render_main(LPVOID arg) {
         EnterCriticalSection(&g.lock);
         int quit = g.quit, mode = g.mode, high = g.high;
         memcpy(g.drawn_adjust, g.adjust, sizeof(g.adjust));
+        g.drawn_fit = g.fit;
+        int shot = g.shot_wanted;
         int fresh = g.frame_is_new;
         if (fresh) {
             // Swap the buffers, so that the next frame can arrive while this one is drawn.
@@ -511,6 +563,13 @@ static DWORD WINAPI render_main(LPVOID arg) {
         if (ok && mode > 0 && !(g.prepared & preset)) ok = present(&format, 0, 0);
         ok = ok && present(&format, mode, high);
         if (ok) g.prepared |= preset;
+        if (ok && shot) {
+            take_shot(&format, mode, high);
+            EnterCriticalSection(&g.lock);
+            g.shot_wanted = 0;
+            LeaveCriticalSection(&g.lock);
+            SetEvent(g.shot_done);
+        }
         if (ok) {
             failures = 0;
         } else {
@@ -787,6 +846,52 @@ void kw_a4k_stop(void) {
     g.frame_is_new = 0;
 }
 
+static void make_lock(void);
+
+void kw_a4k_set_fit(int fit) {
+    make_lock();
+    EnterCriticalSection(&g.lock);
+    g.fit = fit;
+    LeaveCriticalSection(&g.lock);
+    SetEvent(g.wake);
+}
+
+// Width over height of the video that this renderer draws, or 0 before its first frame.
+double kw_a4k_aspect(void) {
+    if (!g.thread) return 0;
+    EnterCriticalSection(&g.lock);
+    double aspect = g.known_size && g.known.height > 0 ? shape_of(&g.known) : 0;
+    LeaveCriticalSection(&g.lock);
+    return aspect;
+}
+
+// The picture that shows now, as blue, green, red, and an unused byte for each pixel, or NULL. Free it.
+uint8_t *kw_a4k_picture(int *w, int *h) {
+    if (!g.thread) return NULL;
+    ResetEvent(g.shot_done);
+    EnterCriticalSection(&g.lock);
+    g.shot_wanted = 1;
+    LeaveCriticalSection(&g.lock);
+    SetEvent(g.wake);
+    HANDLE either[2] = { g.shot_done, g.thread };
+    ULONGLONG until = GetTickCount64() + 3000;
+    for (;;) {
+        ULONGLONG now = GetTickCount64();
+        // As in kw_a4k_stop, the thread may need this one to answer.
+        if (now >= until || MsgWaitForMultipleObjects(2, either, FALSE, (DWORD)(until - now), QS_SENDMESSAGE) != WAIT_OBJECT_0 + 2) break;
+        MSG msg;
+        PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    EnterCriticalSection(&g.lock);
+    uint8_t *pixels = g.shot;
+    *w = g.shot_w;
+    *h = g.shot_h;
+    g.shot = NULL;
+    g.shot_wanted = 0;
+    LeaveCriticalSection(&g.lock);
+    return pixels;
+}
+
 int kw_a4k_running(void) {
     return g.thread != NULL;
 }
@@ -821,6 +926,7 @@ static void make_lock(void) {
     if (g.lock_ready) return;
     InitializeCriticalSection(&g.lock);
     g.wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g.shot_done = CreateEventW(NULL, TRUE, FALSE, NULL);
     g.adjust[0] = g.adjust[1] = g.adjust[2] = 1.0f;
     g.lock_ready = 1;
 }

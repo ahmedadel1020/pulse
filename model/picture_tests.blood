@@ -1,0 +1,32 @@
+/// Picture size, saved pictures, and subtitle colors.
+namespace kineto
+
+test "the picture size goes around and survives a restart" {
+    assert next_picture_fit(next_picture_fit(next_picture_fit(.Fit))) == .Fit
+    for fit in [PictureFit.Fit, PictureFit.Fill, PictureFit.Stretch] { assert parse_picture_fit(picture_fit_tag(fit)) == fit }
+    assert parse_picture_fit("") == .Fit
+    provide { MediaEngine.Memory } {
+        let s = initial_state()
+        apply_msg(mut s, Msg.CyclePictureFit)
+        assert s.picture_fit == .Fill
+        apply_msg(mut s, Msg.SetSubtitleColor(1))
+        apply_msg(mut s, Msg.SetSubtitleBackground(60.0))
+        let t = initial_state()
+        apply_persisted(mut t, decode_state(encode_state(to_persisted(s)))?)
+        assert t.picture_fit == .Fill
+        assert t.subtitle_style.color == SUBTITLE_COLORS[1].0 && t.subtitle_style.background == 60.0
+    }
+}
+
+test "subtitle colors from an edited settings file are checked" {
+    let s = valid_subtitle_style(SubtitleStyle { color: "pink", background: 400.0 })
+    assert s.color == "White" && s.background == 100.0
+    assert subtitle_color_hex("Yellow") != subtitle_color_hex("White")
+}
+
+test "a saved picture is named after the video and the time" {
+    assert saved_picture_name("Film", 754000) == "Film ${format_timecode(754000)}"
+    let long = ""
+    for _i in 0..60 { long.push("ي") }
+    assert saved_picture_name(long, 0).len() < 110
+}

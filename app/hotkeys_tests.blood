@@ -10,6 +10,8 @@ test "hotkey mapping decodes media keys and seek/volume shortcuts" {
     assert hotkey_to_msg(10, s) == .Some(.ToggleFullscreen)
     assert hotkey_to_msg(12, s) == .Some(.StepFrame(1))
     assert hotkey_to_msg(16, s) == .Some(.OpenSettings)
+    assert hotkey_to_msg(17, s) == .Some(.ToggleMini)
+    assert hotkey_to_msg(18, s) == .Some(.CyclePictureFit)
 }
 
 test "keys say what they changed" {

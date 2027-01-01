@@ -52,7 +52,7 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         v.row("sub_text_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             card_title(mut v, "Text")
             let plain = SubtitleStyle {}
-            if s.subtitle_style.font != plain.font || s.subtitle_style.size != plain.size || s.subtitle_style.position != plain.position {
+            if s.subtitle_style.font != plain.font || s.subtitle_style.size != plain.size || s.subtitle_style.position != plain.position || s.subtitle_style.color != plain.color || s.subtitle_style.background != plain.background {
                 text_button(mut v, "sub_style_reset", "Reset", s.accent, 52.0, Msg.ResetSubtitleStyle)
             }
         }
@@ -72,6 +72,19 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         adjust_slider(mut v, s, "sub_size", "Size", "${std.f32.round(s.subtitle_style.size).to_u64()}", s.subtitle_style.size, size, { x => Msg.SetSubtitleSize(x) })
         let place = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: inner }
         adjust_slider(mut v, s, "sub_pos", "Position", format_position(s.subtitle_style.position), s.subtitle_style.position, place, { x => Msg.SetSubtitlePosition(x) })
+        v.row("sub_colors", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+            put_text(mut v, "sub_color_name", "Color", INK_SOFT, 12.5)
+            v.spacer("sub_color_gap", .Fill, .Fixed { pt: 1.0 })
+            for i in 0..SUBTITLE_COLORS.len() {
+                let (name, hex) = SUBTITLE_COLORS[i]
+                let on = s.subtitle_style.color == name
+                let dot = v.style(ui.Style { bg: .Some(rgb(hex)), border_w: if on { 3.0 } else { 0.0 }, border: .Some(rgb(accent_hex(s.accent))), hover_opacity: .Some(0.8), corners: .Circle })
+                v.button_box("sub_color_$i", "", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, dot, Msg.SetSubtitleColor(i))
+                v.describe_label(if on { "$name text, selected" } else { "$name text" })
+            }
+        }
+        let back = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width: inner }
+        adjust_slider(mut v, s, "sub_back", "Background", if s.subtitle_style.background <= 0.0 { "None" } else { "${std.f32.round(s.subtitle_style.background).to_u64()}%" }, s.subtitle_style.background, back, { x => Msg.SetSubtitleBackground(x) })
     }
 }
 
