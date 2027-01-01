@@ -239,8 +239,10 @@ class MainActivity : Activity() {
         val index = player.currentMediaItemIndex
         store.subtitles = true
         forgetSubtitles()
-        player.replaceMediaItem(index, item.buildUpon().setSubtitleConfigurations(listOf(loaded)).build())
-        player.seekTo(index, at)
+        // Replacing only this item would keep the open source, which has no such subtitles: the address is the same.
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }.toMutableList()
+        items[index] = item.buildUpon().setSubtitleConfigurations(listOf(loaded)).build()
+        player.setMediaItems(items, index, at)
         player.prepare()
         tell("Subtitles: ${loaded.label}")
     }

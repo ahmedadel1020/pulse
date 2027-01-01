@@ -213,7 +213,7 @@ for name in ("plain.mkv", "plain.mp4"):
     shell(open_video(name))
     time.sleep(6)
     shot("9-" + name)
-    expect(f"{name} shows subtitles by itself ({lines_shown()[:2]})", any("English line" in l for l in lines_shown()))
+    expect(f"{name} shows subtitles by itself ({[l for l in lines_shown() if l][:2]})", any("English line" in l for l in lines_shown()))
 
 # A loaded file wins over the subtitles that the video prefers. It is in an old Arabic encoding.
 shell(OPEN)
@@ -232,7 +232,7 @@ shell("input tap 540 900; input tap 540 900")
 time.sleep(5)
 shot("11-loaded")
 print(shell("logcat -d -s PulseCue", check=False))
-expect(f"the loaded file shows ({lines_shown()[-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
+expect(f"the loaded file shows ({[l for l in lines_shown() if l][-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
 
 if signed:
     adb("uninstall", PKG)  # The test versions are signed with another key.
