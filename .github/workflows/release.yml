@@ -175,7 +175,7 @@ jobs:
 
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -244,6 +244,43 @@ jobs:
           ffmpeg -v error -i plain.mkv -i chapters.txt -map 0 -map_chapters 1 -c copy -default_mode passthrough chapters.mkv
           ffmpeg -v error -i plain.mp4 -map 0:v -map 0:a:0 -c copy -hls_time 4 -hls_playlist_type vod stream.m3u8
 
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-android
+          path: dist
+
+      - name: Upload what the emulators need
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-files
+          retention-days: 3
+          path: |
+            test-apk
+            dist
+            *.mkv
+            *.mp4
+            *.srt
+            stream*
+
+  # The parts of android/test/emulator.py, each on an emulator of its own.
+  android-test:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download the apps and videos
+        uses: actions/download-artifact@v4
+        with:
+          name: test-files
+
       - name: Allow the emulator to use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -256,17 +293,17 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: python3 android/test/emulator.py test-apk/0.0.1.apk test-apk/0.0.2.apk . dist/screens $(ls dist/*-android.apk 2>/dev/null)
+          script: python3 android/test/emulator.py --part=${{ matrix.part }} test-apk/0.0.1.apk test-apk/0.0.2.apk . screens $(ls dist/*-android.apk 2>/dev/null)
 
-      - name: Upload build
+      - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pulse-android
-          path: dist
+          name: screens-${{ matrix.part }}
+          path: screens
 
   publish:
-    needs: [windows-x86_64, android]
+    needs: [windows-x86_64, android, android-test]
     if: needs.windows-x86_64.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -278,6 +315,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: pulse-*
           merge-multiple: true
 
       - name: Checksums
