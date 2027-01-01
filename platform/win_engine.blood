@@ -44,6 +44,16 @@ pub layer MediaEngine.Windows: MediaEngine needs { KinetoWinSys, std.sys.Fs, std
     fn set_speed(speed: f32) {
         KinetoWinSys.mf_set_speed(speed)
     }
+    fn set_audio(number: u64, language: str) {
+        let bytes = std.bytes.of_str(language)
+        KinetoWinSys.mf_want_audio(number.to_i32(), bytes.view_of())
+    }
+    fn set_audio_delay(ms: i64) {
+        KinetoWinSys.mf_set_audio_delay(ms.to_i32())
+    }
+    fn set_audio_boost(boost: f32) {
+        KinetoWinSys.set_audio_boost(boost)
+    }
     fn set_eq(eq: EqBands) {
         KinetoWinSys.set_eq(eq.b60, eq.b230, eq.b910, eq.b4k, eq.b14k)
     }

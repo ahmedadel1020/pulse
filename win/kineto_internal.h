@@ -47,7 +47,8 @@ typedef struct {
     float db[KINETO_EQ_BANDS]; // In use now, on the way to the settings.
     double coef[KINETO_EQ_BANDS][5];
     double past[KINETO_EQ_BANDS][KINETO_EQ_CHANNELS][2];
-    float gain; // Of the limiter.
+    float boost; // In use now, on the way to the setting.
+    float gain;  // Of the limiter.
 } KwEqualizer;
 
 typedef struct KinetoWinCtx {
@@ -73,6 +74,13 @@ typedef struct KinetoWinCtx {
     // The next session plays sound without the equalizer.
     int plain_audio;
     int has_audio;
+    // The audio track to play, counted from 1, or 0 for the first one in `audio_language`, if there is any.
+    int audio_wanted;
+    wchar_t audio_language[16];
+    // The track that plays, counted from 1. 0 when the file has no sound that can be played.
+    int audio_number;
+    // Where the last jump went, for the audio delay.
+    volatile LONG64 play_from_100ns;
     int has_equalizer;       // The sound of the session goes through it.
     // What the open file was opened with. See kineto_mf_needs_reopen.
     int tried_own_renderer;

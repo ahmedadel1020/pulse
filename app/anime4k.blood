@@ -43,12 +43,10 @@ priv fn reopen_if_needed(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, 
     if s.track_open && KinetoWinSys.mf_needs_reopen() != 0 { reopen_track(mut s) }
 }
 
-/// Plays the open file with a new equalizer setting.
+/// Plays the open file with a new equalizer or boost setting.
 priv fn apply_equalizer(mut s: PlayerState) needs { MediaEngine, KinetoWinSys, std.sys.Fs, std.sys.Clock } {
     reopen_if_needed(mut s)
-    if s.track_open && KinetoWinSys.mf_equalizer_failed() != 0 {
-        show_notice(mut s, "The equalizer does not work with this file")
-    }
+    check_sound_settings(mut s)
 }
 
 /// Shows new colors in the open video.

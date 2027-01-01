@@ -1,11 +1,12 @@
-// The equalizer: five filters and a limiter, for the sound that Pulse decodes and, as a Media Foundation
-// transform, for the sound that Windows plays.
+// The equalizer: five filters, the volume boost, and a limiter, for the sound that Pulse decodes and, as a
+// Media Foundation transform, for the sound that Windows plays. The transform also delays that sound.
 #include "kineto_internal.h"
 #include <math.h>
 
 #define BANDS KINETO_EQ_BANDS
 #define BLOCK 256       // Frames between two steps towards new settings.
 #define DB_STEP 0.25f   // One such step. Larger ones can be heard as clicks.
+#define BOOST_STEP 0.03f
 #define CEILING 0.98f
 
 // The outer two are where a shelf is half way up, so that it is nearly all the way up at 60 and 14000 Hz.
@@ -14,6 +15,8 @@ static const float k_freq[BANDS] = { 110.0f, 230.0f, 910.0f, 4000.0f, 8500.0f };
 // The settings, from the UI thread to those that play sound.
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static float g_target[BANDS];
+static float g_boost = 1.0f;
+static volatile LONG64 g_delay_100ns;
 
 void kineto_set_eq(float b60, float b230, float b910, float b4k, float b14k) {
     AcquireSRWLockExclusive(&g_lock);
@@ -25,7 +28,21 @@ void kineto_set_eq(float b60, float b230, float b910, float b4k, float b14k) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+// Makes sound up to this many times louder than the file has it.
+void kineto_set_audio_boost(float boost) {
+    AcquireSRWLockExclusive(&g_lock);
+    g_boost = boost < 1.0f ? 1.0f : boost;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+// Plays the sound of Windows later, or earlier when negative. Takes effect at the next jump.
+void kineto_mf_set_audio_delay(int32_t ms) {
+    InterlockedExchange64(&g_delay_100ns, (LONG64)ms * 10000);
+}
+
+// Whether a setting needs the sound to pass through here.
 int kw_eq_wanted(void) {
+    if (g_boost != 1.0f || g_delay_100ns != 0) return 1;
     for (int b = 0; b < BANDS; b++) {
         if (g_target[b] != 0.0f) return 1;
     }
@@ -71,6 +88,7 @@ void kw_eq_start(KwEqualizer *eq, int rate, int channels) {
     eq->gain = 1.0f;
     AcquireSRWLockShared(&g_lock);
     memcpy(eq->db, g_target, sizeof(eq->db));
+    eq->boost = g_boost;
     ReleaseSRWLockShared(&g_lock);
     for (int b = 0; b < BANDS; b++) design(eq, b);
 }
@@ -86,6 +104,7 @@ void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames) {
     float target[BANDS];
     AcquireSRWLockShared(&g_lock);
     memcpy(target, g_target, sizeof(target));
+    float boost = g_boost;
     ReleaseSRWLockShared(&g_lock);
     float release = 1.0f - expf(-1.0f / (0.15f * (float)eq->rate));
     while (frames > 0) {
@@ -118,6 +137,18 @@ void kw_eq_process(KwEqualizer *eq, float *pcm, size_t frames) {
                 eq->past[b][ch][1] = fabs(z2) < 1e-20 ? 0.0 : z2;
             }
         }
+        if (eq->boost != 1.0f || boost != 1.0f) {
+            flat = 0;
+            float d = boost - eq->boost;
+            float next = fabsf(d) <= BOOST_STEP ? boost : eq->boost + (d > 0 ? BOOST_STEP : -BOOST_STEP);
+            float step = (next - eq->boost) / (float)n, now = eq->boost;
+            float *p = pcm;
+            for (size_t i = 0; i < n; i++, p += channels) {
+                now += step;
+                for (int ch = 0; ch < channels; ch++) p[ch] *= now;
+            }
+            eq->boost = next;
+        }
         if (!flat || eq->gain < 0.9999f) {
             // Turns loud parts down for a moment, where a raised band would distort them.
             float gain = eq->gain;
@@ -145,6 +176,12 @@ typedef struct {
     IMFMediaType *in_type, *out_type;
     IMFSample *held;
     KwEqualizer eq;
+    // The delay, taken over at the first sound after a jump.
+    int started;
+    LONGLONG delay;
+    // Silence to play before `held`.
+    LONGLONG gap_at;
+    LONGLONG gap_frames;
 } EqTransform;
 
 static ULONG STDMETHODCALLTYPE t_addref(IMFTransform *self) {
@@ -310,9 +347,60 @@ static HRESULT STDMETHODCALLTYPE t_message(IMFTransform *self, MFT_MESSAGE_TYPE 
     EnterCriticalSection(&t->lock);
     if (t->held) IMFSample_Release(t->held);
     t->held = NULL;
+    t->started = 0;
+    t->gap_frames = 0;
     kw_eq_flush(&t->eq);
     LeaveCriticalSection(&t->lock);
     return S_OK;
+}
+
+// Moves `sample` by the delay. Returns 0 when that puts it before the place where playback starts.
+static int shift_sample(EqTransform *t, IMFSample *sample) {
+    LONGLONG time = 0, length = 0;
+    if (FAILED(IMFSample_GetSampleTime(sample, &time))) return 1;
+    if (!t->started) {
+        t->delay = InterlockedCompareExchange64(&g_delay_100ns, 0, 0);
+        if (t->delay != 0) {
+            LONGLONG from = InterlockedCompareExchange64(&kw_ctx.play_from_100ns, 0, 0);
+            LONGLONG gap = time + t->delay - from;
+            IMFSample_GetSampleDuration(sample, &length);
+            if (gap + length <= 0) return 0;
+            // The renderer expects sound from the start on. A longer gap is not from the delay.
+            if (gap > 0 && gap <= (t->delay > 0 ? t->delay : 0) + 5000000) {
+                t->gap_at = from;
+                t->gap_frames = gap * t->eq.rate / 10000000;
+            }
+        }
+        t->started = 1;
+    }
+    if (t->delay != 0) IMFSample_SetSampleTime(sample, time + t->delay);
+    return 1;
+}
+
+// Makes the next piece of the silence.
+static HRESULT make_silence(EqTransform *t, IMFSample **out) {
+    DWORD frames = (DWORD)(t->gap_frames < 4096 ? t->gap_frames : 4096);
+    DWORD bytes = frames * (DWORD)t->eq.channels * sizeof(float);
+    LONGLONG length = (LONGLONG)frames * 10000000 / t->eq.rate;
+    IMFMediaBuffer *buffer = NULL;
+    BYTE *data = NULL;
+    HRESULT hr = MFCreateMemoryBuffer(bytes, &buffer);
+    if (SUCCEEDED(hr)) hr = IMFMediaBuffer_Lock(buffer, &data, NULL, NULL);
+    if (SUCCEEDED(hr)) {
+        memset(data, 0, bytes);
+        IMFMediaBuffer_Unlock(buffer);
+        IMFMediaBuffer_SetCurrentLength(buffer, bytes);
+        hr = MFCreateSample(out);
+    }
+    if (SUCCEEDED(hr)) {
+        IMFSample_AddBuffer(*out, buffer);
+        IMFSample_SetSampleTime(*out, t->gap_at);
+        IMFSample_SetSampleDuration(*out, length);
+    }
+    if (buffer) IMFMediaBuffer_Release(buffer);
+    t->gap_at += length;
+    t->gap_frames -= frames;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE t_input(IMFTransform *self, DWORD id, IMFSample *sample, DWORD flags) {
@@ -326,7 +414,7 @@ static HRESULT STDMETHODCALLTYPE t_input(IMFTransform *self, DWORD id, IMFSample
         hr = MF_E_TRANSFORM_TYPE_NOT_SET;
     } else if (t->held) {
         hr = MF_E_NOTACCEPTING;
-    } else {
+    } else if (shift_sample(t, sample)) {
         IMFSample_AddRef(sample);
         t->held = sample;
     }
@@ -341,7 +429,10 @@ static HRESULT STDMETHODCALLTYPE t_output(IMFTransform *self, DWORD flags, DWORD
     if (status) *status = 0;
     EnterCriticalSection(&t->lock);
     HRESULT hr = t->held ? S_OK : MF_E_TRANSFORM_NEED_MORE_INPUT;
-    if (t->held) {
+    if (t->held && t->gap_frames > 0) {
+        hr = make_silence(t, &out->pSample);
+        out->dwStatus = 0;
+    } else if (t->held) {
         IMFMediaBuffer *buffer = NULL;
         BYTE *bytes = NULL;
         DWORD len = 0;

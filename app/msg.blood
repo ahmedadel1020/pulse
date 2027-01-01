@@ -56,6 +56,12 @@ pub enum Msg {
     SetLayout(UiLayout)
     SetAccent(AccentColor)
     SelectTab(DrawerTab)
+    /// Play an entry of the audio track list.
+    SelectAudio(u64)
+    /// Play sound this many milliseconds later, or earlier when negative.
+    ShiftAudio(i64)
+    ResetAudioDelay
+    SetAudioBoost(f32)
     SetEq(u8, f32)
     SetEqPreset(EqPreset)
     SetVideoParam(u8, f32)

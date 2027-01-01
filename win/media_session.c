@@ -1,6 +1,8 @@
 // Media Foundation playback: opening files, transport, volume, speed, and position.
 #include "kineto_internal.h"
 
+uint64_t kineto_mf_position_ms(void);
+
 static void cancel_seek(void) {
     kw_ctx.seek_active = 0;
     kw_ctx.seek_queued = 0;
@@ -28,6 +30,8 @@ static void release_session(void) {
     kw_ctx.has_video = 0;
     kw_ctx.has_audio = 0;
     kw_ctx.has_equalizer = 0;
+    kw_ctx.audio_number = 0;
+    kw_ctx.play_from_100ns = 0;
     kw_ctx.missing_audio = 0;
     kw_ctx.is_playing = 0;
     kw_ctx.duration_100ns = 0;
@@ -173,6 +177,74 @@ static int is_audio_stream(IMFStreamDescriptor *sd) {
 // Which audio stream to play: these, or the index of a stream.
 #define AUDIO_DEFAULT (-1)
 #define AUDIO_NONE (-2)
+
+// The same three letters for "en", "en-US", and "eng". Empty when the file does not say.
+static void plain_language(const wchar_t *from, wchar_t out[16]) {
+    static const wchar_t *older[][2] = {
+        { L"fre", L"fra" }, { L"ger", L"deu" }, { L"chi", L"zho" }, { L"dut", L"nld" }, { L"per", L"fas" }, { L"cze", L"ces" },
+        { L"gre", L"ell" }, { L"rum", L"ron" }, { L"may", L"msa" }, { L"slo", L"slk" }, { L"ice", L"isl" }, { L"alb", L"sqi" },
+    };
+    wchar_t base[16] = {0};
+    for (int i = 0; i < 15 && from[i] && from[i] != L'-'; i++) base[i] = (wchar_t)towlower(from[i]);
+    if (wcscmp(base, L"und") == 0) base[0] = 0;
+    if (wcslen(base) != 2 || !GetLocaleInfoEx(base, LOCALE_SISO639LANGNAME2, out, 16)) wcscpy_s(out, 16, base);
+    for (size_t i = 0; i < sizeof(older) / sizeof(older[0]); i++) {
+        if (wcscmp(out, older[i][0]) == 0) wcscpy_s(out, 16, older[i][1]);
+    }
+}
+
+static int is_commentary(IMFStreamDescriptor *sd) {
+    wchar_t name[128] = {0};
+    IMFStreamDescriptor_GetString(sd, &MF_SD_STREAM_NAME, name, 128, NULL);
+    return wcsstr(_wcslwr(name), L"comment") != NULL;
+}
+
+// Finds the audio stream that the user wants: the track with the chosen number, or else the first in the
+// language chosen last. AUDIO_DEFAULT when there is none.
+static int wanted_stream(IMFPresentationDescriptor *pd) {
+    wchar_t wanted[16] = {0};
+    plain_language(kw_ctx.audio_language, wanted);
+    int found = AUDIO_DEFAULT, number = 0;
+    DWORD count = 0;
+    IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
+    for (DWORD i = 0; i < count; i++) {
+        BOOL selected = FALSE;
+        IMFStreamDescriptor *sd = NULL;
+        if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, i, &selected, &sd))) continue;
+        if (is_audio_stream(sd)) {
+            number++;
+            if (kw_ctx.audio_wanted > 0) {
+                if (number == kw_ctx.audio_wanted) found = (int)i;
+            } else if (wanted[0]) {
+                wchar_t code[16] = {0}, language[16] = {0};
+                IMFStreamDescriptor_GetString(sd, &MF_SD_LANGUAGE, code, 16, NULL);
+                plain_language(code, language);
+                // The file's own choice wins among tracks in that language.
+                if (wcscmp(language, wanted) == 0 && !is_commentary(sd) && (found == AUDIO_DEFAULT || selected)) found = (int)i;
+            }
+        }
+        IMFStreamDescriptor_Release(sd);
+    }
+    return found;
+}
+
+// The number, counted from 1, of the audio track that `pd` has selected, or 0.
+static int selected_audio_number(IMFPresentationDescriptor *pd) {
+    int number = 0, found = 0;
+    DWORD count = 0;
+    IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
+    for (DWORD i = 0; i < count && !found; i++) {
+        BOOL selected = FALSE;
+        IMFStreamDescriptor *sd = NULL;
+        if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, i, &selected, &sd))) continue;
+        if (is_audio_stream(sd)) {
+            number++;
+            if (selected) found = number;
+        }
+        IMFStreamDescriptor_Release(sd);
+    }
+    return found;
+}
 
 // Selects audio stream `choice` in place of the file's default.
 static void select_audio(IMFPresentationDescriptor *pd, int choice) {
@@ -324,7 +396,8 @@ static int32_t open_session(const wchar_t *wpath, const HeaderPatch *patch, int 
     if (SUCCEEDED(IMFPresentationDescriptor_GetUINT64(pd, &MF_PD_DURATION, &dur))) {
         kw_ctx.duration_100ns = (int64_t)dur;
     }
-    select_audio(pd, audio_choice);
+    select_audio(pd, audio_choice == AUDIO_DEFAULT ? wanted_stream(pd) : audio_choice);
+    kw_ctx.audio_number = selected_audio_number(pd);
     rc = set_topology(pd, out_has_video, out_has_audio);
     IMFPresentationDescriptor_Release(pd);
     if (rc != 0) return rc;
@@ -355,7 +428,7 @@ static int is_matroska(const wchar_t *wpath) {
     return ext && (_wcsicmp(ext, L".mkv") == 0 || _wcsicmp(ext, L".webm") == 0);
 }
 
-// Lists the audio streams of the open source, ranked as stand-ins for the default one: the same
+// Lists the audio streams of the open source, ranked as stand-ins for the one that should play: the same
 // language first, then Dolby Digital that the caller decodes, and commentary after all others.
 static int list_audio_tracks(const wchar_t *wpath, AudioTrack *tracks) {
     IMFPresentationDescriptor *pd = NULL;
@@ -363,6 +436,7 @@ static int list_audio_tracks(const wchar_t *wpath, AudioTrack *tracks) {
     wchar_t languages[MAX_AUDIO_TRACKS][16] = {{0}};
     int found = 0;
     int original = -1;
+    int wanted = wanted_stream(pd);
     DWORD count = 0;
     IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
     for (DWORD i = 0; i < count && found < MAX_AUDIO_TRACKS; i++) {
@@ -385,11 +459,9 @@ static int list_audio_tracks(const wchar_t *wpath, AudioTrack *tracks) {
             }
             t->own_decoder = is_matroska(wpath)
                 && (IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_AC3) || IsEqualGUID(&t->subtype, &MFAudioFormat_Dolby_DDPlus));
-            wchar_t name[128] = {0};
-            IMFStreamDescriptor_GetString(sd, &MF_SD_STREAM_NAME, name, 128, NULL);
-            if (wcsstr(_wcslwr(name), L"comment")) t->rank += 8;
+            if (is_commentary(sd)) t->rank += 8;
             IMFStreamDescriptor_GetString(sd, &MF_SD_LANGUAGE, languages[found], 16, NULL);
-            if (selected && original < 0) original = found;
+            if (wanted == AUDIO_DEFAULT ? selected && original < 0 : (int)i == wanted) original = found;
             found++;
         }
         IMFStreamDescriptor_Release(sd);
@@ -436,7 +508,10 @@ static int32_t open_with_other_audio(const wchar_t *wpath, const HeaderPatch *pa
     }
     release_session();
     int32_t rc = open_session(wpath, patch, AUDIO_NONE, out_has_video, &has_audio);
-    if (rc == 0) kw_ctx.missing_audio = missing;
+    if (rc == 0) {
+        kw_ctx.missing_audio = missing;
+        kw_ctx.audio_number = missing > 0 ? missing : 0;
+    }
     return rc;
 }
 
@@ -513,6 +588,73 @@ int32_t kineto_mf_missing_audio(void) {
     return kw_ctx.missing_audio;
 }
 
+// Sets what the next file opens with: audio track `number`, counted from 1, or with 0 the first track in
+// `language`, if the file has one.
+void kineto_mf_want_audio(int32_t number, const uint8_t *language, size_t language_len) {
+    kw_ctx.audio_wanted = number;
+    if (!kw_utf8_to_wide(language, language_len, kw_ctx.audio_language, 16)) kw_ctx.audio_language[0] = 0;
+}
+
+// The audio track that plays, counted from 1, or 0.
+int32_t kineto_mf_audio_number(void) {
+    return kw_ctx.audio_number;
+}
+
+static const wchar_t *audio_format_name(const GUID *type) {
+    if (IsEqualGUID(type, &MFAudioFormat_AAC)) return L"AAC";
+    if (IsEqualGUID(type, &MFAudioFormat_Dolby_AC3)) return L"Dolby";
+    if (IsEqualGUID(type, &MFAudioFormat_Dolby_DDPlus)) return L"Dolby+";
+    if (IsEqualGUID(type, &MFAudioFormat_MP3)) return L"MP3";
+    if (IsEqualGUID(type, &MFAudioFormat_FLAC)) return L"FLAC";
+    if (IsEqualGUID(type, &MFAudioFormat_ALAC)) return L"ALAC";
+    if (IsEqualGUID(type, &MFAudioFormat_Opus)) return L"Opus";
+    // The first is what Matroska files report. Not every Windows SDK has names for these.
+    if (type->Data1 == 0xa2e58eb7 || type->Data1 == 0xe06d8033 || IsEqualGUID(type, &MFAudioFormat_DTS)) return L"DTS";
+    if (type->Data1 == 0xeb27cec4) return L"Dolby TrueHD";
+    if (type->Data1 == 0x8d2fd10b) return L"Vorbis";
+    if (IsEqualGUID(type, &MFAudioFormat_PCM) || IsEqualGUID(type, &MFAudioFormat_Float)) return L"PCM";
+    return L"";
+}
+
+// Writes a line for each audio track of the open file: its language code, name, format, and number of
+// channels, separated by tabs. Returns the length.
+int32_t kineto_mf_audio_tracks(uint8_t *out, size_t cap) {
+    IMFPresentationDescriptor *pd = NULL;
+    if (!out || cap == 0 || !kw_ctx.source || FAILED(IMFMediaSource_CreatePresentationDescriptor(kw_ctx.source, &pd))) return 0;
+    size_t used = 0;
+    DWORD count = 0;
+    IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &count);
+    for (DWORD i = 0; i < count; i++) {
+        BOOL selected = FALSE;
+        IMFStreamDescriptor *sd = NULL;
+        if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, i, &selected, &sd))) continue;
+        if (is_audio_stream(sd)) {
+            wchar_t language[16] = {0}, name[128] = {0}, line[256];
+            GUID subtype = {0};
+            UINT32 channels = 0;
+            IMFMediaTypeHandler *handler = NULL;
+            IMFMediaType *type = NULL;
+            IMFStreamDescriptor_GetString(sd, &MF_SD_LANGUAGE, language, 16, NULL);
+            IMFStreamDescriptor_GetString(sd, &MF_SD_STREAM_NAME, name, 128, NULL);
+            if (SUCCEEDED(IMFStreamDescriptor_GetMediaTypeHandler(sd, &handler))) {
+                if (SUCCEEDED(IMFMediaTypeHandler_GetMediaTypeByIndex(handler, 0, &type))) {
+                    IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype);
+                    IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_NUM_CHANNELS, &channels);
+                    IMFMediaType_Release(type);
+                }
+                IMFMediaTypeHandler_Release(handler);
+            }
+            for (wchar_t *c = name; *c; c++) if (*c < L' ') *c = L' ';
+            swprintf_s(line, 256, L"%ls\t%ls\t%ls\t%u\n", language, name, audio_format_name(&subtype), channels);
+            int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, (char *)out + used, (int)(cap - used), NULL, NULL);
+            if (n > 0) used += (size_t)n - 1;
+        }
+        IMFStreamDescriptor_Release(sd);
+    }
+    IMFPresentationDescriptor_Release(pd);
+    return (int32_t)used;
+}
+
 static void end_still(void) {
     if (!kw_ctx.still_active) return;
     kw_ctx.still_active = 0;
@@ -563,6 +705,7 @@ static void start_seek(void) {
         apply_audio_volume();
     }
     kw_a4k_jump(kw_ctx.seek_target_100ns, still);
+    InterlockedExchange64(&kw_ctx.play_from_100ns, kw_ctx.seek_target_100ns);
     if (SUCCEEDED(IMFMediaSession_Start(kw_ctx.session, &GUID_NULL, &var))) {
         kw_ctx.starts_pending++;
         kw_ctx.seek_active = 1;
@@ -663,6 +806,7 @@ void kineto_mf_set_speed(float speed) {
         MFGetService((IUnknown *)kw_ctx.session, &MF_RATE_CONTROL_SERVICE, &IID_IMFRateControl, (void **)&kw_ctx.rate_ctrl);
     }
     if (kw_ctx.rate_ctrl) {
+        InterlockedExchange64(&kw_ctx.play_from_100ns, (LONG64)kineto_mf_position_ms() * 10000);
         IMFRateControl_SetRate(kw_ctx.rate_ctrl, FALSE, speed);
     }
 }
