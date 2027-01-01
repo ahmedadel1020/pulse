@@ -32,6 +32,7 @@ import java.util.concurrent.Executors
 class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String, val path: String) {
     /** The names of the folders that hold it, the nearest first. */
     val folders get() = path.split('/').filter { it.isNotEmpty() }.reversed()
+    val guess get() = guessTitle(name, folders)
 }
 
 /** SOME are the videos that the user picked when Android asked. */
@@ -85,58 +86,77 @@ object Library {
     } catch (_: Exception) { null }
 }
 
-/** Draws videos for a grid: a picture with the length and how far it was watched, the name, and the folder. */
-class VideoAdapter(private val context: Context, private val time: (Long) -> String) : BaseAdapter() {
-    private class Cell(val picture: ImageView, val length: TextView, val line: View, val seen: View, val rest: View, val name: TextView, val folder: TextView)
+/** One place in the grid. [picture] has a name in [pictureKey] and takes a moment to read. [seen] is how much was watched, up to 1. */
+class Card(val name: String, val note: String, val pictureKey: String, val picture: () -> Bitmap?, val length: String = "", val seen: Float = 0f,
+    val tall: Boolean = false, val dim: Boolean = false, val hold: (() -> Unit)? = null, val open: () -> Unit)
 
-    private var videos = emptyList<PhoneVideo>()
-    private var positions = emptyMap<String, Long>()
+/** Draws cards for a grid: a picture with the length and how far it was watched, the name, and a note. */
+class CardAdapter(private val context: Context) : BaseAdapter() {
+    private class Cell(val frame: Frame, val picture: ImageView, val length: TextView, val line: View, val seen: View, val rest: View, val name: TextView, val note: TextView)
+
+    private class Frame(context: Context) : FrameLayout(context) {
+        /** As a poster, and else as a video. */
+        var tall = false
+            set(v) { if (field != v) { field = v; requestLayout() } }
+        override fun onMeasure(w: Int, h: Int) {
+            val width = MeasureSpec.getSize(w)
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(if (tall) width * 3 / 2 else width * 9 / 16, MeasureSpec.EXACTLY))
+        }
+    }
+
+    private var cards = emptyList<Card>()
     private var accent = 0
     private val main = Handler(Looper.getMainLooper())
     private val workers = Executors.newFixedThreadPool(3)
-    private val pictures = object : LruCache<Long, Bitmap>(24 shl 20) {
-        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
+    private val pictures = object : LruCache<String, Bitmap>(24 shl 20) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    fun show(videos: List<PhoneVideo>, positions: Map<String, Long>, accent: Int) {
-        this.videos = videos
-        this.positions = positions
+    fun show(cards: List<Card>, accent: Int) {
+        this.cards = cards
         this.accent = accent
         notifyDataSetChanged()
     }
 
     fun close() { workers.shutdownNow() }
 
-    override fun getCount() = videos.size
-    override fun getItem(i: Int) = videos[i]
-    override fun getItemId(i: Int) = videos[i].number
+    override fun getCount() = cards.size
+    override fun getItem(i: Int) = cards[i]
+    override fun getItemId(i: Int) = i.toLong()
 
     override fun getView(i: Int, old: View?, parent: ViewGroup): View {
         val view = old ?: build()
         val cell = view.tag as Cell
-        val video = videos[i]
-        cell.name.text = video.name
-        cell.folder.text = video.folder
-        cell.length.text = time(video.length)
-        cell.length.visibility = if (video.length > 0) View.VISIBLE else View.GONE
-        val seen = if (video.length > 0) ((positions[video.id] ?: 0L).toFloat() / video.length).coerceIn(0f, 1f) else 0f
-        cell.line.visibility = if (seen > 0) View.VISIBLE else View.GONE
+        val card = cards[i]
+        cell.frame.tall = card.tall
+        cell.name.text = card.name
+        cell.note.text = card.note
+        cell.length.text = card.length
+        cell.length.visibility = if (card.length.isNotEmpty()) View.VISIBLE else View.GONE
+        cell.line.visibility = if (card.seen > 0) View.VISIBLE else View.GONE
         cell.seen.setBackgroundColor(accent)
-        cell.seen.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, seen)
-        cell.rest.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1 - seen)
-        cell.picture.tag = video.number
-        val known = pictures.get(video.number)
-        cell.picture.setImageBitmap(known)
-        if (known == null) workers.execute {
-            // Scrolled away meanwhile.
-            if (cell.picture.tag != video.number) return@execute
-            val picture = Library.picture(context, video) ?: return@execute
+        cell.seen.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, card.seen)
+        cell.rest.layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1 - card.seen)
+        cell.picture.alpha = if (card.dim) 0.45f else 1f
+        cell.picture.tag = card.pictureKey
+        cell.picture.setImageBitmap(null)
+        // Not when it has scrolled away meanwhile.
+        picture(card.pictureKey, card.picture, { cell.picture.tag == card.pictureKey }) { cell.picture.setImageBitmap(it) }
+        return view
+    }
+
+    /** Gives the picture to [then], at once when it was read before. */
+    fun picture(key: String, read: () -> Bitmap?, wanted: () -> Boolean = { true }, then: (Bitmap) -> Unit) {
+        val known = pictures.get(key)
+        if (known != null) return then(known)
+        workers.execute {
+            if (!wanted()) return@execute
+            val picture = read() ?: return@execute
             main.post {
-                pictures.put(video.number, picture)
-                if (cell.picture.tag == video.number) cell.picture.setImageBitmap(picture)
+                pictures.put(key, picture)
+                if (wanted()) then(picture)
             }
         }
-        return view
     }
 
     private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
@@ -161,9 +181,7 @@ class VideoAdapter(private val context: Context, private val time: (Long) -> Str
             addView(seen)
             addView(rest)
         }
-        val frame = object : FrameLayout(context) {
-            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) * 9 / 16, MeasureSpec.EXACTLY))
-        }.apply {
+        val frame = Frame(context).apply {
             background = round(0xFF1C1C20.toInt(), 10)
             clipToOutline = true
             addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -171,13 +189,13 @@ class VideoAdapter(private val context: Context, private val time: (Long) -> Str
             addView(line, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.BOTTOM))
         }
         val name = text(13f, 0xFFF5F5F5.toInt(), 2).apply { setTypeface(typeface, Typeface.BOLD); setPadding(dp(2), dp(6), dp(2), 0) }
-        val folder = text(11f, 0xFF9A9AA0.toInt(), 1).apply { setPadding(dp(2), dp(1), dp(2), 0) }
+        val note = text(11f, 0xFF9A9AA0.toInt(), 1).apply { setPadding(dp(2), dp(1), dp(2), 0) }
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(folder, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            tag = Cell(picture, length, line, seen, rest, name, folder)
+            addView(note, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            tag = Cell(frame, picture, length, line, seen, rest, name, note)
         }
     }
 }

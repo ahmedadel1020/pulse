@@ -57,7 +57,7 @@ fun readManifest(text: String): String? = try {
     doc.optString("name").trim().take(60).ifEmpty { null }.takeIf { gives == true }
 } catch (_: JSONException) { null }
 
-private fun objects(text: String, name: String): List<JSONObject> = try {
+fun objects(text: String, name: String): List<JSONObject> = try {
     val all = JSONObject(text).optJSONArray(name)
     if (all == null) emptyList() else (0 until all.length()).mapNotNull { all.optJSONObject(it) }
 } catch (_: JSONException) { emptyList() }
@@ -247,8 +247,8 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
     }
 }
 
-/** Null when it fails or is larger than any subtitle file. */
-private fun fetch(url: String): ByteArray? = try {
+/** Null when it fails or is larger than any subtitle file or poster. */
+fun fetch(url: String): ByteArray? = try {
     (URL(url).openConnection() as HttpURLConnection).run {
         connectTimeout = 8000
         readTimeout = 15000

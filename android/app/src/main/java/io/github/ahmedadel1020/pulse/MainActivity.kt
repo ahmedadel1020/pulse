@@ -137,7 +137,14 @@ class MainActivity : Activity() {
     private lateinit var lastTime: TextView
     private lateinit var notes: LinearLayout
     private lateinit var grid: GridView
-    private lateinit var adapter: VideoAdapter
+    private lateinit var adapter: CardAdapter
+    /** Switches between the videos and the shows, and turns the posters on. */
+    private lateinit var tabs: LinearLayout
+    /** The shows among the videos, and the key of the one whose page is open, or empty. */
+    private var shows = emptyList<TvShow<PhoneVideo>>()
+    private var showsTab = false
+    private var openShow = ""
+    private val posters by lazy { Posters(applicationContext, store) { if (atHome && !isDestroyed) fillHome() } }
     private lateinit var search: EditText
     private lateinit var searchRow: LinearLayout
     /** Says which episode starts soon. */
@@ -151,6 +158,8 @@ class MainActivity : Activity() {
     private var introFile = ""
     /** From [showKey], so empty for a film. */
     private var introShow = ""
+    /** From [episodeKey]. Empty once it is marked as watched. */
+    private var unwatched = ""
     private var introFromFile = false
     /** The start, while the end is not marked yet. */
     private var introMarked: Long? = null
@@ -332,6 +341,7 @@ class MainActivity : Activity() {
         PulseService.stop(this)
         contentResolver.unregisterContentObserver(newVideos)
         adapter.close()
+        posters.close()
         scenes.close()
         player.release()
         super.onDestroy()
@@ -407,7 +417,9 @@ class MainActivity : Activity() {
             introFile = item.mediaId
             introMarked = null
             introFromFile = false
-            introShow = showKey(guess(item))
+            val guess = guess(item)
+            introShow = showKey(guess)
+            unwatched = episodeKey(guess)
             intro = if (introShow.isEmpty()) null else store.intro(introShow)
             val length = player.duration
             val uri = uri(item)
@@ -420,6 +432,11 @@ class MainActivity : Activity() {
             }
         }
         showSkip()
+        // Moving over the end is not watching it.
+        if (unwatched.isNotEmpty() && item.mediaId == introFile && player.isPlaying && !dragging && swipe == Swipe.NONE && isWatchedAt(player.currentPosition, player.duration)) {
+            store.watched += unwatched
+            unwatched = ""
+        }
     }
 
     private fun chapters(uri: Uri): List<Chapter> = try {
@@ -546,7 +563,7 @@ class MainActivity : Activity() {
     @Deprecated("Still the simplest way back on every Android version")
     override fun onBackPressed() {
         // Finishing would release the player, and sound may go on.
-        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome && search.text.isNotEmpty()) search.setText("") else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
+        if (locked) offerUnlock() else if (shownPanel != null) showPanel(null) else if (atHome && page() != null) closeShow() else if (atHome && search.text.isNotEmpty()) search.setText("") else if (atHome || fromOutside) moveTaskToBack(true) else showHome(true)
     }
 
     // Opening files
@@ -1184,7 +1201,7 @@ class MainActivity : Activity() {
             addView(search, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             addView(clear)
         }
-        adapter = VideoAdapter(this, ::time)
+        adapter = CardAdapter(this)
         grid = GridView(this).apply {
             numColumns = GridView.AUTO_FIT
             columnWidth = dp(140)
@@ -1198,11 +1215,10 @@ class MainActivity : Activity() {
                 override fun onScrollStateChanged(view: AbsListView, state: Int) { if (state != AbsListView.OnScrollListener.SCROLL_STATE_IDLE) leaveSearch() }
                 override fun onScroll(view: AbsListView, first: Int, shown: Int, all: Int) {}
             })
-            setOnItemClickListener { _, _, i, _ ->
-                val video = this@MainActivity.adapter.getItem(i)
-                open(listOf(item(video.uri, video.id, video.name)), play = true)
-            }
+            setOnItemClickListener { _, _, i, _ -> this@MainActivity.adapter.getItem(i).open() }
+            setOnItemLongClickListener { _, _, i, _ -> this@MainActivity.adapter.getItem(i).hold?.invoke() != null }
         }
+        tabs = row()
         val body = column().apply {
             // Otherwise the search would be ready for typing from the start.
             isFocusableInTouchMode = true
@@ -1213,6 +1229,7 @@ class MainActivity : Activity() {
                 addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
             }, line(52, 0))
             addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            addView(tabs, line(36, 12))
             addView(searchRow, line(44, 12))
             addView(notes, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
@@ -1252,14 +1269,19 @@ class MainActivity : Activity() {
     }
 
     private fun readVideos() {
-        if (Library.access(this) == Access.NONE) videos = null
+        if (Library.access(this) == Access.NONE) {
+            videos = null
+            shows = emptyList()
+        }
         fillHome()
         if (Library.access(this) == Access.NONE) return
         thread {
             val found = try { Library.read(applicationContext) } catch (e: Exception) { Log.w("PulseVideos", e); emptyList() }
+            val grouped = groupShows(found) { it.guess }
             if (BuildConfig.DEBUG) Log.d("PulseVideos", "found ${found.size}")
             ui.post {
                 videos = found
+                shows = grouped
                 if (atHome && !isDestroyed) fillHome()
             }
         }
@@ -1269,15 +1291,27 @@ class MainActivity : Activity() {
         showLast()
         val found = videos
         val typed = search.text.toString()
-        searchRow.visibility = if (found.isNullOrEmpty()) View.GONE else View.VISIBLE
-        val fitting = found.orEmpty().filter { nameFits("${it.name} ${it.folder}", typed) }
-        adapter.show(fitting, store.positions(), accent)
+        val positions = store.positions()
+        val page = page()
         notes.removeAllViews()
+        fillTabs(page == null)
+        searchRow.visibility = if (found.isNullOrEmpty() || page != null) View.GONE else View.VISIBLE
+        if (page != null) {
+            lastCard.visibility = View.GONE
+            return fillShow(page, positions)
+        }
+        val asShows = showsTab && shows.isNotEmpty()
+        val cards = if (asShows) {
+            posters.want(shows)
+            shows.filter { nameFits(it.title, typed) }.map(::showCard)
+        } else found.orEmpty().filter { nameFits("${it.name} ${it.folder}", typed) }.map { videoCard(it, it.name, it.folder, positions) }
+        grid.columnWidth = dp(if (asShows) 104 else 140)
+        adapter.show(cards, accent)
         fun button(label: String, main: Boolean, act: () -> Unit) =
             notes.addView(chip(label, main, act), LinearLayout.LayoutParams(dp(200), dp(44)).apply { topMargin = dp(10) })
         fun say(words: String) = notes.addView(text(words, 15f, INK).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(72); bottomMargin = dp(8) })
-        if (!found.isNullOrEmpty() && fitting.isEmpty()) say("No video is called “${typed.trim()}”")
+        if (!found.isNullOrEmpty() && cards.isEmpty()) say("No ${if (asShows) "show" else "video"} is called “${typed.trim()}”")
         when (Library.access(this)) {
             Access.NONE -> {
                 say("Allow Pulse to show the videos on this phone here")
@@ -1294,6 +1328,101 @@ class MainActivity : Activity() {
                 button("Web link", false) { askLink() }
             }
         }
+    }
+
+    private fun videoCard(video: PhoneVideo, name: String, note: String, positions: Map<String, Long>, watched: Boolean = false, hold: (() -> Unit)? = null) =
+        Card(name, note, "video ${video.number}", { Library.picture(this, video) }, if (video.length > 0) time(video.length) else "",
+            if (video.length > 0 && !watched) ((positions[video.id] ?: 0L).toFloat() / video.length).coerceIn(0f, 1f) else 0f, dim = watched, hold = hold) {
+            open(listOf(item(video.uri, video.id, video.name)), play = true)
+        }
+
+    /** With its poster, or else a picture of its first episode. */
+    private fun showCard(show: TvShow<PhoneVideo>): Card {
+        val (key, picture) = showPicture(show)
+        return Card(show.title, showLine(show, store.watched), key, picture, tall = true) {
+            leaveSearch()
+            openShow = show.key
+            fillHome()
+            grid.setSelection(0)
+        }
+    }
+
+    private fun showPicture(show: TvShow<PhoneVideo>): Pair<String, () -> Bitmap?> {
+        val poster = posters.file(show.key)
+        val first = show.episodes[0].file
+        return if (poster != null) Pair("poster ${poster.name}") { Posters.picture(poster) } else Pair("video ${first.number}") { Library.picture(this, first) }
+    }
+
+    /** The show whose page is open. */
+    private fun page() = shows.firstOrNull { showsTab && it.key == openShow }
+
+    private fun closeShow() {
+        openShow = ""
+        fillHome()
+        grid.setSelection(0)
+    }
+
+    private fun fillTabs(visible: Boolean) {
+        tabs.visibility = if (visible && shows.isNotEmpty()) View.VISIBLE else View.GONE
+        tabs.removeAllViews()
+        fun tab(label: String, asShows: Boolean) = tabs.addView(chip(label, showsTab == asShows) {
+            showsTab = asShows
+            fillHome()
+            grid.setSelection(0)
+        }, LinearLayout.LayoutParams(dp(88), MATCH_PARENT).apply { marginEnd = dp(8) })
+        tab("Videos", false)
+        tab("Shows", true)
+        if (!showsTab) return
+        tabs.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        tabs.addView(chip(if (store.showPosters) "Posters: on" else "Posters: off", false) { togglePosters() }, LinearLayout.LayoutParams(dp(110), MATCH_PARENT))
+    }
+
+    private fun togglePosters() {
+        if (store.showPosters) {
+            store.showPosters = false
+            return fillHome()
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Show posters?")
+            .setMessage("Pulse sends the names of your shows to Cinemeta, a public service that Pulse does not run, and keeps the posters on this phone.")
+            .setPositiveButton("Show posters") { _, _ -> store.showPosters = true; fillHome() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** The page of a show. [notes] has its top, and the grid its episodes. */
+    private fun fillShow(show: TvShow<PhoneVideo>, positions: Map<String, Long>) {
+        val watched = store.watched
+        fun begun(video: PhoneVideo) = (positions[video.id] ?: 0L) > 0
+        val next = nextToWatch(show, watched, ::begun)
+        val play = next ?: show.episodes[0]
+        val word = if (next == null) "Watch again" else if (begun(play.file)) "Continue" else "Play"
+        val (key, picture) = showPicture(show)
+        val poster = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = round(0xFF1C1C20.toInt(), 8)
+            clipToOutline = true
+        }
+        adapter.picture(key, picture) { poster.setImageBitmap(it) }
+        notes.addView(row().apply {
+            addView(icon(R.drawable.prev, "All shows") { closeShow() })
+            addView(poster, LinearLayout.LayoutParams(dp(72), dp(108)).apply { marginStart = dp(4); marginEnd = dp(14) })
+            addView(column().apply {
+                addView(text(show.title, 18f, INK).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                addView(text(showLine(show, watched), 12f, MUTED))
+                addView(chip("$word $play", true) { open(listOf(item(play.file.uri, play.file.id, play.file.name)), play = true) },
+                    LinearLayout.LayoutParams(dp(180), dp(40)).apply { topMargin = dp(10) })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        notes.addView(text("Hold an episode to mark it as watched or not", 12f, MUTED), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        grid.columnWidth = dp(140)
+        adapter.show(show.episodes.map { e ->
+            val seen = e.key in watched
+            videoCard(e.file, "$e", if (seen) "Watched" else e.file.name, positions, seen) {
+                store.watched = if (seen) store.watched - e.key else store.watched + e.key
+                fillHome()
+            }
+        }, accent)
     }
 
     /** Hides the keyboard. */

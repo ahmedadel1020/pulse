@@ -73,6 +73,16 @@ When a file such as `Silo.S01E03.mkv` ends and nothing else is in the queue, Pul
 
 While the intro of an episode plays, **Skip intro** goes to where the episode starts. On Windows, `K` does the same. Pulse knows the place from files that name their chapters, such as "Opening". For other files, mark it once: open **Queue**, press **Start here** beside **Intro of** the show where the intro starts, and **End here** where it ends. All episodes of that show then have the button. This works on Windows and Android.
 
+### Shows
+
+Episodes are grouped by show, with the ones you have watched marked. An episode counts as watched once you have played nine tenths of it.
+
+- **Windows:** open **Shows** in the side panel. Pulse looks in the folders of the episodes you have played; **Add a folder** adds others, with the folders inside them. Click the check mark of an episode to change whether it was watched.
+- **Android:** choose **Shows** on the main screen. Hold an episode to change whether it was watched.
+- **Posters** are off at first. When you turn them on, Pulse sends the names of your shows, and nothing else, to Cinemeta, a public service that Pulse does not run. It keeps the posters on your device.
+
+Shows are found by file names such as `Silo.S01E03.mkv`, or by the folder when the file is only named `S01E03`.
+
 ## Online subtitles
 
 Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. This works on Windows and Android.
@@ -80,7 +90,7 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 - **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
 - **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
 - **SubSource, SubDL, and others:** set up their Stremio add-on on its own page, copy the link that ends in `manifest.json`, and paste it under **Add SubSource, SubDL, or another add-on**. The link may hold your personal key, so Pulse keeps it only on your device.
-- **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent. Turn off **Search when a video opens** to search only when you press the button.
+- **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent for subtitles. Turn off **Search when a video opens** to search only when you press the button.
 
 ## Features
 
@@ -105,7 +115,7 @@ Open the subtitles panel, and choose your languages under **Online**, the prefer
 - **Equalizer** — In **Sound**, raise or lower five bands, from 60 Hz to 14 kHz, by up to 12 dB, or pick a preset: Bass, Voice, Treble, Music, or Night. A limiter keeps raised bands from distorting.
 - **Subtitles Panel** — Click **CC** to switch between embedded tracks and subtitle files, load another file, shift the timing by 0.1 or 0.5 seconds, and choose the color, background, font, size, position, weight, and edge. The text style is saved; the delay applies to the current file only. The panel also opens in fullscreen, beside the video. Like **Settings**, it closes after 5 seconds without use. Subtitle files next to the video load automatically, including Arabic and Cyrillic files in older Windows encodings.
 - **True Borderless Fullscreen** — Strips the Windows title bar and expands to the full monitor rectangle. Top and bottom bars appear **only when touching the top or bottom edges** and hide immediately when moving back over the video.
-- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
+- **Playlist, EQ & Color Controls, Persistence** — Collapsible side panel with **Queue**, **Sound**, **Picture**, **Subtitles**, **Shows**, **Recent**, and **Settings** (theme, accent, frame step, updates) tabs. Queue and Recent show a picture of each file and how much of it you watched. Positions are saved to `%APPDATA%\Pulse\state.json`. Pulse starts with the file you opened last, paused where you stopped.
 - **Pure-Blood `flac` Support** — Uses Blood's built-in `flac` package for header probing and PCM → WASAPI decoding.
 
 ## Controls
@@ -197,7 +207,7 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 | `media/` | Decoding and parsing: the `MediaEngine` service, subtitles, FLAC, MKV, AC-3, HEVC, and the `smear` fallback player |
 | `platform/` | The Windows side of Blood: `KinetoWinSys` bindings, `MediaEngine.Windows`, dialogs, and `state.json` storage |
 | `ui/` | One file per theme (`theme_obsidian`, `theme_studio`, `theme_minimal`), plus the shared shell, panel, transport, and widgets |
-| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, updater, and the filter and held picture that make Anime4K switch smoothly |
+| `win/` | C behind `KinetoWinSys`, one file per job: media session, video window, subtitle overlay, WASAPI, equalizer with boost and delay, input, files, thumbnails, posters, updater, and the filter and held picture that make Anime4K switch smoothly |
 | `android/` | The Android app (Kotlin and Media3) and its emulator test |
 | `tools/` | `anime4k.py`, which converts the Anime4K shaders into `win/anime4k_shaders.h` |
 | `installer/` | Inno Setup script, app icon, and third-party license notices |

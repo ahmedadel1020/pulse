@@ -19,7 +19,7 @@ priv fn watch_shows(mut s: PlayerState) -> bool needs { std.sys.Fs, KinetoWinSys
 }
 
 priv fn note_watched(mut s: PlayerState) -> bool needs { KinetoWinSys } {
-    if s.intro.watched_noted || s.intro.episode.is_empty() || !s.track_open || !is_watched_at(s.position_ms, s.duration_ms) { return false }
+    if s.intro.watched_noted || s.intro.episode.is_empty() || !s.track_open || s.status != .Playing || !is_watched_at(s.position_ms, s.duration_ms) { return false }
     // Another file may have just opened.
     let same = if current_track(s) is .Some(track) { track.path == s.intro.path } else { false }
     if !same { return false }

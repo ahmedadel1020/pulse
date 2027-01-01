@@ -4,7 +4,7 @@ Usage: emulator.py OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for r
 FILES is the folder with the test videos, stream.m3u8 with its parts, and loaded.srt.
 SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
 """
-import hashlib, http.server, os, re, subprocess, sys, threading, time
+import hashlib, http.server, os, re, struct, subprocess, sys, threading, time, zlib
 
 old, new, files, shots = sys.argv[1:5]
 signed = sys.argv[5:]
@@ -123,6 +123,7 @@ class Releases(http.server.BaseHTTPRequestHandler):
             return "".join(f"{i + 1}\n00:00:{i * 2:02},000 --> 00:00:{i * 2 + 1:02},900\n{word} {i + 1}\n\n" for i in range(25))
         body = {
             "/releases/titles/catalog/series/top/search=Silo.json": '{"metas":[{"id":"tt1","name":"Silo","releaseInfo":"2023-"}]}',
+            "/releases/titles/catalog/series/top/search=Page%20Show.json": '{"metas":[{"id":"tt7","name":"Page Show","poster":"%stitles/poster"}]}' % here,
             "/releases/subs/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"1","lang":"fre","url":"%ssubs/broken","subtitleFileName":"Silo.S01E03.WEB.1080p.srt"},'
                 '{"id":"2","lang":"fre","url":"%ssubs/fr","subtitleFileName":"Silo.S01E03.BluRay.srt"}]}' % (here, here),
             "/releases/subs/broken": "<html>",
@@ -136,7 +137,21 @@ class Releases(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write((body or "").encode())
 
+    def poster(self):
+        """A plain blue picture."""
+        subtitle_service.append(self.path)
+        def part(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        body = (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 200, 300, 8, 2, 0, 0, 0))
+                + part(b"IDAT", zlib.compress((b"\0" + b"\x20\x60\xe0" * 200) * 300)) + part(b"IEND", b""))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if self.path == "/releases/titles/poster":
+            return self.poster()
         if self.path.startswith(("/releases/titles/", "/releases/subs/", "/releases/addon/")):
             return self.subtitles()
         if self.path.startswith("/web/"):
@@ -1015,7 +1030,55 @@ def seek_scene():
     check("it goes when the finger lifts", 'content-desc="Scene"' not in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles):
+def show_pages():
+    add_videos("Page.Show.S02E01.mkv", "Page.Show.S01E02.mkv", "Page.Show.S01E01.mkv")
+    start_again()
+    before = len(subtitle_service)
+    tap("Shows")
+    time.sleep(2)
+    xml = screen()
+    shot("28-shows")
+    check("episodes are grouped by show", 'text="Page Show"' in xml and 'text="3 episodes"' in xml and 'text="plain.mkv"' not in xml.split('text="Posters: off"')[-1])
+    shell("input tap " + find("Page Show", xml))
+    time.sleep(2)
+    xml = screen()
+    shot("28-show")
+    places = [xml.find(f'text="{e}"') for e in ("S1 E1", "S1 E2", "S2 E1")]
+    check(f"a show lists its episodes in order ({places})", -1 < places[0] < places[1] < places[2] and 'text="Play S1 E1"' in xml)
+    at = find("S1 E1", xml)
+    shell(f"input swipe {at} {at} 900")
+    time.sleep(1.5)
+    xml = screen()
+    check("holding an episode marks it as watched", 'text="Watched"' in xml and 'text="3 episodes, 1 watched"' in xml and 'text="Play S1 E2"' in xml)
+    shell("input tap " + find("Play S1 E2", xml))
+    time.sleep(4)
+    at = to_the_end()
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("28-left")
+    check(f"Back returns to the show, which goes on there (from {at})", 'text="Continue S1 E2"' in xml and 'text="3 episodes, 1 watched"' in xml)
+    shell("input tap " + find("Continue S1 E2", xml))
+    time.sleep(max(1, 48 - at))
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    xml = screen()
+    shot("28-watched")
+    check("an episode played to its end is watched", 'text="3 episodes, 2 watched"' in xml and 'text="Play S2 E1"' in xml)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1.5)
+    check("no names are sent before posters are on", len(subtitle_service) == before)
+    shell("logcat -c")
+    tap("Posters: off")
+    time.sleep(1)
+    shot("28-ask")
+    tap("SHOW POSTERS")
+    time.sleep(5)
+    shot("28-posters")
+    check(f"posters come after asking ({subtitle_service[before:]}, {logged('PulsePoster')})", logged("PulsePoster") == ["tt7 Page Show"] and 'text="Posters: on"' in screen())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:
