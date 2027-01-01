@@ -75,6 +75,10 @@ priv fn play_playlist(mut s: PlayerState, idx: u64) needs { KinetoWinSys, MediaE
     let tracks = s.playlists[idx].tracks.filter { t => !hidden(s, t.path) }
     let first: u64 = 0
     while first < tracks.len() && !is_link(tracks[first].path) && !(std.sys.Fs.exists(tracks[first].path) ?? false) { first += 1 }
+    if tracks.len() == 0 {
+        show_notice(mut s, "Nothing in $name can be played from here")
+        return
+    }
     if first == tracks.len() {
         show_notice(mut s, "The files in $name were moved or deleted")
         return

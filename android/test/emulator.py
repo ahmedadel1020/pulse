@@ -1317,10 +1317,66 @@ def film_pages():
     check("the list shows it as watched", 'text="Watched"' in xml)
 
 
+def private_videos():
+    add_videos("Secret.Party.mkv")
+    start_again()
+    def hold(label):
+        at = find(label)
+        shell(f"input swipe {at} {at} 900")
+        time.sleep(1.5)
+    def type_pin(pin):
+        shell(f"input text {pin}; sleep 0.5; input keyevent KEYCODE_ENTER")
+        time.sleep(2.5)
+    hold("Secret.Party.mkv")
+    shot("30-hide")
+    tap("HIDE")
+    time.sleep(1.5)
+    type_pin("12")
+    check("a short PIN is refused", "Use 4 to 8 digits" in screen())
+    type_pin("2468")
+    type_pin("2469")
+    check("the PIN is asked twice", "The two PINs are not the same" in screen())
+    type_pin("2468")
+    time.sleep(2)
+    xml = screen()
+    shot("30-hidden")
+    check("a private video leaves the list", "Secret.Party" not in xml and 'text="plain.mkv"' in xml)
+    start_again()
+    check("also after a new start", "Secret.Party" not in screen())
+    tap("Private videos")
+    time.sleep(1.5)
+    type_pin("1111")
+    xml = screen()
+    check("a wrong PIN shows nothing", "That is not the PIN" in xml and "Secret.Party" not in xml)
+    type_pin("2468")
+    xml = screen()
+    check("the right one shows it", 'text="Secret.Party.mkv"' in xml and 'text="plain.mkv"' not in xml)
+    shell("input tap " + find("Secret.Party.mkv", xml))
+    time.sleep(4)
+    known = shell("dumpsys media_session")
+    check(f"it plays, without its name outside of Pulse ({session()})", session() == "PLAYING" and "Private video" in known and "Secret.Party" not in known)
+    shell("cmd media_session dispatch pause; input keyevent KEYCODE_HOME")
+    time.sleep(2)
+    shell(OPEN)
+    time.sleep(3)
+    xml = screen()
+    shot("30-back")
+    check("coming back shows the main screen and not the video", 'text="plain.mkv"' in xml and "Secret.Party" not in xml and "Continue Private" not in xml)
+    tap("Private videos")
+    time.sleep(1.5)
+    type_pin("2468")
+    hold("Secret.Party.mkv")
+    tap("SHOW")
+    time.sleep(3)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(2)
+    check("it can be shown in the lists again", 'text="Secret.Party.mkv"' in screen())
+
+
 # About the same time each. Within a part, some use what the ones before have left: the queue of `links`, the episodes of
 # `next_episode`, and the posters of `show_pages`.
 PARTS = (
-    (first_start, skip_intro, seek_scene),
+    (first_start, skip_intro, seek_scene, private_videos),
     (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end),
     (main_screen, next_episode, search_and_equalizer, online_subtitles, show_pages, film_pages),
 )
