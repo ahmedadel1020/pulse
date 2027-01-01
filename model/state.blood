@@ -110,6 +110,19 @@ pub struct PlayerState {
     /// When the position was last saved during playback, on the system clock.
     pub autosaved_ms: u64 = 0
     pub update: UpdateInfo = UpdateInfo {}
+    /// The part of the current file that repeats. It repeats once both are set.
+    pub loop_from: Option<u64> = .None
+    pub loop_to: Option<u64> = .None
+    pub playlists: Vec<Playlist> = []
+    /// The queue tab shows the playlists.
+    pub playlists_shown: bool = false
+    /// The playlist that the user was asked about deleting.
+    pub playlist_doomed: Option<u64> = .None
+    /// The box that asks for a web address or a name.
+    pub entry: Option<Entry> = .None
+    /// The current track is a web link that is being opened, and whether it plays as soon as it is.
+    pub link_wait: bool = false
+    pub link_play: bool = true
     /// Check when Pulse starts, and install when it closes.
     pub auto_update: bool = true
     /// Pointer over the seek bar, and the time there.
@@ -122,6 +135,19 @@ pub struct PlayerState {
 pub struct SeekHover {
     pub x: f32
     pub ms: u64
+}
+
+@derive(Eq, Show, Copy)
+pub enum EntryKind {
+    Link
+    PlaylistName
+}
+
+pub struct Entry {
+    pub kind: EntryKind
+    pub field: ui.TextField = ui.TextField {}
+    /// Why what was typed cannot be used.
+    pub problem: str = ""
 }
 
 pub fn initial_state() -> PlayerState {
@@ -190,9 +216,10 @@ pub fn clear_subtitles(mut s: PlayerState) {
     s.subtitle_delay_ms = 0
 }
 
-/// Starts over with the audio track and delay when `path` is another file than before.
+/// Starts over with the audio track, delay, and repeated part when `path` is another file than before.
 pub fn note_audio_file(mut s: PlayerState, path: str) {
     if s.audio_for == path { return }
+    clear_loop(mut s)
     s.audio_for = path.clone()
     s.audio_tracks = []
     s.audio_number = 0
@@ -205,6 +232,7 @@ pub fn select_unopened(mut s: PlayerState, idx: u64) {
     let track = s.queue[idx].clone()
     s.current_index = .Some(idx)
     s.track_open = false
+    s.link_wait = false
     s.status = .Paused
     s.duration_ms = track.duration_ms
     let saved = find_resume_ms(s.resume.view_of(), track.path)
@@ -243,6 +271,7 @@ pub struct PersistedState {
     pub queue: Vec<Track> = []
     pub recent: Vec<str> = []
     pub resume: Vec<ResumeEntry> = []
+    pub playlists: Vec<Playlist> = []
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
@@ -277,6 +306,7 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         queue: move queue
         recent: s.recent.clone()
         resume: move resume
+        playlists: s.playlists.clone()
     }
 }
 
@@ -303,6 +333,7 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.auto_update = saved.auto_update
     s.recent = saved.recent.clone()
     s.resume = saved.resume.clone()
+    s.playlists = saved.playlists.clone()
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)

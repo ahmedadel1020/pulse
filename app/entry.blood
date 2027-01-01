@@ -1,0 +1,65 @@
+/// The box that asks for a web address or a playlist name, and what happens with the answer.
+namespace kineto
+
+/// Where `entry_box` declares its text field.
+pub fn entry_field_id() -> ui.Id { ui.key("shell").child("entry_pad").child("entry").child("field") }
+
+priv fn ask(mut s: PlayerState, kind: EntryKind) needs { KinetoWinSys } {
+    if kind == .PlaylistName && s.queue.len() == 0 {
+        show_notice(mut s, "Add files to the queue first")
+        return
+    }
+    let entry = Entry { kind }
+    if kind == .PlaylistName {
+        entry.field.set(free_playlist_name(s.playlists.view_of()))
+        entry.field.select_all()
+    }
+    s.entry = .Some(move entry)
+}
+
+priv fn submit_entry(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    let .Some(entry) = std.mem.take(mut s.entry) else { return }
+    if entry.kind == .Link {
+        if clean_link(entry.field.value) is .Some(link) {
+            open_link(mut s, link)
+            return
+        }
+        entry.problem = "Use an address like https://example.com/film.mp4"
+    } else {
+        let name = clean_name(entry.field.value)
+        if !name.is_empty() {
+            let replaced = save_playlist(mut s.playlists, name, s.queue.view_of())
+            s.playlists_shown = true
+            s.playlist_doomed = .None
+            show_notice(mut s, if replaced { "Replaced the playlist $name" } else { "Saved the playlist $name" })
+            persist_state_native(s)
+            return
+        }
+        entry.problem = "Type a name"
+    }
+    s.entry = .Some(move entry)
+}
+
+/// Whether the box stays open after `msg`. Anything else that the user does closes it.
+priv fn keeps_entry(msg: Msg) -> bool {
+    msg is .EditEntry(_) || msg is .SubmitEntry || msg is .AskLink || msg is .AskPlaylistName || msg is .Noop || msg is .SetVolume(_) || msg is .SeekMs(_) || msg is .TrackEnded
+}
+
+/// Puts a playlist in the queue and plays its first file that is still there.
+priv fn play_playlist(mut s: PlayerState, idx: u64) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    if idx >= s.playlists.len() { return }
+    let name = s.playlists[idx].name.clone()
+    let tracks = s.playlists[idx].tracks.clone()
+    let first: u64 = 0
+    while first < tracks.len() && !is_link(tracks[first].path) && !(std.sys.Fs.exists(tracks[first].path) ?? false) { first += 1 }
+    if first == tracks.len() {
+        show_notice(mut s, "The files in $name were moved or deleted")
+        return
+    }
+    save_current_resume(mut s)
+    s.queue = move tracks
+    s.current_index = .None
+    s.playlists_shown = false
+    dispatch_native(mut s, .SelectTrack(first))
+    show_brief(mut s, name)
+}

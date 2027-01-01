@@ -1,7 +1,7 @@
-"""Tries the app on a running emulator: plays a video with subtitles, opens both panels, and updates itself.
+"""Tries the app on a running emulator: plays videos and links, uses every panel, and updates itself.
 
 Usage: emulator.py OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
-FILES is the folder with the test videos and loaded.srt.
+FILES is the folder with the test videos, stream.m3u8 with its parts, and loaded.srt.
 SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
 """
 import hashlib, http.server, os, re, subprocess, sys, threading, time
@@ -81,11 +81,35 @@ def version():
 
 apk = open(new, "rb").read()
 apk_name = f"pulse-v{NEW_VERSION}-android.apk"
+asked = []  # The files that were asked for as web links.
 sums = {"text": f"{'0' * 64}  {apk_name}\n"}  # Wrong at first: it must be refused.
 
 
 class Releases(http.server.BaseHTTPRequestHandler):
+    def web_file(self, name):
+        """Like most web servers, sends any part of a file."""
+        asked.append(name)
+        path = os.path.join(files, os.path.basename(name))
+        if not os.path.isfile(path):
+            return self.send_error(404)
+        data = open(path, "rb").read()
+        part = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        start = int(part[1]) if part else 0
+        end = min(int(part[2] or len(data)), len(data) - 1) if part else len(data) - 1
+        self.send_response(206 if part else 200)
+        if part:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end + 1 - start))
+        self.end_headers()
+        try:
+            self.wfile.write(data[start:end + 1])
+        except OSError:
+            pass  # The player has enough.
+
     def do_GET(self):
+        if self.path.startswith("/web/"):
+            return self.web_file(self.path[5:].split("?")[0])
         release = f"/releases/download/v{NEW_VERSION}/"
         if self.path == "/releases/latest":
             self.send_response(302)
@@ -432,12 +456,159 @@ print(lines)
 place = re.search(r"(?:mBounds|bounds)=(?:Rect\()?\[?(\d+), ?(\d+)(?:\]\[| - )(\d+), ?(\d+)", "\n".join(lines) + shell("dumpsys activity activities | grep -A12 pinned"))
 if place:
     left, top, right, bottom = map(int, place.groups())
-    shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
-    shot("16-menu")
-    shell(f"input tap {right - 50} {top + 50}")
-    time.sleep(3)
+    # A slow emulator can miss a tap on Android's own buttons. Once the window is gone, the check below still wants a pause.
+    for _ in range(4):
+        shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
+        shot("16-menu")
+        shell(f"input tap {right - 50} {top + 50}")
+        time.sleep(3)
+        if not pinned():
+            break
+        time.sleep(4)  # Until the buttons hide again.
 shot("16-closed")
 check(f"closing the small window pauses ({place and place.groups()}, {session()})", place and not pinned() and session() != "PLAYING")
+
+# Web links, a repeated part, and playlists.
+def from_panel(button, label):
+    """Opens a panel and taps something in it, before it closes by itself."""
+    tap(button)
+    time.sleep(1)
+    shell("input tap " + find(label, screen()))
+    time.sleep(1.5)
+
+
+def type_line(text):
+    shell(f"input text '{text}'; sleep 1; input keyevent KEYCODE_ENTER")
+
+
+def open_link(name):
+    shell("logcat -c")
+    from_panel("Queue", "Web link")
+    type_line(f"http://10.0.2.2:8123/web/{name}")
+    time.sleep(9)  # The panel closes meanwhile.
+
+
+def start_again():
+    shell(f"am force-stop {PKG}")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(4)
+
+
+def links():
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    from_panel("Queue", "Web link")
+    type_line("film")
+    time.sleep(1)
+    shot("17-wrong-link")
+    check("text that is no address is refused", "Use an address like" in screen())
+    tap("CANCEL")  # Android writes it so.
+    time.sleep(7)
+    open_link("plain.mp4?key=1")
+    xml = pause()
+    shot("17-link")
+    check(f"a link plays ({asked[-3:]})", "plain.mp4" in asked and 'text="plain.mp4"' in xml and re.search(r'text="00:(0[2-9]|[1-4]\d) / 00:50"', xml))
+
+
+def repeated_part():
+    shell("input swipe 1000 900 100 900 800")
+    time.sleep(1)
+    start = seconds()
+    from_panel("Queue", "Start here")
+    time.sleep(7)
+    shell("input swipe 300 900 460 900 800")
+    time.sleep(1)
+    end = seconds()
+    from_panel("Queue", "End here")
+    shot("18-loop")
+    check(f"a part is chosen ({logged('PulseNotice')[-1:]})", "Repeating" in logged("PulseNotice")[-1] and 'text="Stop repeating"' in screen())
+    time.sleep(7)
+    shell("logcat -c")
+    places = []
+    tap("Play")
+    time.sleep(17)
+    jumps = [int(j.split()[1]) / 1000 for j in logged("PulseLoop")]
+    for _ in range(4):
+        pause()
+        places.append(seconds())
+        tap("Play")
+        time.sleep(0.5)
+    pause()
+    shot("18-looped")
+    # Stuck at either end, it would jump all the time or never.
+    check(f"the part repeats ({start} to {end}, back from {jumps}, then at {places})", end >= start + 4 and 2 <= len(jumps) <= 5
+          and all(end - 0.1 <= j <= end + 1.8 for j in jumps) and all(start <= p <= end + 1 for p in places) and len(set(places)) > 1)
+    from_panel("Queue", "Stop repeating")
+    time.sleep(7)
+    shell("input swipe 300 900 460 900 800")
+    time.sleep(1)
+    check("it stops repeating", logged("PulseNotice").count("Repeat off") == 1 and seconds() >= start + 4)
+
+
+def playlists():
+    from_panel("Queue", "Add files")
+    time.sleep(3)
+    tap("plain.mkv")
+    time.sleep(3)
+    xml = screen()
+    shot("19-queue")
+    check("a file is added to the queue", 'text="plain.mp4"' in xml and 'text="plain.mkv"' in xml and "Added 1 file" in logged("PulseNotice"))
+    time.sleep(7)
+    from_panel("Queue", "Save as playlist")
+    shot("19-name")
+    shell("input keyevent KEYCODE_ENTER")
+    time.sleep(1.5)
+    xml = screen()
+    shot("19-playlist")
+    check("the queue is saved", "Playlist 1 \u00b7 2 files" in xml)
+    time.sleep(7)
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(2)
+    shell(f"am force-stop {PKG}")
+    before = len(asked)
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(4)
+    check(f"the last link waits without connecting ({asked[before:]})", 'text="plain.mp4"' in screen() and len(asked) == before)
+    tap("Play")
+    time.sleep(5)
+    xml = pause()
+    check("it connects when it plays", len(asked) > before and "00:50" in xml)
+    shell(OPEN)
+    time.sleep(5)
+    pause()
+    shell("logcat -c")
+    from_panel("Queue", "Playlist 1 \u00b7 2 files")
+    time.sleep(7)
+    xml = pause()
+    check(f"the playlist plays ({session()})", 'text="plain.mp4"' in xml and "00:50" in xml)
+    tap("Next")
+    time.sleep(3)
+    xml = screen()
+    shot("19-next")
+    check("the next file in it opens", 'text="plain.mkv"' in xml and not any("open" in n for n in logged("PulseNotice")))
+    from_panel("Queue", "Delete Playlist 1")
+    tap("DELETE")
+    time.sleep(1.5)
+    check("the playlist is deleted", "Playlist 1" not in screen())
+    time.sleep(7)
+
+
+def streams():
+    open_link("none.mp4")
+    check(f"a broken link says so ({logged('PulseNotice')})", any("link did not open" in n for n in logged("PulseNotice")))
+    open_link("stream.m3u8")
+    xml = pause()
+    shot("20-stream")
+    check(f"a stream plays ({asked[-3:]})", any(n.endswith(".ts") for n in asked) and re.search(r'text="00:(0[2-9]|[1-4]\d) / 00:', xml))
+
+
+for part in (links, repeated_part, playlists, streams):
+    try:
+        part()
+    except (SystemExit, IndexError, AttributeError) as e:
+        check(f"{part.__name__} ({e})", False)
+        start_again()
+
 if failed:
     print(shell("logcat -d -t 400", check=False))
     raise SystemExit("FAILED: " + "; ".join(failed))

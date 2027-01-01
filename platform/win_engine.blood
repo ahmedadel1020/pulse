@@ -15,6 +15,14 @@ pub layer MediaEngine.Windows: MediaEngine needs { KinetoWinSys, std.sys.Fs, std
     fn open(path: str) -> u64 fails { EngineError } {
         let dur_ms: u64 = 0
         let bytes = std.bytes.of_str(path)
+        if is_link(path) {
+            let state = KinetoWinSys.link_state(bytes.view_of())
+            if state == 0 {
+                KinetoWinSys.mf_close()
+                fail EngineError.Waiting
+            }
+            if state < 0 { fail EngineError.OpenFailed { reason: read_last_error() } }
+        }
         // Windows cannot jump in an MKV without an index or a length, so give it a header that has both.
         let patch = mkv_header_patch(path) ?? HeaderPatch { header: [], resume_at: 0 }
         let rc = KinetoWinSys.mf_open(bytes.view_of(), patch.header.view_of(), patch.resume_at, mut dur_ms)

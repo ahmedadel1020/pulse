@@ -1,7 +1,7 @@
 /// Every user or system action the player responds to.
 namespace kineto
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Msg {
     Noop
     OpenFile
@@ -75,4 +75,31 @@ pub enum Msg {
     SavePicture
     /// Go to the small player, or back to the window.
     ToggleMini
+    /// Set the start of the part to repeat, then its end, and then stop repeating it.
+    CycleLoop
+    /// Show the playlists in the queue tab, or the queue.
+    ShowPlaylists(bool)
+    PlayPlaylist(u64)
+    /// Asks first, and deletes when it is sent again for the same one.
+    DropPlaylist(u64)
+    KeepPlaylist
+    /// Open the box for a web address, or for the name of a new playlist.
+    AskLink
+    AskPlaylistName
+    EditEntry(EntryEdit)
+    SubmitEntry
+    CloseEntry
+}
+
+/// An edit in the box of `PlayerState.entry`.
+pub struct EntryEdit {
+    pub change: ui.FieldChange
+}
+
+impl Eq for EntryEdit {
+    fn eq(_a: Self, _b: Self) -> bool { false }
+}
+
+impl std.Show for EntryEdit {
+    fn show(_x: Self, mut s: str) { s.push("EntryEdit") }
 }

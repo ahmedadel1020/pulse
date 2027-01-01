@@ -91,6 +91,11 @@ pub fn volume_control(mut v: ui.View<Msg>, s: PlayerState, slider_w: f32, look: 
 }
 
 pub fn seek_bar(mut v: ui.View<Msg>, s: PlayerState, width: f32, look: SliderLook) {
+    let marked = look
+    if s.duration_ms > 0 {
+        if s.loop_from is .Some(from) { marked.mark_from = .Some(from.to_f32() / s.duration_ms.to_f32()) }
+        if s.loop_to is .Some(to) { marked.mark_to = .Some(to.to_f32() / s.duration_ms.to_f32()) }
+    }
     accent_slider(
         mut v,
         "seek_slider",
@@ -98,7 +103,7 @@ pub fn seek_bar(mut v: ui.View<Msg>, s: PlayerState, width: f32, look: SliderLoo
         s.position_ms.to_f32(),
         ui.kit.SliderSpec { min: 0.0, max: if s.duration_ms > 0 { s.duration_ms.to_f32() } else { 1.0 }, step: 1000.0, width },
         s.accent,
-        look,
+        marked,
         { val, by_key => if by_key { Msg.SeekMs(val.to_u64()) } else { Msg.SeekNear(val.to_u64()) } },
     )
 }

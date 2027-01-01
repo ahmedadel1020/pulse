@@ -2,10 +2,19 @@
 namespace kineto
 
 priv fn queue_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    v.row("q_views", segments_box(mut v)) { mut v =>
+        segment(mut v, "q_view_queue", "Now", !s.playlists_shown, s.accent, 2.0, width, Msg.ShowPlaylists(false))
+        segment(mut v, "q_view_lists", "Playlists", s.playlists_shown, s.accent, 2.0, width, Msg.ShowPlaylists(true))
+    }
+    if s.playlists_shown {
+        playlists_list(mut v, s, width)
+        return
+    }
     v.row("q_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        let half = (width - 8.0) * 0.5
-        chip_button(mut v, "q_add", "Add file", false, s.accent, half, Msg.OpenFile)
-        chip_button(mut v, "q_folder", "Open folder", false, s.accent, half, Msg.OpenFolder)
+        let third = (width - 16.0) / 3.0
+        chip_button(mut v, "q_add", "Add file", false, s.accent, third, Msg.OpenFile)
+        chip_button(mut v, "q_folder", "Open folder", false, s.accent, third, Msg.OpenFolder)
+        chip_button(mut v, "q_link", "Web link", false, s.accent, third, Msg.AskLink)
     }
     if s.queue.len() == 0 {
         v.col("q_empty", card_box(mut v, 6.0)) { mut v =>
@@ -27,6 +36,16 @@ priv fn queue_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         v.row("q_repeat", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
             put_text(mut v, "q_repeat_name", "Repeat", INK_SOFT, 12.5)
             chip_button(mut v, "q_repeat_mode", match s.repeat { .Off => "Off", .One => "This file", .All => "All files" }, s.repeat != .Off, s.accent, 84.0, Msg.CycleRepeat)
+        }
+        if s.track_open && s.duration_ms > 0 {
+            v.row("q_part", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.col("q_part_about", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                    put_text(mut v, "q_part_name", "Repeat a part", INK_SOFT, 12.5)
+                    hint(mut v, "q_part_line", loop_line(s))
+                }
+                let label = if s.loop_to.is_some() { "Stop" } else if s.loop_from.is_some() { "End here" } else { "Start here" }
+                chip_button(mut v, "q_part_set", label, s.loop_to.is_some(), s.accent, 84.0, Msg.CycleLoop)
+            }
         }
     }
 }

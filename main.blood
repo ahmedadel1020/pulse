@@ -49,7 +49,7 @@ pub fn main() -> u8 {
                             pump = move qp
                             continue
                         }
-                        let key_code = KinetoWinSys.poll_media_key()
+                        let key_code = KinetoWinSys.poll_media_key(if s.entry.is_some() { 1 } else { 0 })
                         if hotkey_to_msg(key_code, s) is .Some(kmsg) {
                             dispatch_native(mut s, move kmsg)
                             tell_hotkey(mut s, key_code)
@@ -57,6 +57,7 @@ pub fn main() -> u8 {
                         }
                         if open_dropped(mut s) { r.invalidate_all() }
                         if watch_update(mut s) { r.invalidate_all() }
+                        if watch_link(mut s) { r.invalidate_all() }
                         if s.update.restart { clean = true; return 0u8 }
                         if close_idle_menu(mut s) { r.invalidate_all() }
                         if end_notice(mut s) { r.invalidate_all() }
@@ -70,7 +71,7 @@ pub fn main() -> u8 {
                             push_overlay_subtitle(s)
                         }
                         if pump_subtitle_scan(mut s) { r.invalidate_all() }
-                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else { 100 })
+                        r.set_idle_wait_ms(if s.subtitle_scan.active { 5 } else { loop_wait_ms(s, 100) })
                         if s.fullscreen != native_fs {
                             let _ = ui.WindowHost.toggle_fullscreen(r.window_handle(ui.app.MAIN))
                             native_fs = s.fullscreen
@@ -105,7 +106,9 @@ pub fn main() -> u8 {
                     }
                     .On { slot, msg } => {
                         let sink = r.begin_on_any(slot)
+                        let asked = s.entry.is_some()
                         dispatch_native(mut s, move msg)
+                        if !asked && s.entry.is_some() { sink.focus(entry_field_id()) }
                         pump = r.end_on_any(slot, move sink)
                     }
                     .ShellChange { .. } => {

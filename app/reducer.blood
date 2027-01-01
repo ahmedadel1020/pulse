@@ -12,6 +12,29 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .ToggleAutoUpdate => { s.auto_update = !s.auto_update }
         .SelectSubtitle(_) => {}
         .SelectAudio(_) => {}
+        .PlayPlaylist(_) | .AskLink | .AskPlaylistName | .SubmitEntry => {}
+        .CloseEntry => { s.entry = .None }
+        .EditEntry(edit) => {
+            if std.mem.take(mut s.entry) is .Some(entry) {
+                let _ = entry.field.apply_change(edit.change)
+                entry.problem = ""
+                s.entry = .Some(entry)
+            }
+        }
+        .CycleLoop => cycle_loop(mut s)
+        .ShowPlaylists(on) => {
+            s.playlists_shown = on
+            s.playlist_doomed = .None
+        }
+        .DropPlaylist(idx) => {
+            if s.playlist_doomed == .Some(idx) && idx < s.playlists.len() {
+                let _ = try s.playlists.remove(idx)
+                s.playlist_doomed = .None
+            } else {
+                s.playlist_doomed = .Some(idx)
+            }
+        }
+        .KeepPlaylist => { s.playlist_doomed = .None }
         .SyncClock => {
             let live_pos = MediaEngine.position_ms()
             let live_dur = MediaEngine.duration_ms()
@@ -30,7 +53,10 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             } else if s.queue.len() > 0 {
                 if !s.track_open {
                     let from_ms = s.position_ms
-                    if !load_track_at(mut s, s.current_index ?? 0) { return }
+                    if !load_track_at(mut s, s.current_index ?? 0) {
+                        if s.link_wait && from_ms > 0 { s.position_ms = from_ms }
+                        return
+                    }
                     // Keep a position chosen before the track was opened.
                     if from_ms > 0 && from_ms < s.duration_ms && from_ms != s.position_ms {
                         s.position_ms = from_ms
@@ -46,6 +72,7 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
         .Stop => {
             save_current_resume(mut s)
             s.status = .Stopped
+            s.link_wait = false
             s.position_ms = 0
             MediaEngine.stop()
             s.status_message = "Stopped"
@@ -310,9 +337,11 @@ priv fn play_track_at(mut s: PlayerState, idx: u64) needs { MediaEngine } {
 priv fn clear_playback(mut s: PlayerState) {
     s.current_index = .None
     s.track_open = false
+    s.link_wait = false
     s.status = .Stopped
     s.position_ms = 0
     s.duration_ms = 0
+    clear_loop(mut s)
     clear_subtitles(mut s)
 }
 
@@ -331,6 +360,7 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
     s.smear.active = false
     s.needs_fallback = false
     s.check_audio = false
+    s.link_wait = false
     s.notice = ""
     note_audio_file(mut s, t.path)
     MediaEngine.set_audio(s.audio_number, s.audio_language)
@@ -342,6 +372,15 @@ priv fn load_track_at(mut s: PlayerState, idx: u64) -> bool needs { MediaEngine 
         }
         EngineError.UnsupportedFormat { path } => {
             fail_track(mut s, idx, "Unsupported format: ${file_title(path)}")
+            return false
+        }
+        EngineError.Waiting => {
+            if s.subtitles_for != t.path { clear_subtitles(mut s) }
+            select_unopened(mut s, idx)
+            s.status = .Buffering
+            s.status_message = "Opening the link…"
+            s.link_wait = true
+            s.link_play = true
             return false
         }
         EngineError.NoMediaLoaded => {

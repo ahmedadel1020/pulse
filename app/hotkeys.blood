@@ -22,6 +22,7 @@ pub fn hotkey_to_msg(code: i32, s: PlayerState) -> Option<Msg> {
         17 => .Some(.ToggleMini)
         18 => .Some(.CyclePictureFit)
         19 => .Some(.SavePicture)
+        20 => .Some(.CycleLoop)
         _ => .None
     }
 }
@@ -34,6 +35,7 @@ pub fn hotkey_notice(code: i32, s: PlayerState) -> Option<str> {
         9 => .Some(if s.muted { "Muted" } else { "Volume ${format_pct(s.volume)}" })
         11 => .Some(if s.subtitles_enabled { "Subtitles on" } else { "Subtitles off" })
         18 => .Some("Picture size: ${picture_fit_name(s.picture_fit)}")
+        20 => .Some(if s.loop_to.is_some() { "Repeating ${loop_line(s)}" } else if s.loop_from is .Some(from) { "Repeat from ${format_timecode(from)}. Press L at the end" } else if s.track_open && s.duration_ms > 0 { "Repeat off" } else { "Play something first" })
         14 | 15 => .Some("Speed ${format_speed_label(s.speed)}")
         _ => .None
     }

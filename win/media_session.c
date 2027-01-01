@@ -132,6 +132,7 @@ typedef struct {
 
 // Resolves a file into `kw_ctx.source`. Returns 0 or a negative error code.
 static int32_t open_source(const wchar_t *wpath, const HeaderPatch *patch) {
+    if (kw_is_link(wpath)) return SUCCEEDED(kw_take_link(wpath, &kw_ctx.source)) ? 0 : -4;
     IMFSourceResolver *resolver = NULL;
     HRESULT hr = MFCreateSourceResolver(&resolver);
     if (FAILED(hr)) {
@@ -422,6 +423,8 @@ typedef struct {
 } AudioTrack;
 
 static int is_matroska(const wchar_t *wpath) {
+    // The caller decodes from files only.
+    if (kw_is_link(wpath)) return 0;
     const wchar_t *ext = wcsrchr(wpath, L'.');
     return ext && (_wcsicmp(ext, L".mkv") == 0 || _wcsicmp(ext, L".webm") == 0);
 }
@@ -578,6 +581,12 @@ int32_t kineto_mf_open(
     kw_ctx.last_pos_100ns = 0;
     kw_sync_video_window_to_host();
     return 0;
+}
+
+// Closes the open file, for when the next one is not ready yet.
+void kineto_mf_close(void) {
+    release_session();
+    kw_sync_video_window_to_host();
 }
 
 // 0 when the open file's sound plays here, or it has none. Otherwise only its video plays: a positive
@@ -849,6 +858,7 @@ uint64_t kineto_mf_duration_ms(void) {
 
 void kineto_mf_shutdown(void) {
     release_session();
+    kw_forget_link();
     kw_a4k_shutdown();
     if (kw_ctx.sub_hwnd) {
         DestroyWindow(kw_ctx.sub_hwnd);

@@ -6,6 +6,8 @@ pub enum EngineError {
     OpenFailed { reason: str }
     UnsupportedFormat { path: str }
     NoMediaLoaded
+    /// A web link is being opened. Try again when `KinetoWinSys.link_state` is not 0.
+    Waiting
 }
 
 /// Service interface isolating platform decoding/output from UI and player state.

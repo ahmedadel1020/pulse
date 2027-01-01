@@ -56,6 +56,8 @@ pub struct ChromeInput {
     pub caption_hover: bool = false
     /// Pointer over the seek bar; cuts out the box with the time there.
     pub seek_x: Option<f32> = .None
+    /// The box that asks for a web address or a name shows over the video.
+    pub entry_open: bool = false
     pub w: f32
     pub h: f32
 }
@@ -85,11 +87,15 @@ pub fn panel_width(layout: UiLayout, drawer_open: bool) -> f32 {
 /// The native video window draws above the UI, so docked chrome is kept out of its bounds and
 /// floating chrome is cut out of it.
 pub fn chrome_layout(input: ChromeInput) -> Chrome {
-    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, seek_x, w, h } = input
+    let ChromeInput { layout, drawer_open, fullscreen, controls_visible, caption_hover, seek_x, entry_open, w, h } = input
     let panel = panel_width(layout, drawer_open)
     let c = Chrome {
         left: 0.0, top: 0.0, right: panel, bottom: 0.0, radius: 0.0, subtitle_lift: 18.0
         holes: [], title_h: if fullscreen { 0.0 } else { TITLE_H }, title_rects: []
+    }
+    if entry_open {
+        let (left, top) = entry_box_at(w, h)
+        push_all(mut c.holes, [left, top, ENTRY_W, ENTRY_H, ENTRY_RADIUS])
     }
     if !fullscreen {
         match layout {
@@ -141,6 +147,15 @@ pub fn chrome_layout(input: ChromeInput) -> Chrome {
 
 priv fn push_all(mut out: Vec<f32>, xs: [f32]) {
     for i in 0..xs.len() { out.push(xs[i]) }
+}
+
+pub const ENTRY_W: f32 = 420.0
+pub const ENTRY_H: f32 = 176.0
+pub const ENTRY_RADIUS: f32 = 14.0
+
+/// Left and top of the box that asks for a web address or a name.
+pub fn entry_box_at(w: f32, h: f32) -> (f32, f32) {
+    (std.f32.round((w - ENTRY_W) * 0.5), std.f32.round((h - ENTRY_H) * 0.38))
 }
 
 pub const SEEK_TIP_W: f32 = 78.0

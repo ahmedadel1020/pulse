@@ -1,0 +1,44 @@
+/// Saved playlists, in the queue tab.
+namespace kineto
+
+priv fn playlists_list(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.queue.len() > 0 { chip_button(mut v, "pl_save", "Save the queue as a playlist", false, s.accent, width, Msg.AskPlaylistName) }
+    if s.playlists.len() == 0 {
+        v.col("pl_empty", card_box(mut v, 6.0)) { mut v =>
+            card_title(mut v, "No playlists yet")
+            hint(mut v, "pl_empty_hint", "Put files in the queue, then save them here.")
+        }
+        return
+    }
+    for i in 0..s.playlists.len() {
+        if s.playlist_doomed == .Some(i) { doomed_row(mut v, s, i, width) } else { playlist_row(mut v, s, i, width) }
+    }
+}
+
+priv fn playlist_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    let list = s.playlists[i]
+    v.row("pl_$i", media_row_box(mut v, false)) { mut v =>
+        v.on_click(Msg.PlayPlaylist(i))
+        v.describe_label("Play the playlist ${list.name}")
+        let hovered = v.hover_within(v.scope_id())
+        media_art(mut v, s, if list.tracks.len() > 0 { list.tracks[0].path } else { "" }, 80.0, 45.0, 0.0)
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            let room = width - 112.0 - (if hovered { 30.0 } else { 0.0 })
+            put_text(mut v, "title", fit_text(mut v, list.name, 12.5, ui.FACE_MEDIUM, room), INK, 12.5, ui.FACE_MEDIUM)
+            hint(mut v, "about", if list.tracks.len() == 1 { "1 file" } else { "${list.tracks.len()} files" })
+        }
+        if hovered { icon_button(mut v, "rm", ICON_REMOVE, "Delete the playlist ${list.name}", 26.0, 10.0, INK_SOFT, Msg.DropPlaylist(i)) }
+    }
+}
+
+/// Asks before a playlist is deleted.
+priv fn doomed_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
+    v.row("pl_$i", media_row_box(mut v, true)) { mut v =>
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            put_text(mut v, "title", fit_text(mut v, "Delete ${s.playlists[i].name}?", 12.5, ui.FACE_MEDIUM, width - 172.0), INK, 12.5, ui.FACE_MEDIUM)
+            hint(mut v, "about", "Your files stay.")
+        }
+        chip_button(mut v, "no", "Keep", false, s.accent, 64.0, Msg.KeepPlaylist)
+        chip_button(mut v, "yes", "Delete", true, s.accent, 64.0, Msg.DropPlaylist(i))
+    }
+}

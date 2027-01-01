@@ -44,7 +44,9 @@ static int key_repeat(int slot, int vk, int every_ms) {
 //  17 = small player (I)
 //  18 = picture size (C)
 //  19 = save picture (P)
-int32_t kineto_poll_media_key(void) {
+//  20 = repeat a part (L)
+// With `typing`, a text field has the keyboard and the app shortcuts rest.
+int32_t kineto_poll_media_key(int32_t typing) {
     // Mouse shortcuts queued by the docked video window.
     if (kw_ctx.pending_mouse_action != 0) {
         int32_t act = kw_ctx.pending_mouse_action;
@@ -60,6 +62,16 @@ int32_t kineto_poll_media_key(void) {
     if (key_edge(1, VK_MEDIA_NEXT_TRACK)) return 2;
     if (key_edge(2, VK_MEDIA_PREV_TRACK)) return 3;
     if (key_edge(3, VK_MEDIA_STOP)) return 4;
+
+    if (typing) {
+        kw_ctx.typed = 1;
+        return 0;
+    }
+    if (kw_ctx.typed) {
+        // The key that closed the field, or another one from it, is not a shortcut.
+        for (int vk = VK_BACK; vk < 0xFF; vk++) if (GetAsyncKeyState(vk) & 0x8000) return 0;
+        kw_ctx.typed = 0;
+    }
 
     // App keyboard shortcuts only fire when a Kineto window is in the foreground.
     HWND fg = GetForegroundWindow();
@@ -84,6 +96,7 @@ int32_t kineto_poll_media_key(void) {
     if (key_edge(17, 'I')) return 17;
     if (key_edge(18, 'C')) return 18;
     if (key_edge(19, 'P')) return 19;
+    if (key_edge(20, 'L')) return 20;
     if (kw_ctx.fullscreen && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) return 10; // Esc exits fullscreen
     return 0;
 }

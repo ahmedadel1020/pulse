@@ -4,6 +4,15 @@ namespace kineto
 pub extern service KinetoWinSys {
     /// When `header` is not empty, it stands in for the first `resume_at` bytes of the file.
     fn mf_open(path: [u8], header: [u8], resume_at: u64, mut out_dur_ms: u64) -> i32 = "kineto_mf_open"
+    /// 0 while a web link is being opened, which the first call starts, 1 when `mf_open` can open it at once, and
+    /// -1 when it failed. See `get_last_error`.
+    fn link_state(url: [u8]) -> i32 = "kineto_link_state"
+    /// Whether a link is being opened.
+    fn link_busy() -> i32 = "kineto_link_busy"
+    /// Opens a link that has just worked, and waits for it.
+    fn link_prepare(url: [u8]) = "kineto_link_prepare"
+    /// Closes the open file, for when the next one is not ready yet.
+    fn mf_close() = "kineto_mf_close"
     /// 0 when the open file's sound plays, or it has none. Otherwise only its video plays: a positive
     /// number is the audio track, counted from 1, to decode here, and -1 means there is none.
     fn mf_missing_audio() -> i32 = "kineto_mf_missing_audio"
@@ -51,7 +60,8 @@ pub extern service KinetoWinSys {
     /// Decibels for each band.
     fn set_eq(b60: f32, b230: f32, b910: f32, b4k: f32, b14k: f32) = "kineto_set_eq"
     fn now_ms() -> u64 = "kineto_now_ms"
-    fn poll_media_key() -> i32 = "kineto_poll_media_key"
+    /// `typing` leaves the keyboard to a text field.
+    fn poll_media_key(typing: i32) -> i32 = "kineto_poll_media_key"
     fn pick_folder(mut out_buf: [u8]) -> i32 = "kineto_pick_folder"
     fn get_last_error(mut out_buf: [u8]) -> i32 = "kineto_get_last_error"
     fn set_subtitle_text(text: [u8]) = "kineto_set_subtitle_text"
