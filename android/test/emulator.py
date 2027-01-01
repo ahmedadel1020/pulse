@@ -872,12 +872,12 @@ def main_screen():
     check("then the videos are there", 'text="plain.mkv"' in screen())
 
 
-def add_videos(*names):
+def add_videos(*names, source="plain.mkv"):
     """Puts copies of a video on the phone, in a folder of their own."""
     global rows
     shell("mkdir -p /sdcard/Movies/Show")
     for name in names:
-        adb("push", f"{files}/plain.mkv", f"/sdcard/Movies/Show/{name}")
+        adb("push", f"{files}/{source}", f"/sdcard/Movies/Show/{name}")
     shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
     time.sleep(2)
     rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
@@ -962,7 +962,43 @@ def search_and_equalizer():
     check("Flat sets it back", 'text="60 Hz: 0 dB"' in screen())
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, online_subtitles):
+def skip_intro():
+    """The video with chapters has its intro from 6 to 36 seconds."""
+    add_videos("Chap.Show.S01E01.mkv", source="chapters.mkv")
+    add_videos("Mark.Show.S01E01.mkv", "Mark.Show.S01E02.mkv")
+
+    def offered():
+        for _ in range(12):
+            xml = screen()
+            if 'text="Skip intro"' in xml:
+                return xml
+        return ""
+
+    shell("logcat -c")
+    shell(open_video("Chap.Show.S01E01.mkv"))
+    xml = offered()
+    shot("26-skip")
+    check(f"the chapters say where the intro is ({logged('PulseIntro')})", xml)
+    shell("input tap " + find("Skip intro", xml))
+    time.sleep(1)
+    pause()
+    at = seconds()
+    check(f"the button goes to the end of the intro ({at})", 36 <= at <= 48)
+    shell(open_video("Mark.Show.S01E01.mkv"))
+    time.sleep(3)
+    pause()
+    from_panel("Queue", "Intro starts here")
+    time.sleep(7)
+    shell("input swipe 300 900 700 900 800")
+    time.sleep(1)
+    from_panel("Queue", "Intro ends here")
+    shot("26-marked")
+    check(f"an intro can be marked ({logged('PulseNotice')[-1:]})", "Intro from" in logged("PulseNotice")[-1] and "in all episodes" in screen())
+    shell(open_video("Mark.Show.S01E02.mkv"))
+    check("the next episode has it, too", offered())
+
+
+for part in (links, repeated_part, playlists, streams, subtitle_delay, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, online_subtitles):
     try:
         part()
     except (SystemExit, IndexError, AttributeError) as e:

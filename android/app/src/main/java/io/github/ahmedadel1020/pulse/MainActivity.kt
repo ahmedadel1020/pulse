@@ -87,6 +87,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -141,6 +143,15 @@ class MainActivity : Activity() {
     private lateinit var nextWhen: TextView
     private lateinit var nextName: TextView
     private var nextUp: PhoneVideo? = null
+    /** The button over the video while the intro plays, and what is known about the intro of the open file. */
+    private lateinit var skip: TextView
+    private var intro: Intro? = null
+    private var introFile = ""
+    /** From [showKey], so empty for a film. */
+    private var introShow = ""
+    private var introFromFile = false
+    /** The start, while the end is not marked yet. */
+    private var introMarked: Long? = null
     private var nextAt = 0L
     /** The sleep timer: 0 is off, 1 stops at the end of the file, and the rest are minutes until [sleepAt]. */
     private var sleepChoice = 0
@@ -233,6 +244,7 @@ class MainActivity : Activity() {
             if (++ticks % 10 == 0) savePosition()
             searchByItself()
             watchSleep()
+            watchIntro()
             ui.postDelayed(this, 500)
         }
     }
@@ -378,6 +390,73 @@ class MainActivity : Activity() {
     private fun forgetNext() {
         nextUp = null
         nextCard.visibility = View.GONE
+    }
+
+    /** Finds out where the intro is once a file is open, and shows the button while it plays. */
+    private fun watchIntro() {
+        val item = player.currentMediaItem ?: return showSkip()
+        if (item.mediaId != introFile && player.duration > 0) {
+            introFile = item.mediaId
+            introMarked = null
+            introFromFile = false
+            introShow = showKey(guess(item))
+            intro = if (introShow.isEmpty()) null else store.intro(introShow)
+            val length = player.duration
+            val uri = uri(item)
+            if (!isLink(uri.toString())) thread {
+                val found = introIn(chapters(uri), length)
+                if (BuildConfig.DEBUG) Log.d("PulseIntro", "$found")
+                if (found != null) ui.post {
+                    if (introFile == item.mediaId) { intro = found; introFromFile = true; showSkip() }
+                }
+            }
+        }
+        showSkip()
+    }
+
+    private fun chapters(uri: Uri): List<Chapter> = try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { file ->
+            FileInputStream(file.fileDescriptor).channel.use { channel ->
+                readChapters(Bytes(channel.size()) { at, count ->
+                    val part = ByteBuffer.allocate(count)
+                    while (part.hasRemaining() && channel.read(part, at + part.position()) > 0) {}
+                    part.array().copyOf(part.position())
+                })
+            }
+        }.orEmpty()
+    } catch (e: Exception) { Log.w("PulseIntro", e); emptyList() }
+
+    private fun showSkip() {
+        val at = player.currentPosition
+        val now = intro?.takeIf { player.currentMediaItem?.mediaId == introFile }
+        // Shortly before the end, skipping is no use. Without the controls, it does not stay in the picture.
+        val show = now != null && !atHome && !small && !locked && player.playbackState != Player.STATE_ENDED && at >= now.from && at + 1000 < now.to &&
+            (controls.visibility == View.VISIBLE || at < now.from + 10_000)
+        skip.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun skipIntro() {
+        player.seekTo(intro?.to ?: return)
+        skip.visibility = View.GONE
+    }
+
+    /** First marks the start here, then the end, and then forgets it. */
+    private fun markIntro() {
+        val at = player.currentPosition
+        val from = introMarked
+        if (intro != null) {
+            intro = null
+            store.setIntro(introShow, null)
+        } else if (from != null && isIntro(from, at)) {
+            introMarked = null
+            intro = Intro(from, at).also { store.setIntro(introShow, it) }
+            tell("Intro from ${time(from)} to ${time(at)}")
+        } else {
+            introMarked = at
+            tell("The intro starts at ${time(at)}. Now go to its end")
+        }
+        showSkip()
+        if (shownPanel == Panel.QUEUE) fillPanel()
     }
 
     private fun sleepAfter(choice: Int) {
@@ -974,6 +1053,13 @@ class MainActivity : Activity() {
             setPadding(dp(18), 0, dp(20), 0)
             visibility = View.GONE
         }
+        skip = chip("Skip intro", false) { skipIntro() }.apply {
+            background = RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), round(0xE61C1C1F.toInt(), 22).apply { setStroke(dp(1), 0xFF55555B.toInt()) }, null)
+            setPadding(dp(20), 0, dp(20), 0)
+            visibility = View.GONE
+        }
+        root.addView(skip, FrameLayout.LayoutParams(WRAP_CONTENT, dp(44), Gravity.BOTTOM or Gravity.END))
+
         nextWhen = text("", 13f, MUTED)
         nextName = text("", 15f, INK).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         nextCard = column().apply {
@@ -1021,6 +1107,7 @@ class MainActivity : Activity() {
             homeBody.setPadding(dp(16) + edge[0], dp(8) + edge[1], dp(16) + edge[2], 0)
             grid.setPadding(0, 0, 0, dp(16) + edge[3])
             notice.layoutParams = (notice.layoutParams as FrameLayout.LayoutParams).apply { topMargin = dp(64) + edge[1] }
+            skip.layoutParams = (skip.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = dp(128) + edge[3]; marginEnd = dp(20) + edge[2] }
             nextCard.layoutParams = (nextCard.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = dp(128) + edge[3] }
             panelBody.setPadding(dp(18), dp(18) + edge[1], dp(18) + edge[2], dp(18) + edge[3])
             insets
@@ -1552,6 +1639,17 @@ class MainActivity : Activity() {
             panelBody.addView(text(if (from == null) "Go to its start, then tap Start here" else if (to == null) "Starts at ${time(from)}. Now go to its end"
                 else "${time(from)} to ${time(to)}", 14f, INK))
             panelBody.addView(chip(if (from == null) "Start here" else if (to == null) "End here" else "Stop repeating", to != null) { cycleLoop() }, line(40, 8))
+        }
+        val found = intro
+        if (player.duration > 0 && (introShow.isNotEmpty() || found != null)) {
+            val from = introMarked
+            heading("Intro")
+            panelBody.addView(text(when {
+                found != null -> "${time(found.from)} to ${time(found.to)}, " + if (introFromFile) "as the file says" else "in all episodes"
+                from != null -> "Starts at ${time(from)}. Now go to its end"
+                else -> "Mark it once for all episodes of this show"
+            }, 14f, INK))
+            if (!introFromFile) panelBody.addView(chip(if (found != null) "Forget the intro" else if (from != null) "Intro ends here" else "Intro starts here", false) { markIntro() }, line(40, 8))
         }
         heading("Playlists")
         for (list in store.playlists) panelBody.addView(row().apply {

@@ -128,6 +128,18 @@ class Store(context: Context) {
             prefs.edit().putString("playlists", all.toString()).apply()
         }
 
+    private fun intros() = try { JSONObject(prefs.getString("intros", "{}")!!) } catch (_: JSONException) { JSONObject() }
+
+    /** The intro that the user marked for a show. */
+    fun intro(show: String): Intro? = intros().optJSONArray(show)?.let { Intro(it.optLong(0), it.optLong(1)) }
+
+    /** Null forgets it. */
+    fun setIntro(show: String, intro: Intro?) {
+        val all = intros()
+        if (intro == null) all.remove(show) else all.put(show, JSONArray(listOf(intro.from, intro.to)))
+        prefs.edit().putString("intros", all.toString()).apply()
+    }
+
     private fun resume() = try { JSONObject(prefs.getString("resume", "{}")!!) } catch (_: Exception) { JSONObject() }
 
     fun position(id: String) = resume().optLong(id, 0)
