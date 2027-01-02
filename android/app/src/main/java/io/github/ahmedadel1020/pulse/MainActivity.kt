@@ -109,8 +109,13 @@ private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, 
     "Pink" to 0xFF9AD5, "Red" to 0xFF5C5C, "Blue" to 0x7AA7FF, "Black" to 0x000000)
 private val SUBTITLE_BACK_COLORS = listOf("Black" to 0x000000, "Gray" to 0x3C3C42, "White" to 0xFFFFFF, "Navy" to 0x10235C, "Red" to 0x7A1018,
     "Green" to 0x0F4A26, "Purple" to 0x43206B, "Yellow" to 0xFFE14D)
-/** With the names that Android has for them. */
-private val SUBTITLE_FONTS = listOf("Normal" to "sans-serif", "Narrow" to "sans-serif-condensed", "Serif" to "serif", "Mono" to "monospace")
+/**
+ * First those of the phone, with the names that Android has for them. Arabic letters look the same in all of these, and
+ * some phones put a font of their own in place of each. The others come with Pulse.
+ */
+private val SUBTITLE_FONTS = listOf("Normal" to "sans-serif", "Narrow" to "sans-serif-condensed", "Serif" to "serif", "Mono" to "monospace",
+    "Cairo" to "cairo", "Tajawal" to "tajawal", "Amiri" to "amiri")
+private const val PHONE_FONTS = 4
 private val SUBTITLE_EDGES = listOf("None" to CaptionStyleCompat.EDGE_TYPE_NONE, "Outline" to CaptionStyleCompat.EDGE_TYPE_OUTLINE, "Shadow" to CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW)
 /** How strong a background starts when its color is chosen while there is none. */
 private const val SUBTITLE_BACK_START = 60
@@ -2700,7 +2705,10 @@ class MainActivity : Activity() {
         panelBody.addView(sample, line(SAMPLE_HEIGHT, 12))
         styleSubtitles()
         heading("Font")
-        oneOf(SUBTITLE_FONTS.map { it.first }, store.subtitleFont) { store.subtitleFont = it; styleSubtitles(); fillPanel() }
+        fun fonts(from: Int, to: Int) = oneOf(SUBTITLE_FONTS.subList(from, to).map { it.first }, store.subtitleFont - from) { store.subtitleFont = from + it; fillPanel() }
+        fonts(PHONE_FONTS, SUBTITLE_FONTS.size)
+        heading("Fonts of this phone")
+        fonts(0, PHONE_FONTS)
         heading("Letters")
         oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
         heading("Edge")
@@ -2896,6 +2904,24 @@ class MainActivity : Activity() {
      */
     private fun keepColors(view: SubtitleView) = view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
 
+    /** The one that was read last, because a slider asks for it at every step. */
+    private var readFont: Pair<String, Typeface>? = null
+
+    private fun subtitleFont(which: Int, bold: Boolean): Typeface {
+        val name = SUBTITLE_FONTS[which].second
+        val style = if (bold) Typeface.BOLD else Typeface.NORMAL
+        if (which < PHONE_FONTS) return Typeface.create(name, style)
+        readFont?.let { (key, font) -> if (key == "$name $style") return font }
+        val font = when {
+            name != "cairo" -> Typeface.createFromAsset(assets, if (bold) "fonts/$name-bold.ttf" else "fonts/$name.ttf")
+            // One file with all weights, which older phones cannot choose from.
+            Build.VERSION.SDK_INT >= 26 -> Typeface.Builder(assets, "fonts/$name.ttf").setFontVariationSettings("'wght' ${if (bold) 700 else 400}").build()
+            else -> Typeface.create(Typeface.createFromAsset(assets, "fonts/$name.ttf"), style)
+        } ?: Typeface.create("sans-serif", style)
+        readFont = "$name $style" to font
+        return font
+    }
+
     private fun styleSubtitles() {
         val view = video.subtitleView ?: return
         view.setApplyEmbeddedStyles(false)
@@ -2905,7 +2931,7 @@ class MainActivity : Activity() {
         val back = SUBTITLE_BACK_COLORS.at(store.subtitleBackColor).second or ((store.subtitleBackground * 255 / 100) shl 24)
         // A black edge would not show on black letters.
         val edge = if (color == Color.BLACK) Color.WHITE else Color.BLACK
-        val font = Typeface.create(SUBTITLE_FONTS.at(store.subtitleFont).second, if (store.subtitleBold) Typeface.BOLD else Typeface.NORMAL)
+        val font = subtitleFont(store.subtitleFont.coerceIn(SUBTITLE_FONTS.indices), store.subtitleBold)
         val style = CaptionStyleCompat(color, back, Color.TRANSPARENT, SUBTITLE_EDGES.at(store.subtitleEdge).second, edge, font)
         val size = store.subtitleSize / 720f * 1.3f
         val place = 0.06f + store.subtitlePosition / 100f

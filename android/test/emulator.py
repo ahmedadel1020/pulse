@@ -308,6 +308,16 @@ def pixels():
     return w, raw[-w * h * 4:]
 
 
+def example_pixels():
+    """Those of the example in the subtitle menu, or nothing when it is not on the screen."""
+    w, raw = pixels()
+    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
+    if not m:
+        return b""
+    left, top, right, bottom = map(int, m.groups())
+    return b"".join(raw[(y * w + left) * 4:(y * w + right) * 4] for y in range(top, bottom))
+
+
 def is_black(x, y):
     w, raw = pixels()
     return max(raw[(y * w + x) * 4:][:3]) < 12
@@ -606,17 +616,18 @@ def first_start():
     pause()
     tap("Subtitles")
     time.sleep(1)
+    looks = {}
+    for font in ("Mono", "Serif", "Normal", "Tajawal", "Amiri", "Cairo"):
+        shell(f"input tap {reach(font)}; sleep 0.5")
+        shot(f"13-font-{font.lower()}")
+        looks[font] = example_pixels()
+    check(f"each font changes the letters {[f for f in looks if not looks[f]]}", all(looks.values()) and len(set(looks.values())) == len(looks))
     shell("input tap " + reach("Yellow text"))
     shell("input tap " + reach("Navy background"))
     time.sleep(1)
     shot("13-subtitle-colors")
     # The color buttons below it have the same colors, so only the example itself counts.
-    w, raw = pixels()
-    example = 0
-    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
-    if m:
-        left, top, right, bottom = map(int, m.groups())
-        example = sum(raw[(y * w + left) * 4:(y * w + right) * 4].count(bytes([0xFF, 0xE1, 0x4D])) for y in range(top, bottom))
+    example = example_pixels().count(bytes([0xFF, 0xE1, 0x4D]))
     print("fonts for Arabic:", shell("grep -i -A3 'Arab' /system/etc/fonts.xml", check=False)[:900], flush=True)
     at = reach("Background strength", 0.97)
     shell("input tap " + at)
