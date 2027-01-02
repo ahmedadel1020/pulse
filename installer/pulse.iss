@@ -1,5 +1,5 @@
 ; Inno Setup script for the Pulse installer.
-; Build: ISCC.exe /DAppVersion=0.8.0 installer\pulse.iss   (expects pulse.exe and vcruntime140.dll in the repo root)
+; Build: ISCC.exe /DAppVersion=0.9.0 installer\pulse.iss   (expects pulse.exe and vcruntime140.dll in the repo root)
 #ifndef AppVersion
   #error Pass the version with /DAppVersion=X.Y.Z
 #endif

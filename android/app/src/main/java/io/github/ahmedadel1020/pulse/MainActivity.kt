@@ -42,6 +42,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Log
 import android.util.Rational
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -108,8 +109,13 @@ private val SUBTITLE_COLORS = listOf("White" to 0xFFFFFF, "Yellow" to 0xFFE14D, 
     "Pink" to 0xFF9AD5, "Red" to 0xFF5C5C, "Blue" to 0x7AA7FF, "Black" to 0x000000)
 private val SUBTITLE_BACK_COLORS = listOf("Black" to 0x000000, "Gray" to 0x3C3C42, "White" to 0xFFFFFF, "Navy" to 0x10235C, "Red" to 0x7A1018,
     "Green" to 0x0F4A26, "Purple" to 0x43206B, "Yellow" to 0xFFE14D)
-/** With the names that Android has for them. */
-private val SUBTITLE_FONTS = listOf("Normal" to "sans-serif", "Narrow" to "sans-serif-condensed", "Serif" to "serif", "Mono" to "monospace")
+/**
+ * First those of the phone, with the names that Android has for them. Arabic letters look the same in all of these, and
+ * some phones put a font of their own in place of each. The others come with Pulse.
+ */
+private val SUBTITLE_FONTS = listOf("Normal" to "sans-serif", "Narrow" to "sans-serif-condensed", "Serif" to "serif", "Mono" to "monospace",
+    "Cairo" to "cairo", "Tajawal" to "tajawal", "Amiri" to "amiri")
+private const val PHONE_FONTS = 4
 private val SUBTITLE_EDGES = listOf("None" to CaptionStyleCompat.EDGE_TYPE_NONE, "Outline" to CaptionStyleCompat.EDGE_TYPE_OUTLINE, "Shadow" to CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW)
 /** How strong a background starts when its color is chosen while there is none. */
 private const val SUBTITLE_BACK_START = 60
@@ -123,6 +129,7 @@ private const val NEXT_WAIT_MS = 8000L
 /** Of the picture over the seek bar. */
 private const val SCENE_WIDTH = 200
 private const val CLOSE_PANEL_AFTER_MS = 5000L
+private const val SAMPLE_HEIGHT = 72
 /** There is more to read in it. */
 private const val CLOSE_SETTINGS_AFTER_MS = 15000L
 
@@ -258,6 +265,10 @@ class MainActivity : Activity() {
     private var secondShown: Subtitles? = null
     private var secondDrawn = ""
     private lateinit var secondView: SubtitleView
+    /** Draws both subtitles. */
+    private lateinit var letters: Letters
+    /** Shows in the menu how subtitles look. */
+    private var sample: SubtitleView? = null
     /** The panel lists what to choose them from, and its delay buttons are for them. */
     private var choosingSecond = false
     private var timingSecond = false
@@ -902,6 +913,7 @@ class MainActivity : Activity() {
         if (now == secondDrawn) return
         secondDrawn = now
         secondView.setCues(if (now.isEmpty()) emptyList() else listOf(Cue.Builder().setText(now).build()))
+        secondView.visibility = if (now.isEmpty()) View.INVISIBLE else View.VISIBLE
         if (BuildConfig.DEBUG) Log.d("PulseSecond", now.replace('\n', '|'))
     }
 
@@ -1116,6 +1128,8 @@ class MainActivity : Activity() {
     @SuppressLint("ClickableViewAccessibility")
     private fun buildScreen() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // Pulse is dark already. Some phones would change its colors once more, and those of the subtitles.
+        if (Build.VERSION.SDK_INT >= 29) root.isForceDarkAllowed = false
         video = PlayerView(this).apply {
             useController = false
             setShutterBackgroundColor(Color.BLACK)
@@ -1128,9 +1142,16 @@ class MainActivity : Activity() {
             }
         }
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        secondView = SubtitleView(this)
+        secondView = SubtitleView(this).apply { visibility = View.INVISIBLE }
         // In the same frame, which has the shape of the picture.
-        video.subtitleView?.let { first -> (first.parent as ViewGroup).apply { addView(secondView, indexOfChild(first) + 1, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
+        video.subtitleView?.let { first ->
+            val frame = first.parent as ViewGroup
+            val at = frame.indexOfChild(first)
+            frame.removeView(first)
+            letters = Letters.around(first)
+            letters.addView(secondView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            frame.addView(letters, at, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             /** The tap has already jumped, so it does not show or hide the controls. */
             private var jumped = false
@@ -2342,6 +2363,7 @@ class MainActivity : Activity() {
 
     private fun fillPanel() {
         panelBody.removeAllViews()
+        sample = null
         when (shownPanel) {
             Panel.QUEUE -> fillQueue()
             Panel.AUDIO -> fillAudio()
@@ -2676,8 +2698,23 @@ class MainActivity : Activity() {
         if (first != null) fillTiming()
         slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
         slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
+        if (first?.group?.let { arePictures(it.getTrackFormat(first.index)) } == true) panelBody.addView(
+            text("These subtitles are pictures, so their font and colors stay as they are. They change for all other subtitles.", 13f, MUTED),
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) },
+        )
+        // The menu can cover the subtitles, and often there is no line to see.
+        val example = SubtitleView(this).apply { setCues(listOf(Cue.Builder().setText("Example · \u0645\u062B\u0627\u0644").build())) }
+        sample = example
+        panelBody.addView(Letters.around(example).apply {
+            setBackgroundColor(0xFF55555C.toInt())
+            contentDescription = "Example of the subtitles"
+        }, line(SAMPLE_HEIGHT, 12))
+        styleSubtitles()
         heading("Font")
-        oneOf(SUBTITLE_FONTS.map { it.first }, store.subtitleFont) { store.subtitleFont = it; styleSubtitles(); fillPanel() }
+        fun fonts(from: Int, to: Int) = oneOf(SUBTITLE_FONTS.subList(from, to).map { it.first }, store.subtitleFont - from) { store.subtitleFont = from + it; fillPanel() }
+        fonts(PHONE_FONTS, SUBTITLE_FONTS.size)
+        heading("Fonts of this phone")
+        fonts(0, PHONE_FONTS)
         heading("Letters")
         oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
         heading("Edge")
@@ -2788,8 +2825,7 @@ class MainActivity : Activity() {
             movedY = limitMove(movedY, now, height, video.height)
             // At the bottom of what shows of the picture, and not in its middle.
             val down = (minOf(height * now, video.height.toFloat()) - height) / 2
-            video.subtitleView?.translationY = down
-            secondView.translationY = down
+            letters.translationY = down
         }
         video.videoSurfaceView?.apply {
             scaleX = now
@@ -2867,6 +2903,24 @@ class MainActivity : Activity() {
         return done
     }
 
+    /** The one that was read last, because a slider asks for it at every step. */
+    private var readFont: Pair<String, Typeface>? = null
+
+    private fun subtitleFont(which: Int, bold: Boolean): Typeface {
+        val name = SUBTITLE_FONTS[which].second
+        val style = if (bold) Typeface.BOLD else Typeface.NORMAL
+        if (which < PHONE_FONTS) return Typeface.create(name, style)
+        readFont?.let { (key, font) -> if (key == "$name $style") return font }
+        val font = when {
+            name != "cairo" -> Typeface.createFromAsset(assets, if (bold) "fonts/$name-bold.ttf" else "fonts/$name.ttf")
+            // One file with all weights, which older phones cannot choose from.
+            Build.VERSION.SDK_INT >= 26 -> Typeface.Builder(assets, "fonts/$name.ttf").setFontVariationSettings("'wght' ${if (bold) 700 else 400}").build()
+            else -> Typeface.create(Typeface.createFromAsset(assets, "fonts/$name.ttf"), style)
+        } ?: Typeface.create("sans-serif", style)
+        readFont = "$name $style" to font
+        return font
+    }
+
     private fun styleSubtitles() {
         val view = video.subtitleView ?: return
         view.setApplyEmbeddedStyles(false)
@@ -2876,7 +2930,7 @@ class MainActivity : Activity() {
         val back = SUBTITLE_BACK_COLORS.at(store.subtitleBackColor).second or ((store.subtitleBackground * 255 / 100) shl 24)
         // A black edge would not show on black letters.
         val edge = if (color == Color.BLACK) Color.WHITE else Color.BLACK
-        val font = Typeface.create(SUBTITLE_FONTS.at(store.subtitleFont).second, if (store.subtitleBold) Typeface.BOLD else Typeface.NORMAL)
+        val font = subtitleFont(store.subtitleFont.coerceIn(SUBTITLE_FONTS.indices), store.subtitleBold)
         val style = CaptionStyleCompat(color, back, Color.TRANSPARENT, SUBTITLE_EDGES.at(store.subtitleEdge).second, edge, font)
         val size = store.subtitleSize / 720f * 1.3f
         val place = 0.06f + store.subtitlePosition / 100f
@@ -2886,6 +2940,12 @@ class MainActivity : Activity() {
         secondView.setStyle(style)
         secondView.setFractionalTextSize(size * SECOND_SIZE)
         secondView.setBottomPaddingFraction(secondPlace(place, size))
+        sample?.apply {
+            setStyle(style)
+            // Larger ones would not fit.
+            setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, store.subtitleSize.coerceAtMost(SAMPLE_HEIGHT / 2).toFloat())
+            setBottomPaddingFraction(0.2f)
+        }
     }
 
     private fun fillSettings() {

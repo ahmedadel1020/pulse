@@ -24,7 +24,7 @@ Turn this off with **Settings → Automatic: off**; **Check for updates** still 
 
 ## Android
 
-For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles, also in two languages at once, with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
+For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles, also in two languages at once, with delay, colors, background, font (Cairo, Tajawal, and Amiri come with Pulse), size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
 
 When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Move two fingers apart on the video to zoom in, up to four times, and drag with both to see another part. Close to the size of the screen, the picture snaps to **Fill**, and when all of it shows, to **Fit**. The button beside **Rotate screen** switches between the two. Settings also saves the picture that shows.
 
@@ -200,7 +200,7 @@ gradle assembleDebug
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.8.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.9.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.
@@ -240,3 +240,5 @@ The [Release workflow](.github/workflows/release.yml) then tests, builds, and te
 ## License
 
 MIT
+
+The subtitle fonts in the Android app, Cairo, Tajawal, and Amiri, are under the SIL Open Font License. Their licenses are beside them in `android/app/src/main/assets/fonts`.

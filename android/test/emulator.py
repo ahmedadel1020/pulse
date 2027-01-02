@@ -308,6 +308,17 @@ def pixels():
     return w, raw[-w * h * 4:]
 
 
+def example_pixels():
+    """Those of the example in the subtitle menu, or nothing when it is not on the screen. Reading the screen again could
+    take until the menu closes, so the example must be where the last reading found it."""
+    w, raw = pixels()
+    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', seen)
+    if not m:
+        return b""
+    left, top, right, bottom = map(int, m.groups())
+    return b"".join(raw[(y * w + left) * 4:(y * w + right) * 4] for y in range(top, bottom))
+
+
 def is_black(x, y):
     w, raw = pixels()
     return max(raw[(y * w + x) * 4:][:3]) < 12
@@ -352,10 +363,15 @@ def update_by_hand():
     adb("install", "-r", old)
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES deny")
     sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
+    # It starts without a connection, and has to look again by itself.
+    shell("svc wifi disable; svc data disable")
+    time.sleep(3)
     shell(f"am start -W -n {PKG}/.MainActivity")
     time.sleep(3)
     tap("ALLOW ALL")
-    # Right after the emulator started, it may have no connection yet. Then Pulse tries again by itself.
+    time.sleep(1)
+    check("without a connection there is no update", "is ready to install" not in screen())
+    shell("svc wifi enable; svc data enable")
     for _ in range(12):
         time.sleep(4)
         xml = screen()
@@ -604,12 +620,25 @@ def first_start():
     check(f"two fingers zoom out to the whole picture ({back})", back == 1 and is_black(90, 800))
     time.sleep(4)
     pause()
+    # With this setting, Android draws letters in black or white. It takes a moment until all apps know.
+    shell("settings put secure high_text_contrast_enabled 1")
+    time.sleep(3)
     tap("Subtitles")
     time.sleep(1)
+    looks = {}
+    reach("Mono")
+    at = {font: re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % font, seen) for font in ("Mono", "Serif", "Normal", "Tajawal", "Amiri", "Cairo")}
+    for font, m in at.items():
+        shell(f"input tap {(int(m[1]) + int(m[3])) // 2} {(int(m[2]) + int(m[4])) // 2}; sleep 0.5")
+        shot(f"13-font-{font.lower()}")
+        looks[font] = example_pixels()
+    check(f"each font changes the letters {[f for f in looks if not looks[f]]}", all(looks.values()) and len(set(looks.values())) == len(looks))
     shell("input tap " + reach("Yellow text"))
     shell("input tap " + reach("Navy background"))
     time.sleep(1)
     shot("13-subtitle-colors")
+    # The color buttons below it have the same colors, so only the example itself counts.
+    example = example_pixels().count(bytes([0xFF, 0xE1, 0x4D]))
     at = reach("Background strength", 0.97)
     shell("input tap " + at)
     time.sleep(0.5)
@@ -617,14 +646,18 @@ def first_start():
     check("the background gets stronger", "Background strength: 100%" in screen())
     time.sleep(6)
     tap("Play")
-    yellow = navy = 0
+    lines = []
     for _ in range(4):
         time.sleep(1)
         now = pixels()[1]
-        yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
-        navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
+        yellow, navy = now.count(bytes([0xFF, 0xE1, 0x4D])), now.count(bytes([0x10, 0x23, 0x5C]))
+        # Otherwise there is no subtitle at that moment.
+        if navy > 2000:
+            lines.append((yellow, navy))
     shot("13-yellow")
-    check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    shell("settings put secure high_text_contrast_enabled 0")
+    check(f"subtitles are yellow on navy, also with high contrast text ({lines} pixels)", lines and all(yellow > 200 for yellow, navy in lines))
+    check(f"the menu shows an example in those colors ({example} pixels)", example > 200)
     # Leaving while it plays: the small window by default.
     shell("input keyevent KEYCODE_HOME")
     time.sleep(3)
