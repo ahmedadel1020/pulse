@@ -610,12 +610,22 @@ def first_start():
     shell("input tap " + reach("Navy background"))
     time.sleep(1)
     shot("13-subtitle-colors")
+    # The color buttons below it have the same colors, so only the example itself counts.
+    w, raw = pixels()
+    example = 0
+    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
+    if m:
+        left, top, right, bottom = map(int, m.groups())
+        example = sum(raw[(y * w + left) * 4:(y * w + right) * 4].count(bytes([0xFF, 0xE1, 0x4D])) for y in range(top, bottom))
+    print("fonts for Arabic:", shell("grep -i -A3 'Arab' /system/etc/fonts.xml", check=False)[:900], flush=True)
     at = reach("Background strength", 0.97)
     shell("input tap " + at)
     time.sleep(0.5)
     check("a background color shows at once", "Background strength: 60%" in seen)
     check("the background gets stronger", "Background strength: 100%" in screen())
     time.sleep(6)
+    # With this setting, Android draws letters in black or white.
+    shell("settings put secure high_text_contrast_enabled 1")
     tap("Play")
     yellow = navy = 0
     for _ in range(4):
@@ -624,7 +634,9 @@ def first_start():
         yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
         navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
     shot("13-yellow")
-    check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    shell("settings put secure high_text_contrast_enabled 0")
+    check(f"subtitles are yellow on navy, also with high contrast text ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    check(f"the menu shows an example in those colors ({example} pixels)", example > 200)
     # Leaving while it plays: the small window by default.
     shell("input keyevent KEYCODE_HOME")
     time.sleep(3)

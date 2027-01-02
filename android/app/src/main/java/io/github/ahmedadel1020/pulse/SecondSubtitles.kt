@@ -58,8 +58,11 @@ fun languageOf(format: Format) = knownLanguage(format.language) ?: format.langua
 
 /** Pictures have a place of their own, where they could cover the first subtitles. */
 @OptIn(UnstableApi::class)
-fun canBeSecond(format: Format) = format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES &&
-    format.codecs !in setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
+fun canBeSecond(format: Format) = format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES && !arePictures(format)
+
+/** Such subtitles have no letters that could get another font or color. */
+@OptIn(UnstableApi::class)
+fun arePictures(format: Format) = format.codecs in setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
 
 const val SECOND_SIZE = 0.85f
 
