@@ -363,10 +363,15 @@ def update_by_hand():
     adb("install", "-r", old)
     shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES deny")
     sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
+    # It starts without a connection, and has to look again by itself.
+    shell("svc wifi disable; svc data disable")
+    time.sleep(3)
     shell(f"am start -W -n {PKG}/.MainActivity")
     time.sleep(3)
     tap("ALLOW ALL")
-    # Right after the emulator started, it may have no connection yet. Then Pulse tries again by itself.
+    time.sleep(1)
+    check("without a connection there is no update", "is ready to install" not in screen())
+    shell("svc wifi enable; svc data enable")
     for _ in range(12):
         time.sleep(4)
         xml = screen()

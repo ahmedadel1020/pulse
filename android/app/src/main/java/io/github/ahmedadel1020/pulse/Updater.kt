@@ -101,6 +101,8 @@ object Updater {
 
     private fun fetch(folder: File): State {
         val latest = open("${BuildConfig.RELEASES}/latest", follow = false).run {
+            // This says when there is no connection. Asking for the header first would only say that there is none.
+            responseCode
             val to = getHeaderField("Location").orEmpty()
             disconnect()
             Regex(Regex.escape("${BuildConfig.RELEASES}/tag/v") + """(\d{1,3}\.\d{1,3}\.\d{1,3})""").matchEntire(to)?.groupValues?.get(1)
