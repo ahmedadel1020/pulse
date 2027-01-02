@@ -11,6 +11,11 @@ private val RELEASE_WORDS = ("2160p 1440p 1080p 1080i 720p 576p 540p 480p 360p 4
     "x264 x265 h264 h265 hevc avc xvid divx av1 10bit 8bit hdr hdr10 dv sdr aac ac3 eac3 ddp5 dd5 dts flac atmos truehd " +
     "proper repack extended unrated remastered imax multi dual dubbed subbed complete amzn nf atvp dsnp hmax").split(' ').toSet()
 
+// Kept, because making one takes longer than using it, and a phone may hold thousands of videos.
+private val ENDING = Regex("\\.(?!\\d+$)[A-Za-z0-9]{2,4}$")
+private val NUMBERED = listOf("", "e", "ep").associateWith { Regex("$it([0-9]{1,4})(v[0-9])?") }
+private val EPISODES = listOf(Regex("s([0-9]{1,2})(?:e([0-9]{1,4})(?![0-9]).*)?"), Regex("([0-9]{1,2})x([0-9]{1,2})(?![0-9]).*"))
+
 private val COMMON_FOLDERS = setOf("download", "downloads", "movie", "movies", "film", "films", "video", "videos", "desktop", "documents", "pictures",
     "music", "media", "dcim", "camera", "tv", "tv shows", "shows", "series", "anime", "new folder", "telegram", "telegram video", "whatsapp video", "0")
 
@@ -34,7 +39,7 @@ fun isReleased(name: String, lengthMs: Long) = guessTitle(name).episode > 0 || l
     nameWords(plainName(name)).any { isReleaseWord(it.lowercase()) }
 
 /** Without the ending, such as ".mkv". */
-fun plainName(name: String) = name.replace(Regex("\\.(?!\\d+$)[A-Za-z0-9]{2,4}$"), "")
+fun plainName(name: String) = name.replace(ENDING, "")
 
 private fun readName(name: String): TitleGuess {
     val words = nameWords(name)
@@ -99,11 +104,11 @@ private fun isReleaseWord(word: String) = word.substringBefore('-') in RELEASE_W
 
 /** The number in "e05" or "05v2", after one of [starts]. */
 private fun numbered(word: String, vararg starts: String) = starts.firstNotNullOfOrNull {
-    Regex("$it([0-9]{1,4})(v[0-9])?").matchEntire(word)?.groupValues?.get(1)?.toInt()
+    NUMBERED.getValue(it).matchEntire(word)?.groupValues?.get(1)?.toInt()
 }
 
 /** Season and episode in "s01e02", "s01e02e03", "s01e02-e03", "1x02", or "s01", which has no episode. "1x264" is none. */
 fun readEpisode(word: String): Pair<Int, Int>? {
-    val m = Regex("s([0-9]{1,2})(?:e([0-9]{1,4})(?![0-9]).*)?").matchEntire(word) ?: Regex("([0-9]{1,2})x([0-9]{1,2})(?![0-9]).*").matchEntire(word) ?: return null
+    val m = EPISODES.firstNotNullOfOrNull { it.matchEntire(word) } ?: return null
     return m.groupValues[1].toInt() to (m.groupValues[2].toIntOrNull() ?: 0)
 }

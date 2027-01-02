@@ -10,8 +10,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.LruCache
@@ -36,8 +38,15 @@ import kotlin.math.abs
 class PhoneVideo(val uri: Uri, val number: Long, val id: String, val name: String, val length: Long, val folder: String, val path: String) {
     /** The names of the folders that hold it, the nearest first. */
     val folders get() = path.split('/').filter { it.isNotEmpty() }.reversed()
-    val guess get() = guessTitle(name, folders)
+    val guess by lazy(LazyThreadSafetyMode.PUBLICATION) { guessTitle(name, folders) }
+    /** For [wordsFit]. */
+    val words by lazy(LazyThreadSafetyMode.PUBLICATION) { searchText("$name $folder") }
+
+    fun isSame(o: PhoneVideo) = id == o.id && name == o.name && length == o.length && folder == o.folder && path == o.path
 }
+
+/** How many videos the main screen shows at first, and how many more at its end. */
+const val PAGE = 50
 
 /** What the main screen lists. */
 enum class HomeTab(val title: String) { VIDEOS("Videos"), SHOWS("Shows"), FILMS("Films") }
@@ -58,8 +67,12 @@ object Library {
         return if (given[0]) Access.ALL else if (given.any { it }) Access.SOME else Access.NONE
     }
 
-    /** The newest first. Takes a moment, so not for the main thread. */
-    fun read(context: Context): List<PhoneVideo> {
+    /** From the last time, by number. They know their titles already. */
+    @Volatile private var known = emptyMap<Long, PhoneVideo>()
+    @Volatile private var stop = CancellationSignal()
+
+    /** The newest first. Takes a moment, so not for the main thread. Gives the first [PAGE] to [first] when there are more. */
+    fun read(context: Context, first: (List<PhoneVideo>) -> Unit = {}): List<PhoneVideo> {
         val all = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val columns = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.DURATION, MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
@@ -70,10 +83,13 @@ object Library {
                 val uri = ContentUris.withAppendedId(all, it.getLong(0))
                 val name = it.getString(1) ?: continue
                 val size = it.getLong(2)
-                found += PhoneVideo(uri, it.getLong(0), if (size > 0) "$name|$size" else uri.toString(), name, it.getLong(3), it.getString(4).orEmpty(),
+                val video = PhoneVideo(uri, it.getLong(0), if (size > 0) "$name|$size" else uri.toString(), name, it.getLong(3), it.getString(4).orEmpty(),
                     it.getString(5).orEmpty().substringBeforeLast('/', ""))
+                found += known[video.number]?.takeIf(video::isSame) ?: video
+                if (found.size == PAGE && !it.isLast) first(found.toList())
             }
         }
+        known = found.associateBy { it.number }
         return found
     }
 
@@ -88,9 +104,16 @@ object Library {
     }
 
     fun picture(context: Context, video: PhoneVideo): Bitmap? = try {
-        if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(video.uri, Size(384, 216), null)
+        if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(video.uri, Size(384, 216), stop)
         else @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(context.contentResolver, video.number, MediaStore.Video.Thumbnails.MINI_KIND, null)
     } catch (_: Exception) { null }
+
+    /** Gives up the pictures that are being made, which takes the same parts of the phone as playing does. */
+    fun stopPictures() {
+        val old = stop
+        stop = CancellationSignal()
+        old.cancel()
+    }
 }
 
 /** Android's grid takes a swipe to the side for a tap, which would open the video under the finger. */
@@ -144,7 +167,14 @@ class CardAdapter(private val context: Context) : BaseAdapter() {
     private var cards = emptyList<Card>()
     private var accent = 0
     private val main = Handler(Looper.getMainLooper())
-    private val workers = Executors.newFixedThreadPool(3)
+    private val workers = Executors.newFixedThreadPool(2) { work ->
+        Thread {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            work.run()
+        }
+    }
+    /** While a video plays, no pictures are made. Show the cards again afterwards. */
+    @Volatile var paused = false
     private val pictures = object : LruCache<String, Bitmap>(24 shl 20) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -187,7 +217,7 @@ class CardAdapter(private val context: Context) : BaseAdapter() {
         val known = pictures.get(key)
         if (known != null) return then(known)
         workers.execute {
-            if (!wanted()) return@execute
+            if (paused || !wanted()) return@execute
             val picture = read() ?: return@execute
             main.post {
                 pictures.put(key, picture)

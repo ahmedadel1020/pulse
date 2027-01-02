@@ -26,7 +26,8 @@ private fun lastEpisode(name: String, first: Int): Int {
 }
 
 /** Whether every word of [typed] is somewhere in [name]. */
-fun nameFits(name: String, typed: String): Boolean {
-    val text = titleWords(name).joinToString(" ")
-    return titleWords(typed).all { it in text }
-}
+fun nameFits(name: String, typed: String) = typed.isBlank() || wordsFit(searchText(name), titleWords(typed))
+
+/** What [wordsFit] looks in. */
+fun searchText(name: String) = titleWords(name).joinToString(" ")
+fun wordsFit(text: String, typed: List<String>) = typed.all { it in text }
