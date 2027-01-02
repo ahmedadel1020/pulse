@@ -1,0 +1,96 @@
+/// How well subtitles fit a film, by comparing when their lines start with the lines of a track in the film itself.
+/// The same in SubtitleFit.kt. Subtitles for the same film reach 60 to 100 percent, those for another one 10 to 20.
+namespace kineto
+
+/// From here on, subtitles belong to the film.
+pub const GOOD_FIT: u64 = 50
+/// Good enough to look no further.
+pub const SURE_FIT: u64 = 75
+/// Fewer lines are only signs, or chapters, and say nothing.
+pub const MIN_FILM_LINES: u64 = 50
+const FIT_REACH_MS: i64 = 60000
+const FIT_STEP_MS: i64 = 100
+const FIT_NEAR_MS: i64 = 250
+/// Shifts that nobody notices.
+const FIT_EXACT_MS: i64 = 150
+const FIT_MOST_LINES: u64 = 4000
+/// Films are also sold at 25 instead of 23.976 pictures a second. In millionths.
+const FIT_RATES: Vec<i64> = [1000000, 1042709, 959040]
+
+@derive(Copy, Eq, Show)
+pub struct LineFit {
+    /// Lines that start together with one of the film, out of 100.
+    pub percent: u64 = 0
+    pub shift_ms: i64 = 0
+    pub rate: i64 = 1000000
+}
+
+pub fn fitted_time(fit: LineFit, ms: u64) -> u64 {
+    let at = ms.to_i64() * fit.rate / 1000000 + fit.shift_ms
+    if at > 0 { at.to_u64() } else { 0 }
+}
+
+/// The best shift and rate for `lines`, both in order of time.
+pub fn fit_lines(film: [u64], lines: [u64]) -> LineFit {
+    let best = LineFit {}
+    if film.len() < MIN_FILM_LINES || film.len() > FIT_MOST_LINES * 4 || lines.len() < 2 { return best }
+    for rate in FIT_RATES {
+        let found = fit_at_rate(film, lines, rate)
+        // Another rate has to be clearly better, as it can fit by chance a little more often.
+        if found.percent > best.percent + (if rate == 1000000 { 0 } else { 5 }) { best = found }
+    }
+    best
+}
+
+priv fn fit_at_rate(film: [u64], lines: [u64], rate: i64) -> LineFit {
+    let step = lines.len() / FIT_MOST_LINES + 1
+    let times: Vec<i64> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        times.push(lines[i].to_i64() * rate / 1000000)
+        i += step
+    }
+    // How often each shift would bring a line together with one of the film.
+    let counts: Vec<u64> = Vec.filled((2 * FIT_REACH_MS / FIT_STEP_MS + 1).to_u64(), 0)
+    let low: u64 = 0
+    for t in times {
+        while low < film.len() && film[low].to_i64() < t - FIT_REACH_MS { low += 1 }
+        let j = low
+        while j < film.len() && film[j].to_i64() <= t + FIT_REACH_MS {
+            let slot = ((film[j].to_i64() - t + FIT_REACH_MS) / FIT_STEP_MS).to_u64()
+            counts[slot] = counts[slot] + 1
+            j += 1
+        }
+    }
+    let top: u64 = 1
+    let most: u64 = 0
+    for c in 1..counts.len() - 1 {
+        let sum = counts[c - 1] + counts[c] + counts[c + 1]
+        if sum > most {
+            most = sum
+            top = c
+        }
+    }
+    let shift = top.to_i64() * FIT_STEP_MS - FIT_REACH_MS + FIT_STEP_MS / 2
+    let first = film[0].to_i64()
+    let last = film[film.len() - 1].to_i64()
+    let apart: Vec<i64> = []
+    let inside: u64 = 0
+    let near: u64 = 0
+    for t in times {
+        let at = t + shift
+        if at < first - 2000 || at > last + 2000 { continue }
+        inside += 1
+        while near + 1 < film.len() && gap_between(film[near + 1].to_i64(), at) <= gap_between(film[near].to_i64(), at) { near += 1 }
+        if gap_between(film[near].to_i64(), at) <= FIT_NEAR_MS { apart.push(film[near].to_i64() - at) }
+    }
+    if inside == 0 || apart.len() == 0 { return LineFit { rate } }
+    apart.sort()
+    let exact = shift + apart[apart.len() / 2]
+    if rate == 1000000 && gap_between(exact, 0) < FIT_EXACT_MS { exact = 0 }
+    // One of two parts covers only half of the film.
+    let covered = std.num.clamp((times[times.len() - 1] - times[0]) * 100 / std.num.max(last - first, 1), 0, 100).to_u64()
+    LineFit { percent: apart.len() * covered / inside, shift_ms: exact, rate }
+}
+
+priv fn gap_between(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }

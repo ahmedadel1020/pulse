@@ -1,0 +1,67 @@
+/// When the subtitle lines inside a film start, whatever their language, to see which other subtitles fit it.
+namespace kineto
+
+/// The start times in order, in milliseconds, of the track with the most lines. None when the file has no
+/// subtitles, or does not list them in its index. Subtitles made of pictures count too.
+pub fn film_line_times(path: str) -> Vec<u64> needs { std.sys.Fs } {
+    let times = if is_mkv_or_webm(path) { mkv_line_times(path) } else if is_mp4(path) { mp4_line_times(path) } else { [] }
+    times.sort()
+    times
+}
+
+priv fn mp4_line_times(path: str) -> Vec<u64> needs { std.sys.Fs } {
+    let best: Vec<u64> = []
+    for t in list_mp4_subtitles(path).tracks {
+        let .Mp4(index) = t.source else { continue }
+        let times: Vec<u64> = []
+        for cue in read_mp4_subtitles(path, index) { times.push(cue.start_ms) }
+        if times.len() > best.len() { best = move times }
+    }
+    best
+}
+
+priv fn mkv_line_times(path: str) -> Vec<u64> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file_size = std.sys.Fs.size(fd) catch { _ => return [] }
+    let f = mkv.File.read_headers(fd) catch { _ => return [] }
+    let texts: Vec<u64> = []
+    let pictures: Vec<u64> = []
+    for i in 0..f.tracks.len() {
+        let t = f.tracks[i]
+        if t.forced { continue }
+        if mkv.is_text(t) { texts.push(t.number) } else if t.codec_id.starts_with("S_") { pictures.push(t.number) }
+    }
+    if texts.len() == 0 && pictures.len() == 0 { return [] }
+    let duration_ms: u64 = 0
+    let .Some((_segment, cues)) = find_cues(fd, file_size, f.tick, mut duration_ms) else { return [] }
+    let index = file_body(fd, cues)
+    // Pictures also have an entry where they go away.
+    let best = most_line_times(index.view_of(), texts.view_of(), f.tick)
+    if best.len() < MIN_FILM_LINES { best = most_line_times(index.view_of(), pictures.view_of(), f.tick) }
+    best
+}
+
+/// The times in the index of that one of `tracks` that has the most.
+priv fn most_line_times(cues: [u8], tracks: [u64], tick_ns: u64) -> Vec<u64> {
+    let all: Vec<Vec<u64>> = []
+    for _t in tracks { all.push([]) }
+    for point in child_elements(cues) {
+        if point.id != EBML_CUE_POINT_ID { continue }
+        let body = cues[point.at..point.end()]
+        let ms: u64 = 0
+        for el in child_elements(body) {
+            let part = body[el.at..el.end()]
+            if el.id == EBML_CUE_TIME_ID { ms = ticks_to_ms(ebml_uint(part), tick_ns) }
+            if el.id != EBML_CUE_PLACE_ID { continue }
+            for place in child_elements(part) {
+                if place.id != EBML_CUE_TRACK_ID { continue }
+                let number = ebml_uint(part[place.at..place.end()])
+                for i in 0..tracks.len() { if tracks[i] == number { all[i].push(ms) } }
+            }
+        }
+    }
+    let best: Vec<u64> = []
+    for times in all { if times.len() > best.len() { best = times.clone() } }
+    best
+}

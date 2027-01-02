@@ -32,10 +32,12 @@ class SubtitleAddon(val name: String, val url: String)
 data class TitleMatch(val id: String, val name: String, val year: String)
 
 /** [label] is the release that it was made for, or the name of the service. */
-class OnlineSubtitle(val language: String, val label: String, val url: String, val score: Int) {
+class OnlineSubtitle(val language: String, val label: String, val url: String, var score: Int) {
     /** Downloading it gave nothing that can be shown. */
     var failed = false
     var lines: CueTimeline<Cue>? = null
+    /** Its lines start together with those in the film. */
+    var fits = false
 }
 
 fun titleQuery(g: TitleGuess) =
@@ -142,8 +144,11 @@ fun shortRelease(label: String, title: String): String {
     return words.joinToString(" ").ifEmpty { label }
 }
 
+/** As many as are compared at most. */
+private const val EACH_LANGUAGE = 6
+
 /** Finds and downloads subtitles for one file. Everything here is called on the main thread, and answers there. */
-class OnlineSearch(private val store: Store, private val changed: () -> Unit, private val tell: (String) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
+class OnlineSearch(private val store: Store, private val changed: () -> Unit, private val tell: (String) -> Unit, private val film: () -> () -> List<Long>, private val again: (any: Boolean, choseItself: Boolean) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
     /** The file that was looked at, whether or not it was searched for. */
     var file = ""
     var guess = TitleGuess()
@@ -161,6 +166,8 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
     var note = ""
         private set
 
+    /** What shows was not picked by the user. */
+    private var choseItself = false
     private var name = ""
     /** Shows only languages before this place among the preferred ones, as the file itself has that one. */
     private var before = 0
@@ -208,27 +215,67 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
         val languages = store.subtitleLanguages
         val services = listOf(SubtitleAddon("OpenSubtitles", BuildConfig.SUBTITLES)) + store.subtitleAddons
         later("Searching…", { services.map { it to fetch(subtitleQuery(it.url, guess, matches[at].id)) } }) { answers ->
-            found = sortListing(answers.flatMap { (service, answer) -> answer?.let { readListing(it.decodeToString(), service.name, name, languages) }.orEmpty() }, languages, 4)
+            found = sortListing(answers.flatMap { (service, answer) -> answer?.let { readListing(it.decodeToString(), service.name, name, languages) }.orEmpty() }, languages, EACH_LANGUAGE)
             val silent = answers.firstOrNull { it.second == null }?.first
             if (silent != null) note = "${silent.name} did not answer"
-            if (found.isEmpty()) end(note.ifEmpty { "No subtitles in your languages" }) else showBest()
+            if (found.isNotEmpty()) return@later showBest()
+            if (byItself && silent == null && before == languages.size) tell("No subtitles found online for this video")
+            end(note.ifEmpty { "No subtitles in your languages" })
         }
     }
 
+    /** Compares the results in the best language with the film, puts the one that fits best first, and shows it. */
     private fun showBest() {
         val languages = store.subtitleLanguages
-        val next = found.firstOrNull { !it.failed && languages.indexOf(it.language) < before }
-        if (next != null && found.count { it.failed } < 4) download(next, best = true)
-        else if (next != null || found.all { it.failed }) end("The subtitles could not be downloaded")
+        val language = found.firstOrNull { !it.failed }?.language ?: return end("The subtitles could not be downloaded")
+        if (languages.indexOf(language) >= before) return
+        val all = found.filter { it.language == language && !it.failed }
+        val film = film()
+        later("Finding the best one…", { compare(film(), all.map { it.url }) }) { (times, lines) ->
+            val starts = lines.map { it?.starts() }
+            val scores = fitScores(all.mapIndexed { i, one -> Compared(one.score, starts.getOrNull(i)) }, times)
+            lines.forEachIndexed { i, got ->
+                val fit = starts[i]?.let { fitLines(times, it) } ?: LineFit()
+                all[i].fits = fit.percent >= GOOD_FIT
+                all[i].lines = if (all[i].fits) got?.moved { fit.time(it / 1000) * 1000 } else got
+                all[i].failed = got == null
+                all[i].score = scores[i]
+            }
+            found = sortListing(found, languages, EACH_LANGUAGE)
+            val best = found.firstOrNull { it.language == language && it.lines != null }
+            if (best == null) showBest() else {
+                choseItself = true
+                show(best, false)
+                if (times.size >= MIN_FILM_LINES && !best.fits) tell("$language subtitles found, but they may not be on time")
+            }
+        }
     }
 
-    /** With [second], it shows above the first subtitles. */
-    fun pick(subtitle: OnlineSubtitle, second: Boolean) = if (subtitle.lines != null) show(subtitle, second) else download(subtitle, best = false, second)
+    /** The [times] in the film, and the lines at [urls]. Every download counts for the user's limit at the service, so it ends at the first that surely fits. Without times none ever does, and a few are enough. */
+    private fun compare(times: List<Long>, urls: List<String>): Pair<List<Long>, List<CueTimeline<Cue>?>> {
+        val lines = ArrayList<CueTimeline<Cue>?>()
+        for (url in urls) {
+            lines += fetch(url)?.let(::readCues)
+            if (times.size < MIN_FILM_LINES && lines.count { it != null } >= 4) break
+            if (fitLines(times, lines.last()?.starts().orEmpty()).percent >= SURE_FIT) break
+        }
+        return times to lines
+    }
 
-    private fun download(subtitle: OnlineSubtitle, best: Boolean, second: Boolean = false) = later("Downloading…", { fetch(subtitle.url)?.let(::readCues) }) {
-        subtitle.lines = it
-        subtitle.failed = it == null
-        if (it != null) show(subtitle, second) else if (best) showBest() else tell("These subtitles could not be downloaded")
+    private fun CueTimeline<Cue>.starts() = all().map { it.first / 1000 }
+
+    /** With [second], it shows above the first subtitles. */
+    fun pick(subtitle: OnlineSubtitle, second: Boolean) {
+        if (!second) choseItself = false
+        if (subtitle.lines != null) return show(subtitle, second)
+        val film = film()
+        later("Downloading…", { fetch(subtitle.url)?.let(::readCues)?.let { lines -> lines to fitLines(film(), lines.starts()) } }) { got ->
+            subtitle.failed = got == null
+            if (got == null) return@later tell("These subtitles could not be downloaded")
+            subtitle.fits = got.second.percent >= GOOD_FIT
+            subtitle.lines = if (subtitle.fits) got.first.moved { got.second.time(it / 1000) * 1000 } else got.first
+            show(subtitle, second)
+        }
     }
 
     private fun end(why: String) {
@@ -265,6 +312,8 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
                     if (site?.name == store.connecting) store.connecting = ""
                 }
                 changed()
+                // A new service may know better subtitles for the open film. What the user picked stays.
+                if (name != null && guess.title.isNotEmpty()) again(found.any { it.lines != null }, choseItself)
                 tell(if (name != null) "${site?.name ?: name} is connected" else if (answer == null) "The add-on did not answer. Check its link" else "This link is not an add-on for subtitles")
             }
         }
