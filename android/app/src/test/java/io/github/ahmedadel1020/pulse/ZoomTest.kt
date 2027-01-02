@@ -22,6 +22,8 @@ class ZoomTest {
         assertEquals(PictureSize.FIT, nearSize(1.03f, 1.25f))
         assertEquals(PictureSize.FILL, nearSize(1.2f, 1.25f))
         assertNull(nearSize(1.5f, 1.25f))
+        assertEquals(PictureSize.FIT, nearSize(2f, 3.9f, pinched = 0.5f))
+        assertNull(nearSize(2f, 3.9f, pinched = 0.8f))
         // A picture with the shape of the screen has nothing to fill.
         assertNull(nearSize(1.07f, 1f))
         assertEquals(1f, limitZoom(0.5f, 1.2f), 0f)

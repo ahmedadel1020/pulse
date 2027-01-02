@@ -1173,19 +1173,22 @@ class MainActivity : Activity() {
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             private var lastX = 0f
             private var lastY = 0f
+            private var total = 1f
             override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
                 if (!hasVideo() || shownPanel != null) return false
                 lastX = d.focusX
                 lastY = d.focusY
+                total = 1f
                 return true
             }
             override fun onScale(d: ScaleGestureDetector): Boolean {
+                total *= d.scaleFactor
                 zoomBy(d.scaleFactor, d.focusX, d.focusY, d.focusX - lastX, d.focusY - lastY)
                 lastX = d.focusX
                 lastY = d.focusY
                 return true
             }
-            override fun onScaleEnd(d: ScaleGestureDetector) { nearSize(pictureZoom(), fillZoom(shape(), video.width, video.height))?.let(::choosePicture) }
+            override fun onScaleEnd(d: ScaleGestureDetector) { nearSize(pictureZoom(), fillZoom(shape(), video.width, video.height), total)?.let(::choosePicture) }
         })
         // Otherwise a double tap that moves would zoom with one finger.
         pinch.isQuickScaleEnabled = false

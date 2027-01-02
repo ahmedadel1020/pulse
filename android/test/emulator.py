@@ -584,7 +584,7 @@ def first_start():
     check("Fit brings the bars back", is_black(90, 600))
     shell("input keyevent KEYCODE_BACK")
     time.sleep(1)
-    wide = pinch(200, 420)
+    wide = pinch(460, 960)
     shot("12-zoomed")
     check(f"two fingers zoom in ({wide})", wide and 1.5 < wide < 3 and is_black(90, 300) and not is_black(90, 800))
     tap("Fit to the screen")
