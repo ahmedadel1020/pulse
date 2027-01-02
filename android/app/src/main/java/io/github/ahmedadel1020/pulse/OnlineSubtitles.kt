@@ -439,21 +439,21 @@ class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, 
     }
 
     fun addAddon(url: String) {
-        val site = siteOf(url)
+        val site = siteOf(url) ?: return
         thread(isDaemon = true) {
             val answer = fetch("$url/manifest.json")
             main.post {
                 val name = answer?.let { readManifest(it.decodeToString()) }
                 if (name != null) {
                     // The same one again has new settings or a new key.
-                    store.subtitleAddons = store.subtitleAddons.filter { it.name != name && (site == null || siteOf(it.url) !== site) } + SubtitleAddon(name, url)
-                    if (site?.name == store.connecting) store.connecting = ""
+                    store.subtitleAddons = store.subtitleAddons.filter { siteOf(it.url) !== site } + SubtitleAddon(name, url)
+                    if (site.name == store.connecting) store.connecting = ""
                 }
                 changed()
                 // A new service may know better subtitles for the open film. What the user picked stays.
                 if (name != null && guess.title.isNotEmpty()) anew = file
                 if (name != null && guess.title.isNotEmpty()) again(found.any { it.lines != null }, choseItself)
-                tell(if (name != null) "${site?.name ?: name} is connected" else if (answer == null) "The add-on did not answer. Check its link" else "This link is not an add-on for subtitles")
+                tell(if (name != null) "${site.name} is connected" else if (answer == null) "${site.name} did not answer. Try again later" else "This link of ${site.name} gives no subtitles. Copy it again")
             }
         }
     }

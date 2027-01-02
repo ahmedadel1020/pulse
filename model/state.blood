@@ -226,7 +226,6 @@ pub enum EntryKind {
     Link
     PlaylistName
     SubtitleTitle
-    Addon
     /// The PIN of the private files, a new one, and the new one again.
     Pin
     NewPin
@@ -481,7 +480,8 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.subtitles_enabled = saved.subtitles_enabled
     s.subtitle_style = valid_subtitle_style(saved.subtitle_style)
     s.subtitle_languages = valid_languages(saved.subtitle_languages)
-    s.subtitle_addons = saved.subtitle_addons.clone()
+    // Older versions took links of other services, too.
+    s.subtitle_addons = saved.subtitle_addons.filter { a => site_of(a.url).is_some() }
     s.online_auto = saved.online_auto
     s.layout = parse_layout(saved.layout)
     s.accent = parse_accent(saved.accent)

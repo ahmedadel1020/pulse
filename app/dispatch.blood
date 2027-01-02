@@ -41,7 +41,6 @@ fn dispatch_native(mut s: PlayerState, move msg: Msg) needs { std.sys.Fs, Kineto
         .AskLink => ask(mut s, .Link)
         .AskPlaylistName => ask(mut s, .PlaylistName)
         .AskSubtitleTitle => ask(mut s, .SubtitleTitle)
-        .AskAddon => ask(mut s, .Addon)
         .ConnectSite(idx) => connect_site(mut s, idx)
         .CancelConnect => { s.connecting = .None }
         .PasteAddon => paste_addon(mut s)

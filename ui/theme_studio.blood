@@ -50,15 +50,22 @@ priv fn studio_rail(mut v: ui.View<Msg>, s: PlayerState) {
     let rail = v.style(ui.Style { bg: .Some(rgb(SURFACE)) })
     v.col("rail", ui.Box { style: rail, w: .Fixed { pt: STUDIO_RAIL_W }, h: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
         rail_item(mut v, s, "Open", ICON_OPEN, false, Msg.OpenFile)
-        rail_tab(mut v, s, .Queue, ICON_QUEUE)
-        rail_tab(mut v, s, .Equalizer, ICON_EQ)
-        rail_tab(mut v, s, .Color, ICON_COLOR)
-        rail_tab(mut v, s, .Subtitles, ICON_CC)
+        // What to watch, and then how.
         rail_tab(mut v, s, .Shows, ICON_SHOWS)
         rail_tab(mut v, s, .Recent, ICON_RECENT)
+        rail_tab(mut v, s, .Queue, ICON_QUEUE)
+        rail_line(mut v)
+        rail_tab(mut v, s, .Subtitles, ICON_CC)
+        rail_tab(mut v, s, .Equalizer, ICON_EQ)
+        rail_tab(mut v, s, .Color, ICON_COLOR)
         v.spacer("rail_fill", .Fixed { pt: 1.0 }, .Fill)
         rail_tab(mut v, s, .Look, ICON_SETTINGS)
     }
+}
+
+priv fn rail_line(mut v: ui.View<Msg>) {
+    let thin = v.style(ui.Style { bg: .Some(rgb(CONTROL)) })
+    v.col("rail_line", ui.Box { style: thin, w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 1.0 } }) { _v => }
 }
 
 /// Rail entry for a panel tab; pressing the open one closes the panel.

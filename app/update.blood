@@ -2,10 +2,13 @@
 namespace kineto
 
 priv const CHECK_EVERY_MS: u64 = 86400000
+/// After a check or download that failed, such as without a connection.
+priv const RETRY_EVERY_MS: u64 = 1800000
 
 priv fn start_updates(mut s: PlayerState) needs { KinetoWinSys } {
     KinetoWinSys.update_mark_running()
     s.update.own = version_text(KinetoWinSys.update_version(0))
+    s.update.installed = KinetoWinSys.update_installed() != 0
     if s.auto_update { check_for_update(mut s, false) }
 }
 
@@ -17,7 +20,8 @@ priv fn check_for_update(mut s: PlayerState, asked: bool) needs { KinetoWinSys }
 
 /// Follows the check that is running. Returns whether something to show has changed.
 priv fn watch_update(mut s: PlayerState) -> bool needs { KinetoWinSys } {
-    if s.auto_update && KinetoWinSys.now_ms() > s.update.checked_ms + CHECK_EVERY_MS { check_for_update(mut s, false) }
+    let wait = if s.update.state == .Failed || s.update.state == .Available { RETRY_EVERY_MS } else { CHECK_EVERY_MS }
+    if s.auto_update && KinetoWinSys.now_ms() > s.update.checked_ms + wait { check_for_update(mut s, false) }
     let state = parse_update_state(KinetoWinSys.update_state())
     let percent = KinetoWinSys.update_percent()
     if state == s.update.state && percent == s.update.percent { return false }
@@ -50,7 +54,7 @@ priv fn use_update(mut s: PlayerState) needs { KinetoWinSys } {
 
 /// The last thing before Pulse exits.
 priv fn install_update(s: PlayerState) needs { KinetoWinSys } {
-    if s.update.restart || s.auto_update {
+    if s.update.restart || (s.auto_update && s.update.installed) {
         let _ = KinetoWinSys.update_install(if s.update.restart { 1 } else { 0 })
     }
 }

@@ -63,7 +63,7 @@ def reach(label, across=0.5):
     for _ in range(6):
         seen = screen()
         m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), seen)
-        if m and int(m[4]) < 2200:
+        if m and int(m[4]) < 2265:
             return f"{int(int(m[1]) + (int(m[3]) - int(m[1])) * across)} {(int(m[2]) + int(m[4])) // 2}"
         shell("input swipe 800 1700 800 1100 600; sleep 0.4")
     shot("missing")
@@ -249,6 +249,45 @@ def logged(tag):
     return [l.split(tag + ": ", 1)[1].strip() for l in shell(f"logcat -d -s {tag}").splitlines() if tag + ": " in l]
 
 
+touch = None
+
+
+def pinch(start, end, y=1200):
+    """Moves two fingers from `start` to `end` pixels apart, around the middle of the screen."""
+    global touch
+    if not touch:
+        found = re.findall(r"add device \d+: (\S+)\n((?:  .*\n)*)", shell("getevent -pl").replace("\r", "") + "\n")
+        touch = [(path, *(int(re.search(axis + r".*max (\d+)", about)[1]) for axis in ("ABS_MT_POSITION_X", "ABS_MT_POSITION_Y")))
+                 for path, about in found if "ABS_MT_POSITION_X" in about]
+        # The emulator has one for each display that it can have.
+        touch = [t for t in sorted(touch, key=lambda t: int(re.search(r"\d+", t[0])[0]))]
+    w, h = 1080, 2400
+    for path, across, down in touch:
+        shell("logcat -c")
+        steps = []
+        for i in range(13):
+            gap = start + (end - start) * i // 12
+            for slot, x in ((0, w // 2 - gap // 2), (1, w // 2 + gap // 2)):
+                steps.append((3, 47, slot))
+                if i == 0:
+                    steps.append((3, 57, 100 + slot))
+                steps += [(3, 53, x * across // w), (3, 54, y * down // h), (3, 58, 50)]
+            if i == 0:
+                steps.append((1, 330, 1))
+            steps.append((0, 0, 0))
+        for slot in (0, 1):
+            steps += [(3, 47, slot), (3, 57, 4294967295)]
+        steps += [(1, 330, 0), (0, 0, 0)]
+        # Only root may write there, which the emulator allows.
+        shell("su 0 sh -c '" + "; ".join(f"sendevent {path} {a} {b} {c}" for a, b, c in steps) + "'", check=False)
+        time.sleep(1)
+        if logged("PulseZoom"):
+            touch = [(path, across, down)]
+            return float(logged("PulseZoom")[-1])
+    print(shell("getevent -pl", check=False)[:3000])
+    return None
+
+
 # Picture sizes, saved pictures, and subtitle colors. From here on, everything is tried before the test fails.
 failed = []
 
@@ -306,6 +345,42 @@ def prepare():
     shell("cmd media_session dispatch pause")
     time.sleep(1)
     play = find("Play")
+
+
+def update_by_hand():
+    """An update for somebody who has not yet let Pulse install anything, as after the first download."""
+    adb("install", "-r", old)
+    shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES deny")
+    sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    tap("ALLOW ALL")
+    # Right after the emulator started, it may have no connection yet. Then Pulse tries again by itself.
+    for _ in range(12):
+        time.sleep(4)
+        xml = screen()
+        if "is ready to install" in xml:
+            break
+    shot("2-update-card")
+    print("update:", logged("PulseUpdate"))
+    check("the main screen says that an update is ready", f"Pulse {NEW_VERSION} is ready to install" in xml)
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(5)
+    check("Pulse installs nothing that it may not", version() == "0.0.1")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    tap("Install update")
+    time.sleep(3)
+    shot("2-update-allow")
+    check("Install opens Android's page that allows it", PKG not in shell("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'", check=False))
+    shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow; input keyevent KEYCODE_BACK")
+    for _ in range(20):
+        if version() == NEW_VERSION:
+            break
+        time.sleep(1)
+    shot("2-update-done")
+    check("and then the update installs at once", version() == NEW_VERSION)
+    adb("uninstall", PKG)
 
 
 def first_start():
@@ -506,12 +581,29 @@ def first_start():
     saved = shell("content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height")
     check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/" in saved and "width=640, height=360" in saved)
     adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
+    tap("Close menu")
+    time.sleep(1)
     tap("Settings")
     time.sleep(1)
     shell("input tap " + reach("Fit"))
     time.sleep(1)
     check("Fit brings the bars back", is_black(90, 600))
-    time.sleep(6)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1)
+    wide = pinch(460, 960)
+    shot("12-zoomed")
+    check(f"two fingers zoom in ({wide})", wide and 1.5 < wide < 3 and is_black(90, 300) and not is_black(90, 800))
+    tap("Fit to the screen")
+    time.sleep(1)
+    check("a button brings the whole picture back", is_black(90, 800))
+    tap("Fill the screen")
+    time.sleep(1)
+    check("and fills the screen", not is_black(90, 600))
+    back = pinch(900, 100)
+    shot("12-zoomed-out")
+    check(f"two fingers zoom out to the whole picture ({back})", back == 1 and is_black(90, 800))
+    time.sleep(4)
+    pause()
     tap("Subtitles")
     time.sleep(1)
     shell("input tap " + reach("Yellow text"))
@@ -546,7 +638,8 @@ def first_start():
     tap("Settings")
     time.sleep(1)
     shell("input tap " + reach("Sound only"))
-    time.sleep(7)
+    shell("sleep 1; input keyevent KEYCODE_BACK")
+    time.sleep(1)
     shell("input swipe 1000 900 100 900 800")
     time.sleep(1)
     was = seconds()
@@ -571,7 +664,8 @@ def first_start():
     tap("Settings")
     time.sleep(1)
     shell("input tap " + reach("Small player"))
-    time.sleep(7)
+    shell("sleep 1; input keyevent KEYCODE_BACK")
+    time.sleep(1)
     shell("input swipe 1000 900 100 900 800")
     time.sleep(1)
     tap("Play")
@@ -733,12 +827,12 @@ def streams():
 
 
 def to_the_end(back=True):
-    """Goes to the end of the open video while paused, and then a few seconds back."""
+    """Goes to the end of the open video while paused, and then back, past the last 10 seconds, which count as watched."""
     pause()
     for _ in range(4):
         shell("input swipe 100 900 1000 900 500")
     if back:
-        shell("input swipe 800 900 500 900 800")
+        shell("input swipe 850 900 490 900 800")
     time.sleep(1)
     return seconds()
 
@@ -890,25 +984,38 @@ def online_subtitles():
     shot("23-connected")
     check(f"its Install button comes back and connects ({logged('PulseNotice')[-2:]})", in_front() and connected() and 'content-desc="SubSource, connected"' in xml)
     time.sleep(6)
-    check("the panel closes again after that", 'content-desc="SubSource, connected"' not in screen())
+    check("the settings stay open for a while", 'content-desc="SubSource, connected"' in screen())
+    time.sleep(12)
+    check("and close by themselves", 'content-desc="SubSource, connected"' not in screen())
     shell(f"logcat -c; {addon}")
     time.sleep(3)
     xml = screen()
     shot("23-stray-add-on")
-    check("a link that the user did not ask for is not taken by itself", not connected() and "Add this add-on for subtitles?" in xml)
+    check("a link that the user did not ask for is not taken by itself", not connected() and "Use this link of SubSource?" in xml)
     tap("CANCEL")
     time.sleep(1)
-    # Copies the link in Pulse itself, as the browser of the emulator has no Copy button to press.
+    shell("logcat -c; " + addon.replace("10.0.2.2:8123/releases/addon", "sub.example/abc"))
+    time.sleep(2)
+    check(f"links of other services are refused ({logged('PulseNotice')[-1:]})", "Pulse works only with SubSource and SubDL" in logged("PulseNotice"))
     tap("Settings")
     time.sleep(1)
-    shell("input tap " + reach("Remove Test add-on"))
+    shell("input tap " + reach("Disconnect SubSource"))
     time.sleep(1)
-    shell("input tap " + reach("Add another Stremio add-on"))
+    xml = screen()
+    shot("23-disconnected")
+    check("a service can be disconnected, and there are only two", 'content-desc="Connect SubSource"' in xml and 'content-desc="Connect SubDL"' in xml and "another" not in xml)
+    shell("input keyevent KEYCODE_BACK")
     time.sleep(1)
+    # Copies the link in Pulse itself, as the browser of the emulator has no Copy button to press.
+    from_panel("Queue", "Web link")
     shell("input text 'http://10.0.2.2:8123/releases/addon/manifest.json'; sleep 1; input keycombination 113 29; sleep 0.5; input keycombination 113 31; sleep 0.5")
     tap("CANCEL")
     time.sleep(1)
+    shell("input keyevent KEYCODE_BACK")
+    time.sleep(1)
     check("a copied link is left alone until the user connects", not connected())
+    tap("Settings")
+    time.sleep(1)
     shell("input tap " + reach("Connect SubSource"))
     time.sleep(4)
     shell(OPEN)
@@ -917,7 +1024,8 @@ def online_subtitles():
     shell("cmd media_session dispatch pause")
     shot("23-copied")
     check(f"coming back with the copied link connects ({logged('PulseNotice')[-2:]})", connected())
-    time.sleep(6)
+    tap("Close menu")
+    time.sleep(1)
     from_panel("Subtitles", "French")
     tap("Spanish")
     tap("French")
@@ -1104,7 +1212,9 @@ def next_episode():
     time.sleep(1.5)
     shot("24-sleep")
     check("the sleep timer says when it stops", "Stops when this file ends" in screen())
-    time.sleep(7)
+    tap("Close menu")
+    time.sleep(1)
+    check("the menu has a button that closes it", "Sleep timer" not in screen())
     at = to_the_end()
     tap("Play")
     time.sleep(56 - at)
@@ -1380,6 +1490,8 @@ PARTS = (
     (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end),
     (main_screen, next_episode, search_and_equalizer, online_subtitles, show_pages, film_pages),
 )
+if part == 2:
+    update_by_hand()
 if part > 1:
     prepare()
 for step in PARTS[part - 1] if part else sum(PARTS, ()):

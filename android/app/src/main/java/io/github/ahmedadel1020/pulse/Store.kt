@@ -53,7 +53,8 @@ class Store(context: Context) {
     var subtitleAddons: List<SubtitleAddon>
         get() = try {
             val all = JSONArray(prefs.getString("subtitle_addons", "[]")!!)
-            (0 until all.length()).map { all.getJSONObject(it) }.map { SubtitleAddon(it.getString("name"), it.getString("url")) }
+            // Older versions took links of other services, too.
+            (0 until all.length()).map { all.getJSONObject(it) }.map { SubtitleAddon(it.getString("name"), it.getString("url")) }.filter { siteOf(it.url) != null }
         } catch (_: JSONException) { emptyList() }
         set(v) = prefs.edit().putString("subtitle_addons", JSONArray(v.map { JSONObject().put("name", it.name).put("url", it.url) }).toString()).apply()
     /** The name of the service whose setup page is open in the browser. Android may close Pulse meanwhile. After
@@ -114,6 +115,10 @@ class Store(context: Context) {
     var autoUpdate: Boolean
         get() = prefs.getBoolean("auto_update", true)
         set(v) = prefs.edit().putBoolean("auto_update", v).apply()
+    /** The user pressed Install and is on Android's page that allows it. Android may close Pulse meanwhile. */
+    var installing: Boolean
+        get() = System.currentTimeMillis() - prefs.getLong("installing_at", 0) in 0..5 * 60_000L
+        set(v) = prefs.edit().putLong("installing_at", if (v) System.currentTimeMillis() else 0).apply()
 
     var playlists: List<Playlist>
         get() = try {

@@ -18,15 +18,15 @@ A free, pure-black media player for Windows 10 and 11 (64-bit). It plays your vi
 
 ### Updates
 
-Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. Nothing about you or your files is sent with that.
+Pulse asks GitHub for a newer version when it starts, and once a day while it is open. If there is one, it downloads the installer, compares it with the published checksum, and installs it when you close Pulse. To install it at once, choose **Settings → Restart to update**. When an update is ready, the start screen says so, too. Nothing about you or your files is sent with that.
 
-Turn this off with **Settings → Automatic: off**; **Check for updates** still works. The portable zip only tells you about new versions. Versions before 0.5.0 cannot update themselves, so install 0.5.0 by hand.
+Turn this off with **Settings → Automatic: off**; **Check for updates** still works. A copy from the portable zip downloads the installer, too, but runs it only when you press **Install**; that puts Pulse in its usual place and leaves the portable copy as it is. Versions before 0.5.0 cannot update themselves, so install a newer one by hand once.
 
 ## Android
 
 For Android 7 and later. The main screen shows the videos on your phone, and the one you watched last. Pulse plays video and music, shows embedded and loaded subtitles, also in two languages at once, with delay, colors, background, font, size, and position, and continues where you stopped. At the end of an episode, it goes on with the next one; after the last video, it closes by itself. It also plays web links, including `.m3u8` streams. Anime4K and the color sliders are only on Windows.
 
-When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Pinch the video to fill the screen or to see all of it again. Settings also saves the picture that shows.
+When you go to another app while a video plays, it goes on in a small window. **Settings → When you leave Pulse** can change that to sound only, which also plays with the screen off, or to a pause. Move two fingers apart on the video to zoom in, up to four times, and drag with both to see another part. Close to the size of the screen, the picture snaps to **Fill**, and when all of it shows, to **Fit**. The button beside **Rotate screen** switches between the two. Settings also saves the picture that shows.
 
 1. On your phone, open the **[latest release](https://github.com/ahmedadel1020/pulse/releases/latest)** and download `pulse-vX.Y.Z-android.apk`.
 2. Open it and allow your browser to install apps when Android asks.
@@ -49,7 +49,7 @@ The lock button ignores all touches, until you touch the screen and then **Unloc
 
 Subtitles in a file show by themselves, in your languages for online subtitles, the one you chose last, or else the phone's language. Pulse finds others on the internet; see [Online subtitles](#online-subtitles).
 
-Pulse checks for updates when it starts. The first time you choose **Settings → Install update**, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
+Pulse checks for updates when it starts and when you come back to it, and downloads them. The main screen shows when one is ready. The first time you press **Install** there or in Settings, Android asks you to allow Pulse to install apps. After that, on Android 12 and later, updates can install by themselves when you leave Pulse.
 
 ## Play something
 
@@ -101,7 +101,6 @@ Pulse downloads a few results and compares when their lines start with the subti
 - **The title comes from the file name**, such as `Silo.S01E03.1080p.mkv` or `Dune (2021).mkv`, or from the folder when the file is only named `S01E03`. If Pulse takes the wrong one, choose **Wrong title?** and type it, such as `Silo S1E3`.
 - **Where they come from:** Pulse asks Cinemeta and OpenSubtitles through the public services of [Stremio](https://www.stremio.com/), which need no account. They are not run by Pulse, so they may change or stop.
 - **SubSource and SubDL:** open **Settings**, and click one under **Online subtitles**. Its setup page opens in your browser. Enter your free key from that service there, and choose your languages. At the end, press **Copy**, and Pulse connects by itself. On Android, **Install** works too.
-- **Other Stremio add-ons for subtitles:** choose **Add another Stremio add-on** in the same place, and paste the link that ends in `manifest.json`.
 - **Your key:** the link holds it, so Pulse keeps the link only on your device and never shows it. Pulse looks at what you copy only while you connect a service, and for half an hour at most.
 - **What is sent:** only the title, year, and episode, never the file. Pulse does not search by itself for videos that do not look like a film or an episode, such as your own recordings. Until you choose a language, nothing is sent for subtitles. Turn off **Search when a video opens** to search only when you press the button.
 

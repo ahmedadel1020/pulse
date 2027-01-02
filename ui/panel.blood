@@ -15,7 +15,7 @@ pub fn tab_name(tab: DrawerTab) -> str {
 
 /// Tab strip above the side panel in themes without an icon rail.
 pub fn panel_tabs(mut v: ui.View<Msg>, s: PlayerState) {
-    let tabs: Vec<(DrawerTab, str)> = [(.Queue, ICON_QUEUE), (.Equalizer, ICON_EQ), (.Color, ICON_COLOR), (.Subtitles, ICON_CC), (.Shows, ICON_SHOWS), (.Recent, ICON_RECENT), (.Look, ICON_SETTINGS)]
+    let tabs: Vec<(DrawerTab, str)> = [(.Shows, ICON_SHOWS), (.Recent, ICON_RECENT), (.Queue, ICON_QUEUE), (.Subtitles, ICON_CC), (.Equalizer, ICON_EQ), (.Color, ICON_COLOR), (.Look, ICON_SETTINGS)]
     v.row("panel_tabs", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
         for i in 0..tabs.len() {
             let (tab, glyph) = tabs[i]

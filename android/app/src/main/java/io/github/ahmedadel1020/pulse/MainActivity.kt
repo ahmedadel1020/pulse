@@ -123,6 +123,8 @@ private const val NEXT_WAIT_MS = 8000L
 /** Of the picture over the seek bar. */
 private const val SCENE_WIDTH = 200
 private const val CLOSE_PANEL_AFTER_MS = 5000L
+/** There is more to read in it. */
+private const val CLOSE_SETTINGS_AFTER_MS = 15000L
 
 @OptIn(UnstableApi::class)
 class MainActivity : Activity() {
@@ -139,6 +141,8 @@ class MainActivity : Activity() {
     /** The main screen: the file from the last time, and the videos on this phone. */
     private lateinit var home: FrameLayout
     private lateinit var lastCard: LinearLayout
+    private lateinit var updateCard: LinearLayout
+    private lateinit var updateName: TextView
     private lateinit var lastName: TextView
     private lateinit var lastLabel: TextView
     private lateinit var lastTime: TextView
@@ -275,6 +279,7 @@ class MainActivity : Activity() {
     private val results = Handler(Looper.getMainLooper())
     private val hide = Runnable { if (runs() && shownPanel == null) showControls(false) }
     private val closePanel = Runnable { showPanel(null) }
+    private lateinit var fillButton: ImageButton
     private val hideUnlock = Runnable { unlock.visibility = View.GONE }
     /** Counts down to the next episode. Anything else that plays meanwhile calls it off. */
     private val countDown = object : Runnable {
@@ -344,7 +349,6 @@ class MainActivity : Activity() {
         // Otherwise Android starts Pulse again with what it was started with before.
         if (addon && state == null) takeAddon(intent)
         Updater.onChange = ::showUpdate
-        if (store.autoUpdate) Updater.check(this, byUser = false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -370,6 +374,7 @@ class MainActivity : Activity() {
         showControls(true)
         if (shownPanel != null) showPanel(shownPanel)
         if (atHome && !reading) readVideos()
+        if (store.autoUpdate && Updater.due()) Updater.check(this, byUser = false)
     }
 
     override fun onStop() {
@@ -403,6 +408,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         inFront = true
+        goOnInstalling()
         wasSmall = small
     }
 
@@ -1037,7 +1043,10 @@ class MainActivity : Activity() {
             prepareSmall()
         }
 
-        override fun onVideoSizeChanged(size: VideoSize) = prepareSmall()
+        override fun onVideoSizeChanged(size: VideoSize) {
+            prepareSmall()
+            sizePicture()
+        }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return showFile()
@@ -1111,6 +1120,12 @@ class MainActivity : Activity() {
             useController = false
             setShutterBackgroundColor(Color.BLACK)
             player = this@MainActivity.player
+            // A zoomed picture is larger than its frame. The frame keeps its size, and so the subtitles stay on the screen.
+            clipChildren = false
+            (videoSurfaceView?.parent as? ViewGroup)?.clipChildren = false
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) sizePicture()
+            }
         }
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         secondView = SubtitleView(this)
@@ -1156,13 +1171,27 @@ class MainActivity : Activity() {
         // Otherwise holding a finger still first would end the gesture.
         gestures.setIsLongpressEnabled(false)
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var lastX = 0f
+            private var lastY = 0f
             private var total = 1f
-            override fun onScaleBegin(d: ScaleGestureDetector): Boolean { total = 1f; return player.currentMediaItem != null && shownPanel == null }
-            override fun onScale(d: ScaleGestureDetector): Boolean { total *= d.scaleFactor; return true }
-            override fun onScaleEnd(d: ScaleGestureDetector) {
-                if (total > 1.15f) choosePicture(PictureSize.FILL) else if (total < 0.87f) choosePicture(PictureSize.FIT)
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+                if (!hasVideo() || shownPanel != null) return false
+                lastX = d.focusX
+                lastY = d.focusY
+                total = 1f
+                return true
             }
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                total *= d.scaleFactor
+                zoomBy(d.scaleFactor, d.focusX, d.focusY, d.focusX - lastX, d.focusY - lastY)
+                lastX = d.focusX
+                lastY = d.focusY
+                return true
+            }
+            override fun onScaleEnd(d: ScaleGestureDetector) { nearSize(pictureZoom(), fillZoom(shape(), video.width, video.height), total)?.let(::choosePicture) }
         })
+        // Otherwise a double tap that moves would zoom with one finger.
+        pinch.isQuickScaleEnabled = false
         var pinching = false
         video.setOnTouchListener { _, e ->
             if (locked) {
@@ -1189,10 +1218,10 @@ class MainActivity : Activity() {
             background = shade(GradientDrawable.Orientation.TOP_BOTTOM)
             setPadding(dp(16), dp(8), dp(8), dp(20))
             addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
-            addView(icon(R.drawable.queue, "Queue") { togglePanel(Panel.QUEUE) })
-            addView(icon(R.drawable.audio, "Audio") { togglePanel(Panel.AUDIO) })
             addView(icon(R.drawable.cc, "Subtitles") { togglePanel(Panel.SUBTITLES) })
+            addView(icon(R.drawable.audio, "Audio") { togglePanel(Panel.AUDIO) })
+            addView(icon(R.drawable.queue, "Queue") { togglePanel(Panel.QUEUE) })
+            addView(icon(R.drawable.lock, "Lock screen") { if (player.currentMediaItem != null) lock(true) })
             addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
         }
         controls.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
@@ -1246,7 +1275,8 @@ class MainActivity : Activity() {
                     })
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
                 addView(row().apply {
-                    addView(icon(R.drawable.lock, "Lock screen") { if (player.currentMediaItem != null) lock(true) })
+                    fillButton = icon(R.drawable.fill, "Fill the screen") { choosePicture(if (pictureZoom() > 1f) PictureSize.FIT else PictureSize.FILL); showControls(true) }
+                    addView(fillButton)
                     addView(icon(R.drawable.rotate, "Rotate screen") { rotate() })
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -1304,7 +1334,7 @@ class MainActivity : Activity() {
         root.addView(unlock, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(72) })
 
         panelBody = column().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
-        // Every touch in the panel starts the five seconds again.
+        // Every touch in the panel starts the wait again.
         panel = object : ScrollView(this) {
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 ui.removeCallbacks(closePanel)
@@ -1357,6 +1387,17 @@ class MainActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             setOnClickListener { resumePlaying() }
+        }
+        updateName = text("", 14f, INK)
+        updateCard = row().apply {
+            background = round(0xFF18181B.toInt(), 12)
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            visibility = View.GONE
+            addView(updateName, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+            addView(chip("Install", false) { useUpdate() }.apply {
+                contentDescription = "Install update"
+                typeface = Typeface.DEFAULT_BOLD
+            }, LinearLayout.LayoutParams(dp(92), dp(40)))
         }
         notes = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
         val clear = icon(R.drawable.close, "Clear search") { search.setText("") }.apply { visibility = View.GONE }
@@ -1428,6 +1469,7 @@ class MainActivity : Activity() {
                 addView(icon(R.drawable.lock, "Private videos") { if (!privateOpen) openPrivate() })
                 addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
             }, line(52, 0))
+            addView(updateCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(8) })
             addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
             addView(unfinishedRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             addView(tabs, line(36, 12))
@@ -1793,6 +1835,8 @@ class MainActivity : Activity() {
     /** The file that is open behind the main screen, which is the one from the last time after a start. */
     private fun showLast() {
         val item = player.currentMediaItem
+        updateCard.visibility = if (Updater.state == Updater.State.READY && !onPage()) View.VISIBLE else View.GONE
+        updateName.text = Updater.line
         lastCard.visibility = if (item == null || onPage() || isPrivate(item)) View.GONE else View.VISIBLE
         if (item == null) return
         val name = item.mediaMetadata.title.toString()
@@ -2031,6 +2075,11 @@ class MainActivity : Activity() {
 
     private fun showFile() {
         val item = player.currentMediaItem
+        if (item?.mediaId.orEmpty() != zoomedFile) {
+            zoomedFile = item?.mediaId.orEmpty()
+            forgetZoom()
+            sizePicture()
+        }
         title.text = item?.mediaMetadata?.title ?: "Pulse"
         // Another start shows the last file, but not a private one.
         item?.localConfiguration?.let { store.lastUri = if (isPrivate(item)) "" else it.uri.toString() }
@@ -2283,12 +2332,12 @@ class MainActivity : Activity() {
     private fun closeLater() {
         ui.removeCallbacks(closePanel)
         // The line that the user waits for may be a while away.
-        if (matchFrom == null && !(shownPanel == Panel.SETTINGS && store.connecting.isNotEmpty())) ui.postDelayed(closePanel, CLOSE_PANEL_AFTER_MS)
+        if (matchFrom == null && !(shownPanel == Panel.SETTINGS && store.connecting.isNotEmpty())) ui.postDelayed(closePanel, if (shownPanel == Panel.SETTINGS) CLOSE_SETTINGS_AFTER_MS else CLOSE_PANEL_AFTER_MS)
     }
 
     private fun sizePanel() {
         val screen = resources.displayMetrics.widthPixels
-        panel.layoutParams = FrameLayout.LayoutParams(minOf(dp(340), screen * 9 / 10), MATCH_PARENT, Gravity.END)
+        panel.layoutParams = FrameLayout.LayoutParams(minOf(dp(420), screen * 92 / 100), MATCH_PARENT, Gravity.END)
     }
 
     private fun fillPanel() {
@@ -2303,7 +2352,7 @@ class MainActivity : Activity() {
     }
 
     private fun fillQueue() {
-        heading("Queue", first = true)
+        menuTitle("Queue")
         for (i in 0 until player.mediaItemCount) {
             choice(player.getMediaItemAt(i).mediaMetadata.title.toString(), i == player.currentMediaItemIndex) {
                 if (i != player.currentMediaItemIndex) {
@@ -2390,7 +2439,8 @@ class MainActivity : Activity() {
     }
 
     private fun fillAudio() {
-        heading("Audio track", first = true)
+        menuTitle("Audio")
+        heading("Audio track")
         val tracks = audioTracks()
         tracks.forEachIndexed { place, (group, i) ->
             val format = group.getTrackFormat(i)
@@ -2406,11 +2456,11 @@ class MainActivity : Activity() {
             store.boost = it
             renderers.sound.boost = it / 100f
         }
-        fillEqualizer()
         val delay = renderers.sound.delayMs
         heading("Audio delay: ${if (delay > 0) "+" else ""}$delay ms")
         chips("−250" to { delayAudio(delay - 250) }, "−50" to { delayAudio(delay - 50) }, "0" to { delayAudio(0) }, "+50" to { delayAudio(delay + 50) }, "+250" to { delayAudio(delay + 250) })
         panelBody.addView(text("Use + when you hear words before the lips move", 12f, MUTED), line(24, 6))
+        fillEqualizer()
     }
 
     private fun fillEqualizer() {
@@ -2520,12 +2570,9 @@ class MainActivity : Activity() {
                 addView(chip("Cancel", false) { store.connecting = ""; fillPanel(); closeLater() }, LinearLayout.LayoutParams(0, dp(40), 1f))
             }, line(40, 8))
         }
-        for (addon in store.subtitleAddons) panelBody.addView(row().apply {
-            addView(text(addon.name, 14f, INK).apply { gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, LinearLayout.LayoutParams(0, dp(40), 1f))
-            addView(chip("✕", false) { store.subtitleAddons = store.subtitleAddons.filter { it.name != addon.name }; fillPanel() }
-                .apply { contentDescription = "Remove ${addon.name}" }, LinearLayout.LayoutParams(dp(44), dp(40)))
-        }, line(40, 6))
-        if (waiting == null) choice("Add another Stremio add-on", false) { askAddon() }
+        if (waiting == null) for (site in SUBTITLE_SITES) if (store.subtitleAddons.any { siteOf(it.url) === site }) {
+            choice("Disconnect ${site.name}", false) { store.subtitleAddons = store.subtitleAddons.filter { siteOf(it.url) !== site }; fillPanel() }
+        }
     }
 
     private fun serviceTile(site: SubtitleSite, waiting: Boolean) = column().apply {
@@ -2538,8 +2585,8 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             background = round(site.color, 10)
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
-        addView(text(site.name, 14f, INK).apply { setPadding(0, dp(6), 0, 0) })
-        addView(text(if (waiting) "Waiting for the link" else if (connected) "Connected" else "Connect", 12f, if (connected && !waiting) 0xFF4ADE80.toInt() else MUTED))
+        addView(text(site.name, 14f, INK).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
+        addView(text(if (waiting) "Waiting for the link" else if (connected) "Connected" else "Connect", 12f, if (connected && !waiting) 0xFF4ADE80.toInt() else MUTED).apply { gravity = Gravity.CENTER })
         setOnClickListener { connect(site) }
     }
 
@@ -2557,19 +2604,19 @@ class MainActivity : Activity() {
         fillPanel()
     }
 
-    /** The Install button of a setup page brings its link here. Any page can do that, so others are asked about. */
+    /** The Install button of a setup page brings its link here. Any page can do that, so without a wait for it the user is asked. */
     private fun takeAddon(intent: Intent?): Boolean {
         val link = intent?.takeIf { it.action == Intent.ACTION_VIEW && it.scheme == "stremio" }?.dataString ?: return false
-        val site = SUBTITLE_SITES.firstOrNull { it.name == store.connecting }
-        val expected = site?.let { copiedAddon(link, it) }
-        val url = expected ?: cleanAddon(link)
-        if (expected != null) {
+        val site = SUBTITLE_SITES.firstOrNull { copiedAddon(link, it) != null }
+        val url = site?.let { copiedAddon(link, it) }
+        if (site == null || url == null) tell("Pulse works only with SubSource and SubDL")
+        else if (site.name == store.connecting) {
             showPanel(Panel.SETTINGS)
-            online.addAddon(expected)
-        } else if (url == null) tell("Pulse takes only add-ons for subtitles") else {
-            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Add this add-on for subtitles?")
-                .setMessage("It comes from ${Uri.parse(url).host}. Pulse will send it the titles that you search subtitles for.")
-                .setPositiveButton("Add") { _, _ -> online.addAddon(url) }.setNegativeButton("Cancel", null).show()
+            online.addAddon(url)
+        } else {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Use this link of ${site.name}?")
+                .setMessage("Pulse will send ${site.name} the titles that you search subtitles for.")
+                .setPositiveButton("Connect") { _, _ -> online.addAddon(url) }.setNegativeButton("Cancel", null).show()
         }
         return true
     }
@@ -2591,9 +2638,9 @@ class MainActivity : Activity() {
     }
 
     private fun pasteAddon() {
-        val typed = copiedText()
-        val url = SUBTITLE_SITES.firstOrNull { it.name == store.connecting }?.let { copiedAddon(typed, it) } ?: cleanAddon(typed)
-        if (url != null) online.addAddon(url) else askAddon()
+        val site = SUBTITLE_SITES.firstOrNull { it.name == store.connecting } ?: return
+        val url = copiedAddon(copiedText(), site)
+        if (url != null) online.addAddon(url) else tell("Press Copy at the end of the ${site.name} page first")
     }
 
     /** Android hands over what was copied only to the app that is in front. */
@@ -2602,15 +2649,9 @@ class MainActivity : Activity() {
         if (focused) takeCopiedAddon()
     }
 
-    private fun askAddon() = ask("Add a Stremio add-on", "https://…/manifest.json", "", "Add") { typed ->
-        val url = cleanAddon(typed)
-        if (url != null) online.addAddon(url)
-        if (url == null) "Use the link that ends in manifest.json" else null
-    }
-
     private fun fillSubtitles() {
         matchFrom?.let { return fillMatch(it) }
-        heading("Subtitles", first = true)
+        menuTitle("Subtitles")
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val first = firstShown()
         choice("Off", first == null) {
@@ -2631,9 +2672,16 @@ class MainActivity : Activity() {
         }
         if (groups.isEmpty() && player.currentMediaItem != null) panelBody.addView(text("This file has no subtitles of its own", 13f, MUTED), line(28, 8))
         if (player.currentMediaItem != null) panelBody.addView(chip("Load subtitle file", false) { pick(PICK_SUBTITLE) }, line(40, 8))
-        if (first != null) fillSecond(groups)
-        if (first != null) fillTiming()
         fillOnline()
+        if (first != null) fillTiming()
+        slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
+        slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
+        heading("Font")
+        oneOf(SUBTITLE_FONTS.map { it.first }, store.subtitleFont) { store.subtitleFont = it; styleSubtitles(); fillPanel() }
+        heading("Letters")
+        oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
+        heading("Edge")
+        oneOf(SUBTITLE_EDGES.map { it.first }, store.subtitleEdge) { store.subtitleEdge = it; styleSubtitles(); fillPanel() }
         heading("Text color")
         swatches(SUBTITLE_COLORS.map { "${it.first} text" to (it.second or (0xFF shl 24)) }, store.subtitleColor) { store.subtitleColor = it; styleSubtitles() }
         heading("Background color")
@@ -2644,14 +2692,7 @@ class MainActivity : Activity() {
             styleSubtitles()
         }
         slider("Background strength", 0, 100, store.subtitleBackground, "%") { store.subtitleBackground = it; styleSubtitles() }
-        slider("Size", 14, 60, store.subtitleSize) { store.subtitleSize = it; styleSubtitles() }
-        slider("Position", 0, 85, store.subtitlePosition) { store.subtitlePosition = it; styleSubtitles() }
-        heading("Font")
-        oneOf(SUBTITLE_FONTS.map { it.first }, store.subtitleFont) { store.subtitleFont = it; styleSubtitles(); fillPanel() }
-        heading("Letters")
-        oneOf(listOf("Regular", "Bold"), if (store.subtitleBold) 1 else 0) { store.subtitleBold = it == 1; styleSubtitles(); fillPanel() }
-        heading("Edge")
-        oneOf(SUBTITLE_EDGES.map { it.first }, store.subtitleEdge) { store.subtitleEdge = it; styleSubtitles(); fillPanel() }
+        if (first != null) fillSecond(groups)
     }
 
     private fun nameOf(what: Subtitles, groups: List<Tracks.Group>) =
@@ -2706,7 +2747,7 @@ class MainActivity : Activity() {
     /** Lines around the current one. Pressing one sets the delay so that it shows now. */
     private fun fillMatch(from: Long) {
         fun stop() { matchFrom = null; fillPanel(); closeLater() }
-        heading(if (timesSecond()) "Match the second subtitles" else "Match a line", first = true)
+        menuTitle(if (timesSecond()) "Match the second subtitles" else "Match a line")
         panelBody.addView(text("Tap a line at the moment you hear it", 13f, MUTED), line(24, 0))
         for (line in linesFrom(heardLines(), from, MATCH_LINES)) choice("${time(line.at)}  ${line.words}", false) {
             delay(player.currentPosition - REACTION_MS - line.at)
@@ -2720,16 +2761,68 @@ class MainActivity : Activity() {
         }, line(40, 8))
     }
 
-    private fun sizePicture() {
+    /** What two fingers chose for the open file, and how far they moved the picture. Null for the size in the settings. */
+    private var zoom: Float? = null
+    private var movedX = 0f
+    private var movedY = 0f
+    private var zoomedFile = ""
+
+    private fun shape() = player.videoSize.let { if (it.width > 0 && it.height > 0) it.width * it.pixelWidthHeightRatio / it.height else 0f }
+
+    /** 1 for the whole picture. */
+    private fun pictureZoom() = when {
         // The small window has the shape of the video already.
-        video.resizeMode = if (small) AspectRatioFrameLayout.RESIZE_MODE_FIT else when (store.pictureSize) {
-            PictureSize.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-            PictureSize.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            PictureSize.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        small -> 1f
+        zoom != null -> zoom!!
+        store.pictureSize == PictureSize.FILL -> fillZoom(shape(), video.width, video.height)
+        else -> 1f
+    }
+
+    private fun sizePicture() {
+        video.resizeMode = if (!small && zoom == null && store.pictureSize == PictureSize.STRETCH) AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        val now = pictureZoom()
+        if (shape() > 0) {
+            val (width, height) = fitSize(shape(), video.width, video.height)
+            movedX = limitMove(movedX, now, width, video.width)
+            movedY = limitMove(movedY, now, height, video.height)
+            // At the bottom of what shows of the picture, and not in its middle.
+            val down = (minOf(height * now, video.height.toFloat()) - height) / 2
+            video.subtitleView?.translationY = down
+            secondView.translationY = down
         }
+        video.videoSurfaceView?.apply {
+            scaleX = now
+            scaleY = now
+            translationX = if (small || zoom == null) 0f else movedX
+            translationY = if (small || zoom == null) 0f else movedY
+        }
+        fillButton.contentDescription = if (now > 1f) "Fit to the screen" else "Fill the screen"
+        if (BuildConfig.DEBUG) Log.d("PulseZoom", "$now")
+    }
+
+    /** What is between the fingers at [x] and [y] stays there. */
+    private fun zoomBy(factor: Float, x: Float, y: Float, moveX: Float, moveY: Float) {
+        val old = pictureZoom()
+        val fill = fillZoom(shape(), video.width, video.height)
+        val now = limitZoom(old * factor, fill)
+        val fromX = x - moveX - video.width / 2f
+        val fromY = y - moveY - video.height / 2f
+        movedX = fromX + moveX - (fromX - movedX) * now / old
+        movedY = fromY + moveY - (fromY - movedY) * now / old
+        zoom = now
+        sizePicture()
+        tell(nearSize(now, fill)?.label ?: "Zoom ${(now * 10).roundToInt() / 10f}×")
+    }
+
+    private fun forgetZoom() {
+        zoom = null
+        movedX = 0f
+        movedY = 0f
     }
 
     private fun choosePicture(size: PictureSize) {
+        forgetZoom()
         store.pictureSize = size
         sizePicture()
         tell("Picture size: ${size.label}")
@@ -2796,7 +2889,11 @@ class MainActivity : Activity() {
     }
 
     private fun fillSettings() {
-        heading("Speed", first = true)
+        menuTitle("Settings")
+        // What the user can do something about comes first.
+        val waiting = Updater.state == Updater.State.READY
+        if (waiting) fillUpdates()
+        heading("Speed")
         val speeds = listOf(0.5f, 1f, 1.25f, 1.5f, 2f)
         val row = row()
         for (speed in speeds) row.addView(chip("${if (speed % 1 == 0f) speed.toInt() else speed}×", player.playbackParameters.speed == speed) {
@@ -2804,21 +2901,14 @@ class MainActivity : Activity() {
             fillPanel()
         }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
         panelBody.addView(row)
-        fillServices()
-        heading("Picture size")
-        oneOf(PictureSize.entries.map { it.label }, store.pictureSize.ordinal) { choosePicture(PictureSize.entries[it]) }
-        panelBody.addView(chip("Save this picture", false) { savePicture() }, line(40, 8))
-        heading("When you leave Pulse")
-        oneOf(WhenLeaving.entries.map { it.label }, store.whenLeaving.ordinal) {
-            store.whenLeaving = WhenLeaving.entries[it]
-            prepareSmall()
-            fillPanel()
-        }
         panelBody.addView(chip(if (store.autoNext) "Play the next episode: on" else "Play the next episode: off", false) {
             store.autoNext = !store.autoNext
             forgetNext()
             fillPanel()
-        }, line(40, 12))
+        }, line(40, 8))
+        heading("Picture size")
+        oneOf(PictureSize.entries.map { it.label }, store.pictureSize.ordinal) { choosePicture(PictureSize.entries[it]) }
+        panelBody.addView(chip("Save this picture", false) { savePicture() }, line(40, 8))
         heading("Sleep timer")
         val sleeps = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 1 to "At end")
         oneOf(sleeps.map { it.second }, sleeps.indexOfFirst { it.first == sleepChoice }) { sleepAfter(sleeps[it].first); fillPanel() }
@@ -2827,8 +2917,19 @@ class MainActivity : Activity() {
             1 -> "Stops when this file ends"
             else -> "Pauses in ${((sleepAt - SystemClock.elapsedRealtime()) / 60_000f).roundToInt().coerceAtLeast(1)} min"
         }, 12f, MUTED), line(24, 6))
-        heading("Accent")
+        fillServices()
+        heading("When you leave Pulse")
+        oneOf(WhenLeaving.entries.map { it.label }, store.whenLeaving.ordinal) {
+            store.whenLeaving = WhenLeaving.entries[it]
+            prepareSmall()
+            fillPanel()
+        }
+        heading("Color of buttons")
         swatches(ACCENTS.mapIndexed { i, color -> "Accent ${i + 1}" to color }, store.accent) { store.accent = it; paintAccent() }
+        if (!waiting) fillUpdates()
+    }
+
+    private fun fillUpdates() {
         heading("Updates")
         updateLine = text(Updater.line, 14f, INK)
         panelBody.addView(updateLine)
@@ -2846,9 +2947,18 @@ class MainActivity : Activity() {
         if (Updater.state != Updater.State.READY) return Updater.check(this, byUser = true)
         away = true
         if (Updater.allowed(this)) Updater.install(this) else {
+            store.installing = true
             tell("Allow Pulse to install its updates")
             Updater.askPermission(this)
         }
+    }
+
+    /** Back from Android's page, where the user has allowed it. */
+    private fun goOnInstalling() {
+        if (Updater.state != Updater.State.READY || !inFront || !store.installing || !Updater.allowed(this)) return
+        store.installing = false
+        away = true
+        Updater.install(this)
     }
 
     private var toldState = Updater.State.IDLE
@@ -2864,6 +2974,8 @@ class MainActivity : Activity() {
                 else -> {}
             }
             if (shownPanel == Panel.SETTINGS) fillPanel()
+            if (atHome) showLast()
+            goOnInstalling()
         }
         updateLine?.text = Updater.line
     }
@@ -2903,8 +3015,14 @@ class MainActivity : Activity() {
         setOnClickListener { act() }
     }
 
-    private fun heading(label: String, first: Boolean = false) = panelBody.addView(text(label, if (first) 16f else 13f, if (first) INK else MUTED),
-        LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (first) 0 else 18); bottomMargin = dp(8) })
+    private fun heading(label: String) = panelBody.addView(text(label, 13f, MUTED),
+        LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(18); bottomMargin = dp(8) })
+
+    /** The top of a menu. */
+    private fun menuTitle(label: String) = panelBody.addView(row().apply {
+        addView(text(label, 18f, INK).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(icon(R.drawable.close, "Close menu") { showPanel(null) })
+    }, line(44, 0).apply { bottomMargin = dp(4) })
 
     private fun choice(label: String, on: Boolean, act: () -> Unit) =
         panelBody.addView(chip(label, on) { act() }.apply { ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, dp(10), 0) }, line(40, 6))

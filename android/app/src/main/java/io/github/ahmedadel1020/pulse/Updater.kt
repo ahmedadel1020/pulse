@@ -9,11 +9,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import kotlin.concurrent.thread
 
@@ -35,6 +40,10 @@ object Updater {
     var front: MainActivity? = null
 
     private var apk: File? = null
+    private var checkedAt = 0L
+    /** The last check failed without a connection, which often comes a moment after the phone wakes up. */
+    private var offline = false
+    private var retries = 0
     private val main = Handler(Looper.getMainLooper())
 
     val line get() = when (state) {
@@ -47,15 +56,42 @@ object Updater {
         State.FAILED -> "Could not check for or install an update"
     }
 
+    /** Whether to look again by itself: now and then while Pulse stays open, and sooner after a failure. */
+    fun due() = when (state) {
+        State.IDLE -> true
+        State.NEWEST -> SystemClock.elapsedRealtime() - checkedAt > 12 * 3600_000L
+        State.FAILED -> SystemClock.elapsedRealtime() - checkedAt > if (offline) 5_000L else 30 * 60_000L
+        else -> false
+    }
+
     fun check(context: Context, byUser: Boolean) {
         asked = byUser
+        checkedAt = SystemClock.elapsedRealtime()
         if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY || state == State.INSTALLING) return
         set(State.CHECKING)
         val folder = File(context.cacheDir, "updates")
         thread {
-            val end = try { fetch(folder) } catch (_: Exception) { State.FAILED }
-            main.post { set(end) }
+            var lost = false
+            val end = try { fetch(folder) } catch (e: Exception) {
+                if (BuildConfig.DEBUG) Log.d("PulseUpdate", "$e")
+                lost = e is SocketException || e is SocketTimeoutException || e is UnknownHostException
+                State.FAILED
+            }
+            main.post {
+                offline = lost
+                set(end)
+                if (lost) tryAgain() else retries = 0
+            }
         }
+    }
+
+    /** A few times while Pulse stays in front. After that, it looks again when the user comes back to it. */
+    private fun tryAgain() {
+        val wait = longArrayOf(10_000, 30_000, 120_000).getOrNull(retries++) ?: return
+        main.postDelayed({
+            val screen = front
+            if (screen != null && state == State.FAILED && Store(screen).autoUpdate) check(screen, byUser = false)
+        }, wait)
     }
 
     private fun set(next: State) {
