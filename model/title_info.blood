@@ -1,0 +1,76 @@
+/// What the pages of films and shows say about them.
+namespace kineto
+
+@derive(Eq, Show, std.Json)
+pub struct TitleInfo {
+    /// The same as that of the poster.
+    pub id: str
+    /// Out of ten, such as "8.0", or empty.
+    pub rating: str = ""
+    pub genres: str = ""
+    pub about: str = ""
+    pub cast: str = ""
+    pub director: str = ""
+}
+
+const MOST_ABOUT: u64 = 700
+
+pub fn info_query(id: str, series: bool) -> str { "$TITLE_SERVICE/meta/${if series { "series" } else { "movie" }}/$id.json" }
+
+/// Nothing when this is no answer about the title `id`.
+pub fn read_title_info(text: str, id: str) -> Option<TitleInfo> {
+    try { find_title_info(text, id)? } catch { _ => .None }
+}
+
+priv fn find_title_info(text: str, id: str) -> Option<TitleInfo> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let meta = std.json.Cursor.new(bytes.view_of()).field("meta")?
+    if info_text(meta, "id") != id { return .None }
+    let rating = info_text(meta, "imdbRating")
+    let number = std.num.parse_f64(rating) catch { _ => 0.0 }
+    let genres = info_names(meta, "genres", 3)
+    .Some(TitleInfo {
+        id: id.clone()
+        rating: if number > 0.0 && number <= 10.0 && rating.len() <= 4 { rating } else { "" }
+        genres: if genres.is_empty() { info_names(meta, "genre", 3) } else { genres }
+        about: shorten(info_text(meta, "description"), MOST_ABOUT)
+        cast: info_names(meta, "cast", 4)
+        director: info_names(meta, "director", 2)
+    })
+}
+
+/// Empty when it is missing or something else than text.
+priv fn info_text(c: std.json.Cursor, key: str) -> str {
+    let found = c.str_or(key, "") catch { _ => "" }
+    found.trim()
+}
+
+priv fn info_names(c: std.json.Cursor, key: str, most: u64) -> str {
+    let out: Vec<str> = []
+    let .Some(list) = (c.opt_field(key) catch { _ => .None }) else { return "" }
+    loop {
+        let .Some(item) = (list.next_elem() catch { _ => .None }) else { break }
+        let name = item.as_str() catch { _ => continue }
+        if !name.trim().is_empty() && out.len() < most { out.push(name.trim()) }
+    }
+    std.text.join(out, ", ")
+}
+
+/// Ends after a whole word when it is longer than `most` bytes.
+pub fn shorten(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let end = text.floor_char_boundary(most)
+    let cut = end
+    while cut > 0 && text.byte(cut) != ' ' { cut -= 1 }
+    "${text[0..if cut > 0 { cut } else { end }]}…"
+}
+
+pub fn rating_line(info: TitleInfo) -> str {
+    if info.rating.is_empty() { return info.genres.clone() }
+    let stars = "★ ${info.rating}"
+    if info.genres.is_empty() { stars } else { "$stars  ·  ${info.genres}" }
+}
+
+pub fn says_nothing(info: TitleInfo) -> bool {
+    info.rating.is_empty() && info.genres.is_empty() && info.about.is_empty() && info.cast.is_empty() && info.director.is_empty()
+}

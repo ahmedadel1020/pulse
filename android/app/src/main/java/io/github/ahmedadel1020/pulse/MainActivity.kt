@@ -1676,8 +1676,8 @@ class MainActivity : Activity() {
             return fillHome()
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Show posters?")
-            .setMessage("Pulse sends the names of your shows and films to Cinemeta, a public service that Pulse does not run, and keeps the posters on this phone.")
+            .setTitle("Show posters and details?")
+            .setMessage("Pulse sends the names of your shows and films to Cinemeta, a public service that Pulse does not run, and keeps the posters and descriptions on this phone.")
             .setPositiveButton("Show posters") { _, _ -> store.showPosters = true; fillHome() }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1707,6 +1707,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(dp(180), dp(40)).apply { topMargin = dp(10) })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        fillAbout(show.key, series = true)
         notes.addView(text("Hold an episode to mark it as watched or not", 12f, MUTED), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         grid.columnWidth = dp(140)
         adapter.show(show.episodes.map { e ->
@@ -1716,6 +1717,14 @@ class MainActivity : Activity() {
                 fillHome()
             }
         }, accent)
+    }
+
+    /** What a film or show is about and who is in it, when that is known. */
+    private fun fillAbout(key: String, series: Boolean) {
+        val info = posters.info(key, series) ?: return
+        info.lines.forEachIndexed { i, line ->
+            if (line.isNotEmpty()) notes.addView(text(line, if (i < 2) 14f else 12f, if (i < 2) INK else MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (i == 0) 14 else 8); marginStart = dp(12); marginEnd = dp(12) })
+        }
     }
 
     /** The page of a film, all in [notes]. */
@@ -1750,6 +1759,7 @@ class MainActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        fillAbout(film.key, series = false)
         notes.addView(text(video.name, 12f, MUTED), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16); marginStart = dp(12) })
         adapter.show(emptyList(), accent)
     }

@@ -22,7 +22,7 @@ pub enum DrawerTab {
 
 /// What the web is being asked for a poster.
 @derive(Copy, Eq, Show)
-pub enum PosterStep { Idle, Title, Picture }
+pub enum PosterStep { Idle, Title, Picture, Details }
 
 /// Whether the open file gives pictures for the seek bar.
 @derive(Copy, Eq, Show)
@@ -175,6 +175,9 @@ pub struct PlayerState {
     pub poster_images: Vec<PosterImage> = []
     /// Not tried again until Pulse starts anew.
     pub posters_failed: Vec<str> = []
+    /// Of the pages that were open since the start, and the ids that gave none.
+    pub title_infos: Vec<TitleInfo> = []
+    pub infos_failed: Vec<str> = []
     pub poster_step: PosterStep = .Idle
     pub poster_show: str = ""
     pub poster_title: TitleGuess = TitleGuess {}

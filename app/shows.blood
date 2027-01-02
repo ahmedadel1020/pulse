@@ -119,6 +119,62 @@ priv fn poster_wishes(s: PlayerState) -> Vec<PosterWish> {
     out
 }
 
+/// Gets what the open page says about its film or show, if the user wants that. Returns whether it came.
+priv fn watch_details(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    if s.online.step != .Idle { return false }
+    if s.poster_step == .Details {
+        if KinetoWinSys.web_state() == 0 { return false }
+        s.poster_step = .Idle
+        let id = s.poster_show.clone()
+        let found: Option<TitleInfo> = if take_web() is .Some(text) { read_title_info(text, id) } else { .None }
+        let .Some(info) = found else {
+            s.infos_failed.push(id)
+            return false
+        }
+        // Without it, the page asks again the next time.
+        std.sys.Fs.write_atomic(details_path(s, id), std.bytes.of_str(std.json.encode(info)).view_of()) catch { _ => {} }
+        s.title_infos.push(info)
+        return true
+    }
+    if s.poster_step != .Idle || !s.show_posters || s.show_open.is_empty() || !panel_shown(s) || s.drawer_tab != .Shows { return false }
+    let id = title_id(s, s.show_open)
+    if id.is_empty() || s.infos_failed.contains(id) || title_info(s, s.show_open).is_some() { return false }
+    let kept = std.sys.Fs.read_text(details_path(s, id)) catch { _ => "" }
+    if !kept.is_empty() {
+        let info: Option<TitleInfo> = try { .Some(std.json.decode<TitleInfo>(kept)?) } catch { _ => .None }
+        if info is .Some(known) {
+            if known.id == id {
+                s.title_infos.push(known.clone())
+                return true
+            }
+        }
+    }
+    let film = false
+    for f in s.films { if f.key == s.show_open { film = true } }
+    s.poster_step = .Details
+    s.poster_show = id.clone()
+    fetch_web(info_query(id, !film))
+    false
+}
+
+priv fn details_path(s: PlayerState, id: str) -> str {
+    let (dir, _) = split_folder(s.state_path.replace("/", "\\"))
+    "$dir\\posters\\$id.json"
+}
+
+/// What the service calls a film or show, or empty while that is not known.
+priv fn title_id(s: PlayerState, key: str) -> str {
+    for p in s.posters { if p.show == key { return p.id.clone() } }
+    ""
+}
+
+priv fn title_info(s: PlayerState, key: str) -> Option<TitleInfo> {
+    let id = title_id(s, key)
+    if id.is_empty() || !s.show_posters { return .None }
+    for info in s.title_infos { if info.id == id { return .Some(info.clone()) } }
+    .None
+}
+
 /// Gets one missing poster at a time, while the library is open and the user wants them. Returns its key and pixels.
 priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { KinetoWinSys, std.sys.Fs } {
     // Both use the same place for answers from the web, and subtitles go first.
@@ -126,6 +182,7 @@ priv fn watch_posters(mut s: PlayerState) -> Option<(str, Vec<u8>)> needs { Kine
         s.poster_step = .Idle
         return .None
     }
+    if s.poster_step == .Details { return .None }
     if s.poster_step != .Idle {
         if KinetoWinSys.web_state() == 0 { return .None }
         let show = s.poster_show.clone()

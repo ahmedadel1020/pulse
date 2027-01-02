@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -73,6 +74,42 @@ class Posters(context: Context, private val store: Store, private val changed: (
     private val asked = HashSet<String>()
 
     fun file(show: String): File? = if (!store.showPosters) null else store.poster(show)?.id?.takeIf { it.isNotEmpty() }?.let { File(folder, it) }?.takeIf { it.exists() }
+
+    private val infos = HashMap<String, TitleInfo>()
+
+    private fun keptDetails(id: String) = try { readTitleInfo(File(folder, "$id.json").readText(), id) } catch (_: IOException) { null }
+
+    private fun details(id: String, series: Boolean): TitleInfo? {
+        // Turned off meanwhile.
+        if (!store.showPosters) return null
+        val info = fetch(infoQuery(id, series))?.let { readTitleInfo(it.decodeToString(), id) } ?: return null
+        try {
+            folder.mkdirs()
+            val part = File(folder, "$id.json.part")
+            part.writeText(keptInfo(id, info))
+            part.renameTo(File(folder, "$id.json"))
+        } catch (e: IOException) { Log.w("PulsePoster", e) }
+        return info
+    }
+
+    /** What is known about a show or film. Otherwise it is looked up, and [changed] is called when it came. */
+    fun info(key: String, series: Boolean): TitleInfo? {
+        if (!store.showPosters) return null
+        val id = store.poster(key)?.id.orEmpty()
+        if (id.isEmpty()) return null
+        infos[id]?.let { return it }
+        if (!asked.add("about $id")) return null
+        worker.execute {
+            val info = keptDetails(id) ?: details(id, series)
+            main.post {
+                if (info != null) {
+                    infos[id] = info
+                    changed()
+                }
+            }
+        }
+        return null
+    }
 
     /** Takes the keys of shows or films, with their titles. */
     fun want(titles: List<Pair<String, TitleGuess>>) {

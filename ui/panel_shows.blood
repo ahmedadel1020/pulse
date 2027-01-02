@@ -21,7 +21,7 @@ priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
     }
     if s.films_shown { film_grid(mut v, s, width) } else { show_list(mut v, s, width) }
     v.col("shw_settings", card_box(mut v, 8.0)) { mut v =>
-        switch_row(mut v, "shw_posters", "Show posters", s.show_posters, s.accent, Msg.TogglePosters)
+        switch_row(mut v, "shw_posters", "Posters and details", s.show_posters, s.accent, Msg.TogglePosters)
         hint(mut v, "shw_posters_hint", "Sends the names of your shows and films to Cinemeta, a public service.")
     }
     v.col("shw_folders", card_box(mut v, 8.0)) { mut v =>
@@ -85,6 +85,19 @@ priv fn poster(mut v: ui.View<Msg>, s: PlayerState, show: str, glyph: str, w: f3
     }
 }
 
+/// What the title is about and who is in it, when that is known.
+priv fn about_card(mut v: ui.View<Msg>, s: PlayerState, key: str) {
+    let .Some(info) = title_info(s, key) else { return }
+    if says_nothing(info) { return }
+    v.col("abt", card_box(mut v, 8.0)) { mut v =>
+        let line = rating_line(info)
+        if !line.is_empty() { put_text(mut v, "rating", line, INK, 12.5, ui.FACE_MEDIUM) }
+        if !info.about.is_empty() { put_text(mut v, "about", info.about, INK_SOFT, 12.5) }
+        if !info.cast.is_empty() { hint(mut v, "cast", "With ${info.cast}") }
+        if !info.director.is_empty() { hint(mut v, "director", "Directed by ${info.director}") }
+    }
+}
+
 priv fn show_page(mut v: ui.View<Msg>, s: PlayerState, show: TvShow, width: f32) {
     text_button(mut v, "shp_back", "All shows", s.accent, 78.0, Msg.CloseShow)
     v.row("shp_head", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
@@ -100,6 +113,7 @@ priv fn show_page(mut v: ui.View<Msg>, s: PlayerState, show: TvShow, width: f32)
             chip_button(mut v, "play", "$word S${e.season} E${e.number}", true, s.accent, std.num.min(room, 160.0), Msg.PlayFile(e.path.clone()))
         }
     }
+    about_card(mut v, s, show.key)
     let season: u64 = 0
     for i in 0..show.episodes.len() {
         let e = show.episodes[i]
