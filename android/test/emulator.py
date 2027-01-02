@@ -63,7 +63,7 @@ def reach(label, across=0.5):
     for _ in range(6):
         seen = screen()
         m = re.search(r'(?:text|content-desc)="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(label), seen)
-        if m and int(m[4]) < 2200:
+        if m and int(m[4]) < 2265:
             return f"{int(int(m[1]) + (int(m[3]) - int(m[1])) * across)} {(int(m[2]) + int(m[4])) // 2}"
         shell("input swipe 800 1700 800 1100 600; sleep 0.4")
     shot("missing")
@@ -575,6 +575,8 @@ def first_start():
     saved = shell("content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height")
     check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/" in saved and "width=640, height=360" in saved)
     adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
+    tap("Close menu")
+    time.sleep(1)
     tap("Settings")
     time.sleep(1)
     shell("input tap " + reach("Fit"))
@@ -1016,7 +1018,8 @@ def online_subtitles():
     shell("cmd media_session dispatch pause")
     shot("23-copied")
     check(f"coming back with the copied link connects ({logged('PulseNotice')[-2:]})", connected())
-    time.sleep(6)
+    tap("Close menu")
+    time.sleep(1)
     from_panel("Subtitles", "French")
     tap("Spanish")
     tap("French")

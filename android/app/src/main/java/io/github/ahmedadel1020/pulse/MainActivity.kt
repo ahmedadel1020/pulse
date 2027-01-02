@@ -2582,8 +2582,8 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             background = round(site.color, 10)
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
-        addView(text(site.name, 14f, INK).apply { setPadding(0, dp(6), 0, 0) })
-        addView(text(if (waiting) "Waiting for the link" else if (connected) "Connected" else "Connect", 12f, if (connected && !waiting) 0xFF4ADE80.toInt() else MUTED))
+        addView(text(site.name, 14f, INK).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
+        addView(text(if (waiting) "Waiting for the link" else if (connected) "Connected" else "Connect", 12f, if (connected && !waiting) 0xFF4ADE80.toInt() else MUTED).apply { gravity = Gravity.CENTER })
         setOnClickListener { connect(site) }
     }
 
@@ -2783,6 +2783,10 @@ class MainActivity : Activity() {
             val (width, height) = fitSize(shape(), video.width, video.height)
             movedX = limitMove(movedX, now, width, video.width)
             movedY = limitMove(movedY, now, height, video.height)
+            // At the bottom of what shows of the picture, and not in its middle.
+            val down = (minOf(height * now, video.height.toFloat()) - height) / 2
+            video.subtitleView?.translationY = down
+            secondView.translationY = down
         }
         video.videoSurfaceView?.apply {
             scaleX = now
