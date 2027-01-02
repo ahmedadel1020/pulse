@@ -37,19 +37,31 @@ priv fn watch_online(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.F
 }
 
 priv fn search_by_itself(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs } {
-    if !s.online_auto || s.subtitle_languages.len() == 0 || s.online.languages_open || !s.subtitles_enabled || !has_open_video(s) { return false }
+    if s.subtitle_languages.len() == 0 || s.online.languages_open || !s.subtitles_enabled || !has_open_video(s) { return false }
     let path = s.subtitles_for.clone()
     if path.is_empty() || s.online.path == path { return false }
     let .Some(track) = current_track(s) else { return false }
     if track.path != path { return false }
+    // The user put a subtitle file next to the video for a reason.
+    let beside = false
+    for t in s.subtitle_tracks { if t.source is .File(_) { beside = true } }
+    if !beside && !s.online.anew && show_kept(mut s, path) { return true }
+    if !s.online_auto {
+        s.online.path = path.clone()
+        s.online.anew = false
+        return false
+    }
     if !is_released(path, s.duration_ms) {
         // The length may not be known yet.
-        if s.duration_ms > 0 { s.online.path = path.clone() }
+        if s.duration_ms > 0 {
+            s.online.path = path.clone()
+            s.online.anew = false
+        }
         return false
     }
     s.online.path = path.clone()
-    // The user put a subtitle file next to the video for a reason.
-    for t in s.subtitle_tracks { if t.source is .File(_) { return false } }
+    s.online.anew = false
+    if beside { return false }
     if own_in_languages(s.subtitle_tracks.view_of(), s.subtitle_languages.view_of()) is .Some(own) {
         let (i, place) = own
         if place == 0 {
@@ -232,6 +244,7 @@ priv fn show_downloaded(mut s: PlayerState, idx: u64, for_second: bool) needs { 
     s.subtitle_tracks.push(SubtitleTrack { label: language.clone(), format: "Online", language: language.clone(), source: .Online(idx) })
     if for_second {
         select_second(mut s, s.subtitle_tracks.len() - 1)
+        if !s.online.kept { keep_shown(s, idx, false) }
         return
     }
     select_subtitle(mut s, s.subtitle_tracks.len() - 1)
@@ -250,8 +263,58 @@ priv fn show_downloaded(mut s: PlayerState, idx: u64, for_second: bool) needs { 
         }
     }
     let unsure = s.online.film_times.len() >= MIN_FILM_LINES && s.online.found[idx].fit.percent < GOOD_FIT
-    show_notice(mut s, if unsure { "$language subtitles found, but they may not be on time" } else { "$language subtitles found online" })
+    show_notice(mut s, if unsure { "$language subtitles found, but they may not be on time" } else if s.online.kept { "$language subtitles" } else { "$language subtitles found online" })
     s.notice_until_ms = KinetoWinSys.now_ms() + 2500
+    keep_shown(s, idx, true)
+}
+
+priv fn kept_path(s: PlayerState, video: str) -> str {
+    let (dir, _) = split_folder(s.state_path.replace("/", "\\"))
+    "$dir\\subtitles\\${saved_name(video)}"
+}
+
+priv fn read_kept(s: PlayerState, video: str) -> SavedSubtitles needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(kept_path(s, video)) catch { _ => return SavedSubtitles {} }
+    std.json.decode<SavedSubtitles>(text) catch { _ => SavedSubtitles {} }
+}
+
+/// Shows the subtitles that were found for the video at `path` before. Returns false when there are none.
+priv fn show_kept(mut s: PlayerState, path: str) -> bool needs { KinetoWinSys, std.sys.Fs } {
+    let found = kept_subtitles(read_kept(s, path), path, s.subtitle_languages.view_of())
+    if found.len() == 0 || online_cues(found[0]).len() == 0 { return false }
+    drop_online_tracks(mut s)
+    s.online = OnlineSearch { path: path.clone(), by_itself: true, guess: guess_title(path), found: move found, chosen_by_itself: true, kept: true, note: "Kept from the last time." }
+    show_downloaded(mut s, 0, false)
+    true
+}
+
+/// Keeps result `idx` for the next time that the video opens.
+priv fn keep_shown(s: PlayerState, idx: u64, first: bool) needs { std.sys.Fs } {
+    let video = s.online.path
+    if s.state_path.is_empty() || video.is_empty() { return }
+    let saved = read_kept(s, video)
+    if saved.path != video || saved.languages != s.subtitle_languages { saved = SavedSubtitles { path: video.clone(), languages: s.subtitle_languages.clone() } }
+    keep_subtitle(mut saved, s.online.found[idx], first)
+    let path = kept_path(s, video)
+    let (dir, _) = split_folder(path)
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(saved)).view_of()) catch { _ => return }
+    forget_oldest(dir)
+}
+
+priv fn forget_oldest(dir: str) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { _ => return }
+    if all.len() <= SAVED_MOST { return }
+    let oldest = ""
+    let at: i64 = std.i64.MAX
+    for one in all {
+        let stat = std.sys.Fs.stat("$dir\\${one.name}") catch { _ => continue }
+        if one.name.ends_with(".json") && stat.modified.ns < at {
+            at = stat.modified.ns
+            oldest = one.name.clone()
+        }
+    }
+    if !oldest.is_empty() { std.sys.Fs.remove("$dir\\$oldest") catch { _ => {} } }
 }
 
 /// Shows result `idx`, downloading it unless that was done.
@@ -370,4 +433,5 @@ priv fn search_again(mut s: PlayerState) {
         if !s.online.chosen_by_itself { return }
     }
     s.online.path = ""
+    s.online.anew = true
 }

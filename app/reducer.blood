@@ -352,7 +352,11 @@ pub fn apply_msg(mut s: PlayerState, move msg: Msg) needs { MediaEngine } {
             MediaEngine.set_eq(s.eq)
             s.status_message = "Equalizer: ${eq_preset_name(preset)}"
         }
-        .ToggleOnlineAuto => { s.online_auto = !s.online_auto }
+        .ToggleOnlineAuto => {
+            s.online_auto = !s.online_auto
+            // The open video may have no subtitles yet.
+            if s.online_auto && s.online.step == .Idle && s.online.found.len() == 0 { s.online.path = "" }
+        }
         .ShowLanguages(open) => {
             s.online.languages_open = open
             // Search again with the new choice, unless something from the last one is in use.

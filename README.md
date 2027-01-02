@@ -85,7 +85,7 @@ Films are found by a year or release words in the name, such as `Dune.2021.mkv`,
 
 ## Online subtitles
 
-Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. This works on Windows and Android.
+Open the subtitles panel, and choose your languages under **Online**, the preferred one first. From then on, when you open a film or an episode without subtitles in that language, Pulse finds them and shows the ones that fit your file best. The panel lists the others. Pulse keeps them for the last 200 videos, so the next time they show at once, also without a connection. This works on Windows and Android.
 
 Pulse downloads a few results and compares when their lines start with the subtitles that are inside your file, in any language. It shows the closest match, moves lines that are early or late to the right time, and marks results with **fits**. When your file has no subtitles inside, Pulse goes by the release name and by which results agree with each other, which is less exact.
 

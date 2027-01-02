@@ -37,8 +37,20 @@ class OnlineSubtitle(val language: String, val label: String, val url: String, v
     var failed = false
     var lines: CueTimeline<Cue>? = null
     /** Its lines start together with those in the film. */
-    var fits = false
+    val fits get() = fit.percent >= GOOD_FIT
+    var fit = LineFit()
+    /** The whole file, as it came. */
+    var bytes: ByteArray? = null
+
+    /** Takes the downloaded file, with its times put right when it is known how. */
+    fun take(got: Download, fit: LineFit) {
+        this.fit = fit
+        bytes = got.bytes
+        lines = if (fits) got.lines.moved { fit.time(it / 1000) * 1000 } else got.lines
+    }
 }
+
+class Download(val bytes: ByteArray, val lines: CueTimeline<Cue>)
 
 fun titleQuery(g: TitleGuess) =
     "${BuildConfig.TITLES}/catalog/${if (g.episode > 0) "series" else "movie"}/top/search=${URLEncoder.encode(g.title, "UTF-8").replace("+", "%20")}.json"
@@ -151,7 +163,7 @@ fun shortRelease(label: String, title: String): String {
 private const val EACH_LANGUAGE = 6
 
 /** Finds and downloads subtitles for one file. Everything here is called on the main thread, and answers there. */
-class OnlineSearch(private val store: Store, private val changed: () -> Unit, private val tell: (String) -> Unit, private val film: () -> () -> List<Long>, private val again: (any: Boolean, choseItself: Boolean) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
+class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, private val changed: () -> Unit, private val tell: (String) -> Unit, private val film: () -> () -> List<Long>, private val again: (any: Boolean, choseItself: Boolean) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
     /** The file that was looked at, whether or not it was searched for. */
     var file = ""
     var guess = TitleGuess()
@@ -169,6 +181,8 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
     var note = ""
         private set
 
+    /** The file to search for even if subtitles are kept for it. */
+    private var anew = ""
     /** What shows was not picked by the user. */
     private var choseItself = false
     private var name = ""
@@ -186,6 +200,42 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
         found = emptyList()
         busy = ""
         note = ""
+    }
+
+    /** Shows the subtitles that were found for [file] before. Calls [orElse] when there are none, unless another file is open by then. */
+    fun openKept(file: String, guess: TitleGuess, orElse: () -> Unit) {
+        forget()
+        this.file = file
+        val search = anew == file
+        anew = ""
+        if (search) return orElse()
+        val mine = ++turn
+        val languages = store.subtitleLanguages
+        thread(isDaemon = true) {
+            val all = saved.read(file, languages).mapNotNull { one ->
+                readCues(one.bytes)?.let { lines -> OnlineSubtitle(one.language, one.label, "", 0).apply { take(Download(one.bytes, lines), one.fit) } }
+            }
+            main.post {
+                if (mine != turn) return@post
+                if (all.isEmpty()) return@post orElse()
+                this.guess = guess
+                found = all
+                byItself = true
+                choseItself = true
+                note = "Kept from the last time"
+                present(all[0], false)
+                changed()
+            }
+        }
+    }
+
+    private fun present(subtitle: OnlineSubtitle, second: Boolean) {
+        show(subtitle, second)
+        val bytes = subtitle.bytes ?: return
+        val video = file
+        val languages = store.subtitleLanguages
+        // Also those that were kept, so that they count as used.
+        thread(isDaemon = true) { saved.keep(video, languages, SavedSubtitle(subtitle.language, subtitle.label, subtitle.fit, bytes), first = !second) }
     }
 
     /** Shows the best result when it is found. [byItself] stays quiet when there is none. */
@@ -235,12 +285,11 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
         val all = found.filter { it.language == language && !it.failed }
         val film = film()
         later("Finding the best one…", { compare(film(), all.map { it.url }) }) { (times, lines) ->
-            val starts = lines.map { it?.starts() }
+            val starts = lines.map { it?.lines?.starts() }
             val scores = fitScores(all.mapIndexed { i, one -> Compared(one.score, starts.getOrNull(i)) }, times)
             lines.forEachIndexed { i, got ->
                 val fit = starts[i]?.let { fitLines(times, it) } ?: LineFit()
-                all[i].fits = fit.percent >= GOOD_FIT
-                all[i].lines = if (all[i].fits) got?.moved { fit.time(it / 1000) * 1000 } else got
+                if (got != null) all[i].take(got, fit)
                 all[i].failed = got == null
                 all[i].score = scores[i]
             }
@@ -248,36 +297,37 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
             val best = found.firstOrNull { it.language == language && it.lines != null }
             if (best == null) showBest() else {
                 choseItself = true
-                show(best, false)
+                present(best, false)
                 if (times.size >= MIN_FILM_LINES && !best.fits) tell("$language subtitles found, but they may not be on time")
             }
         }
     }
 
     /** The [times] in the film, and the lines at [urls]. Every download counts for the user's limit at the service, so it ends at the first that surely fits. Without times none ever does, and a few are enough. */
-    private fun compare(times: List<Long>, urls: List<String>): Pair<List<Long>, List<CueTimeline<Cue>?>> {
-        val lines = ArrayList<CueTimeline<Cue>?>()
+    private fun compare(times: List<Long>, urls: List<String>): Pair<List<Long>, List<Download?>> {
+        val lines = ArrayList<Download?>()
         for (url in urls) {
-            lines += fetch(url)?.let(::readCues)
+            lines += download(url)
             if (times.size < MIN_FILM_LINES && lines.count { it != null } >= 4) break
-            if (fitLines(times, lines.last()?.starts().orEmpty()).percent >= SURE_FIT) break
+            if (fitLines(times, lines.last()?.lines?.starts().orEmpty()).percent >= SURE_FIT) break
         }
         return times to lines
     }
+
+    private fun download(url: String) = fetch(url)?.let { bytes -> readCues(bytes)?.let { Download(bytes, it) } }
 
     private fun CueTimeline<Cue>.starts() = all().map { it.first / 1000 }
 
     /** With [second], it shows above the first subtitles. */
     fun pick(subtitle: OnlineSubtitle, second: Boolean) {
         if (!second) choseItself = false
-        if (subtitle.lines != null) return show(subtitle, second)
+        if (subtitle.lines != null) return present(subtitle, second)
         val film = film()
-        later("Downloading…", { fetch(subtitle.url)?.let(::readCues)?.let { lines -> lines to fitLines(film(), lines.starts()) } }) { got ->
+        later("Downloading…", { download(subtitle.url)?.let { got -> got to fitLines(film(), got.lines.starts()) } }) { got ->
             subtitle.failed = got == null
             if (got == null) return@later tell("These subtitles could not be downloaded")
-            subtitle.fits = got.second.percent >= GOOD_FIT
-            subtitle.lines = if (subtitle.fits) got.first.moved { got.second.time(it / 1000) * 1000 } else got.first
-            show(subtitle, second)
+            subtitle.take(got.first, got.second)
+            present(subtitle, second)
         }
     }
 
@@ -316,6 +366,7 @@ class OnlineSearch(private val store: Store, private val changed: () -> Unit, pr
                 }
                 changed()
                 // A new service may know better subtitles for the open film. What the user picked stays.
+                if (name != null && guess.title.isNotEmpty()) anew = file
                 if (name != null && guess.title.isNotEmpty()) again(found.any { it.lines != null }, choseItself)
                 tell(if (name != null) "${site?.name ?: name} is connected" else if (answer == null) "The add-on did not answer. Check its link" else "This link is not an add-on for subtitles")
             }

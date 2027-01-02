@@ -224,7 +224,7 @@ class MainActivity : Activity() {
     /** The copied link that was tried last, so that one that fails is not tried again and again. */
     private var triedAddon = ""
     private val online: OnlineSearch by lazy {
-        OnlineSearch(store, { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::filmTimes, ::searchAgain, ::showOnline)
+        OnlineSearch(store, SavedSubtitles(File(filesDir, "subtitles")), { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::filmTimes, ::searchAgain, ::showOnline)
     }
     /** Subtitles from the internet that show instead of those in the file. */
     private var onlineShown: OnlineSubtitle? = null
@@ -941,11 +941,12 @@ class MainActivity : Activity() {
     /** Looks for subtitles for a video that has just opened, when it has none in the language preferred most. */
     private fun searchByItself() {
         val item = player.currentMediaItem ?: return
-        if (atHome || !store.onlineAuto || !store.subtitles || store.subtitleLanguages.isEmpty() || online.file == item.mediaId) return
+        if (atHome || !store.subtitles || store.subtitleLanguages.isEmpty() || online.file == item.mediaId) return
         if (!hasVideo() || player.duration <= 0 || item.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) return
-        online.file = item.mediaId
-        val place = ownPlace()
-        if (place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
+        online.openKept(item.mediaId, guess(item)) {
+            val place = ownPlace()
+            if (store.onlineAuto && place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
+        }
     }
 
     /** What reads the times of the lines in the open film, for another thread. */
@@ -978,7 +979,7 @@ class MainActivity : Activity() {
         val what = Subtitles(null, 0, subtitle)
         if (second) { if (!what.same(firstShown())) chooseSecond(what) } else chooseFirst(what)
         if (shownPanel == Panel.SUBTITLES) fillPanel()
-        tell("${subtitle.language} subtitles found online")
+        tell(if (subtitle.url.isEmpty()) "${subtitle.language} subtitles" else "${subtitle.language} subtitles found online")
     }
 
     private fun hideOnline() {
@@ -2276,6 +2277,8 @@ class MainActivity : Activity() {
         }
         choice(if (store.onlineAuto) "Search when a video opens: on" else "Search when a video opens: off", false) {
             store.onlineAuto = !store.onlineAuto
+            // The open video may have no subtitles yet.
+            if (store.onlineAuto && online.found.isEmpty() && online.busy.isEmpty()) online.file = ""
             fillPanel()
         }
         choice(if (store.subtitleAddons.isEmpty()) "Connect SubSource or SubDL" else "Change SubSource or SubDL", false) { showPanel(Panel.SETTINGS) }

@@ -1,0 +1,76 @@
+/// Subtitles from the internet that are kept on this computer, so that a video that was played before has them at
+/// once and without a connection.
+namespace kineto
+
+/// Videos that subtitles are kept for. Those shown longest ago go first.
+pub const SAVED_MOST: u64 = 200
+
+@derive(Eq, Show, std.Json)
+pub struct SavedSubtitle {
+    pub language: str = ""
+    pub label: str = ""
+    /// As in `LineFit`.
+    pub percent: u64 = 0
+    pub shift_ms: i64 = 0
+    pub rate: i64 = 1000000
+    /// The whole file. Its address is not kept, as it may hold the user's key.
+    pub text: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SavedSubtitles {
+    /// The video, as two could get the same file name.
+    pub path: str = ""
+    /// The languages that were wanted then. With others, it is worth searching again.
+    pub languages: Vec<str> = []
+    /// One for each language. The first one shows.
+    pub list: Vec<SavedSubtitle> = []
+}
+
+/// The name of the file that holds the subtitles of the video at `path`.
+pub fn saved_name(path: str) -> str {
+    let hash: u64 = 14695981039346656037
+    for b in std.bytes.of_str(std.text.ascii_lower_str(path.replace("\\", "/"))) { hash = mix_byte(hash, b) }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for i in 0..16u64 {
+        let at = (hash >> (60 - i * 4)) & 15
+        out.push(hex[at..at + 1])
+    }
+    "$out.json"
+}
+
+@overflow(wrap)
+priv fn mix_byte(hash: u64, b: u8) -> u64 {
+    (hash ^ b.to_u64()) * 1099511628211
+}
+
+/// Adds `found`, which takes the place of another one in its language. With `first`, it is the one to show.
+pub fn keep_subtitle(mut saved: SavedSubtitles, found: OnlineSubtitle, first: bool) {
+    let new = SavedSubtitle {
+        language: found.language.clone(), label: found.label.clone(), percent: found.fit.percent, shift_ms: found.fit.shift_ms
+        rate: found.fit.rate, text: found.text.clone()
+    }
+    let old = std.mem.take(mut saved.list)
+    let rest: Vec<SavedSubtitle> = []
+    for one in old { if one.language != new.language { rest.push(one.clone()) } }
+    if first {
+        saved.list = [new]
+        saved.list.append_move(rest)
+    } else {
+        rest.push(new)
+        saved.list = move rest
+    }
+}
+
+/// What to show for the video at `path`, or nothing when it has to be searched for.
+pub fn kept_subtitles(saved: SavedSubtitles, path: str, languages: [str]) -> Vec<OnlineSubtitle> {
+    let out: Vec<OnlineSubtitle> = []
+    if !std.text.eq_ignore_ascii_case(saved.path, path) || saved.languages.len() != languages.len() { return out }
+    for i in 0..languages.len() { if saved.languages[i] != languages[i] { return out } }
+    for one in saved.list {
+        let fit = LineFit { percent: one.percent, shift_ms: one.shift_ms, rate: one.rate }
+        out.push(OnlineSubtitle { language: one.language.clone(), label: one.label.clone(), url: "", score: 0, text: one.text.clone(), fit })
+    }
+    out
+}

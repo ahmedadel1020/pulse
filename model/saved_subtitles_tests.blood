@@ -1,0 +1,44 @@
+namespace kineto
+
+priv fn a_found(language: str, label: str, text: str) -> OnlineSubtitle {
+    OnlineSubtitle { language: language.clone(), label: label.clone(), url: "https://example.com/key/1", score: 3, text: text.clone(), fit: LineFit { percent: 80, shift_ms: -1800, rate: 1042709 } }
+}
+
+test "kept subtitles come back as they were shown" {
+    let saved = SavedSubtitles { path: "C:\\Films\\Dune.mkv", languages: ["Arabic", "English"] }
+    keep_subtitle(mut saved, a_found("Arabic", "Dune.BluRay", "one"), true)
+    keep_subtitle(mut saved, a_found("English", "Dune.WEB", "two"), false)
+    let json = std.json.encode(saved)
+    // The address may hold a key.
+    assert !json.contains("example.com")
+    let back = std.json.decode<SavedSubtitles>(json)?
+    let list = kept_subtitles(back, "c:\\films\\dune.mkv", ["Arabic", "English"])
+    assert list.len() == 2
+    assert list[0].language == "Arabic"
+    assert list[0].text == "one"
+    assert list[0].fit == LineFit { percent: 80, shift_ms: -1800, rate: 1042709 }
+}
+
+test "a newly chosen one takes the place of the last in its language" {
+    let saved = SavedSubtitles { path: "a", languages: ["Arabic"] }
+    keep_subtitle(mut saved, a_found("Arabic", "old", "one"), true)
+    keep_subtitle(mut saved, a_found("English", "other", "two"), false)
+    keep_subtitle(mut saved, a_found("English", "new", "three"), true)
+    assert saved.list.len() == 2
+    assert saved.list[0].label == "new"
+    assert saved.list[1].label == "old"
+}
+
+test "other languages or another video search again" {
+    let saved = SavedSubtitles { path: "a.mkv", languages: ["Arabic"] }
+    keep_subtitle(mut saved, a_found("Arabic", "x", "one"), true)
+    assert kept_subtitles(saved, "a.mkv", ["French", "Arabic"]).len() == 0
+    assert kept_subtitles(saved, "b.mkv", ["Arabic"]).len() == 0
+    assert kept_subtitles(saved, "a.mkv", ["Arabic"]).len() == 1
+}
+
+test "each video has a file of its own" {
+    assert saved_name("C:\\Films\\Dune.mkv") == saved_name("c:/films/dune.mkv")
+    assert saved_name("a.mkv") != saved_name("b.mkv")
+    assert saved_name("a.mkv").len() == 21
+}
