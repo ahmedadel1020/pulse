@@ -355,9 +355,14 @@ def update_by_hand():
     shell(f"am start -W -n {PKG}/.MainActivity")
     time.sleep(3)
     tap("ALLOW ALL")
-    time.sleep(6)
-    xml = screen()
+    # Right after the emulator started, it may have no connection yet. Then Pulse tries again by itself.
+    for _ in range(12):
+        time.sleep(4)
+        xml = screen()
+        if "is ready to install" in xml:
+            break
     shot("2-update-card")
+    print("update:", logged("PulseUpdate"))
     check("the main screen says that an update is ready", f"Pulse {NEW_VERSION} is ready to install" in xml)
     shell("input keyevent KEYCODE_HOME")
     time.sleep(5)

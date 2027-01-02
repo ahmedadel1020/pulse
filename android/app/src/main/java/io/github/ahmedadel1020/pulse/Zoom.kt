@@ -20,7 +20,7 @@ fun limitZoom(zoom: Float, fill: Float) = zoom.coerceIn(1f, max(MOST, fill))
  * closed. Android needs some space between them, so from a full portrait screen they could not reach the whole picture.
  */
 fun nearSize(zoom: Float, fill: Float, pinched: Float = 1f) = when {
-    zoom < 1.06f || pinched < 0.6f -> PictureSize.FIT
+    zoom < 1.06f || pinched < 0.7f -> PictureSize.FIT
     fill > 1.02f && abs(zoom / fill - 1) < 0.07f -> PictureSize.FILL
     else -> null
 }
