@@ -1,0 +1,218 @@
+/// Subtitles made of pictures, as Blu-rays have them (PGS, in MKV files as S_HDMV/PGS).
+///
+/// A block holds one display set: which objects show where, the colors, and the objects in run lengths. Each set
+/// replaces the one before, and one without objects takes it away.
+namespace kineto
+
+pub const PGS_CODEC: str = "S_HDMV/PGS"
+const PGS_COLORS: u8 = 0x14
+const PGS_OBJECT: u8 = 0x15
+const PGS_COMPOSITION: u8 = 0x16
+const MAX_CANVAS: u64 = 4096
+/// A set that changes only colors needs the objects of earlier ones, up to this size.
+const MAX_EPOCH_BYTES: u64 = 4194304
+
+/// A picture to draw over the video. The pixels are BGRA, multiplied by their opacity.
+pub struct SubtitlePicture {
+    /// The size that the places are for, mostly that of the disc's video.
+    pub canvas_w: u64
+    pub canvas_h: u64
+    pub x: u64
+    pub y: u64
+    pub w: u64
+    pub h: u64
+    pub pixels: Vec<u8>
+}
+
+@derive(Copy)
+priv struct PgsPart {
+    kind: u8
+    at: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct PgsPlace {
+    object: u64
+    x: u64
+    y: u64
+}
+
+priv struct PgsObject {
+    id: u64
+    w: u64 = 0
+    h: u64 = 0
+    runs: Vec<u8> = []
+}
+
+priv fn be16(b: [u8], at: u64) -> u64 { if at + 2 > b.len() { 0 } else { (b[at].to_u64() << 8) | b[at + 1].to_u64() } }
+
+priv fn pgs_parts(set: [u8]) -> Vec<PgsPart> {
+    let out: Vec<PgsPart> = []
+    let at: u64 = 0
+    while at + 3 <= set.len() {
+        let end = at + 3 + be16(set, at + 1)
+        if end > set.len() { break }
+        out.push(PgsPart { kind: set[at], at: at + 3, end })
+        at = end
+    }
+    out
+}
+
+/// What is needed to draw the display set `set`, or nothing when it only takes the last picture away. `epoch`
+/// keeps the colors and objects that later sets may use again.
+pub fn pgs_picture(set: [u8], mut epoch: Vec<u8>) -> Vec<u8> {
+    let parts = pgs_parts(set)
+    let out: Vec<u8> = []
+    let objects: u64 = 0
+    for p in parts {
+        if p.kind != PGS_COMPOSITION || p.end - p.at < 11 { continue }
+        objects = set[p.at + 10].to_u64()
+        // Anything but a normal case starts anew.
+        if set[p.at + 7] != 0u8 { epoch.clear() }
+        out.push_bytes(set[p.at - 3..p.end])
+    }
+    for p in parts {
+        if p.kind != PGS_COLORS && p.kind != PGS_OBJECT { continue }
+        if epoch.len() + p.end - p.at > MAX_EPOCH_BYTES { epoch.clear() }
+        epoch.push_bytes(set[p.at - 3..p.end])
+    }
+    if objects == 0 || out.len() == 0 { return [] }
+    out.push_bytes(epoch.view_of())
+    out
+}
+
+/// Draws what `pgs_picture` gave. None when it is damaged or shows nothing.
+pub fn decode_pgs(set: [u8]) -> Option<SubtitlePicture> {
+    let parts = pgs_parts(set)
+    let canvas_w: u64 = 0
+    let canvas_h: u64 = 0
+    let palette_id: u8 = 0u8
+    let places: Vec<PgsPlace> = []
+    let objects: Vec<PgsObject> = []
+    for p in parts {
+        let d = set[p.at..p.end]
+        if p.kind == PGS_COMPOSITION && d.len() >= 11 {
+            canvas_w = be16(d, 0)
+            canvas_h = be16(d, 2)
+            palette_id = d[9]
+            let at: u64 = 11
+            for _i in 0..d[10].to_u64() {
+                if at + 8 > d.len() { break }
+                places.push(PgsPlace { object: be16(d, at), x: be16(d, at + 4), y: be16(d, at + 6) })
+                at += if (d[at + 3] & 0x80u8) != 0u8 { 16 } else { 8 }
+            }
+        } else if p.kind == PGS_OBJECT && d.len() > 4 {
+            add_object_part(mut objects, d)
+        }
+    }
+    if canvas_w == 0 || canvas_h == 0 || canvas_w > MAX_CANVAS || canvas_h > MAX_CANVAS { return .None }
+    // The smallest box around everything that shows.
+    let left = canvas_w
+    let top = canvas_h
+    let right: u64 = 0
+    let bottom: u64 = 0
+    for place in places {
+        for o in objects {
+            if o.id != place.object || place.x >= canvas_w || place.y >= canvas_h { continue }
+            left = std.num.min(left, place.x)
+            top = std.num.min(top, place.y)
+            right = std.num.max(right, std.num.min(place.x + o.w, canvas_w))
+            bottom = std.num.max(bottom, std.num.min(place.y + o.h, canvas_h))
+        }
+    }
+    if right <= left || bottom <= top { return .None }
+    let colors: Vec<u8> = Vec.filled(1024, 0u8)
+    for p in parts { if p.kind == PGS_COLORS { read_colors(set[p.at..p.end], palette_id, canvas_h > 576, mut colors) } }
+    let w = right - left
+    let h = bottom - top
+    let pixels: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    for place in places {
+        for o in objects {
+            if o.id == place.object && place.x < canvas_w && place.y < canvas_h { draw_runs(o, colors.view_of(), place.x - left, place.y - top, w, h, mut pixels) }
+        }
+    }
+    .Some(SubtitlePicture { canvas_w, canvas_h, x: left, y: top, w, h, pixels })
+}
+
+/// An object may come in several segments. One that starts again replaces the last with its number.
+priv fn add_object_part(mut objects: Vec<PgsObject>, d: [u8]) {
+    let id = be16(d, 0)
+    let at = objects.len()
+    for i in 0..objects.len() { if objects[i].id == id { at = i } }
+    if (d[3] & 0x80u8) != 0u8 {
+        if d.len() < 11 { return }
+        let new = PgsObject { id, w: be16(d, 7), h: be16(d, 9), runs: d[11..d.len()].to_vec() }
+        if at == objects.len() { objects.push(new) } else { objects[at] = new }
+    } else if at < objects.len() {
+        objects[at].runs.push_bytes(d[4..d.len()])
+    }
+}
+
+priv fn read_colors(d: [u8], wanted: u8, hd: bool, mut out: Vec<u8>) {
+    if d.len() < 2 || d[0] != wanted { return }
+    let at: u64 = 2
+    while at + 5 <= d.len() {
+        let i = d[at].to_u64() * 4
+        let y = (d[at + 1].to_i64() - 16) * 1164
+        let cr = d[at + 2].to_i64() - 128
+        let cb = d[at + 3].to_i64() - 128
+        let a = d[at + 4].to_u64()
+        let r = y + cr * (if hd { 1793 } else { 1596 })
+        let g = y - cr * (if hd { 533 } else { 813 }) - cb * (if hd { 213 } else { 392 })
+        let b = y + cb * (if hd { 2112 } else { 2017 })
+        out[i] = dimmed(b, a)
+        out[i + 1] = dimmed(g, a)
+        out[i + 2] = dimmed(r, a)
+        out[i + 3] = d[at + 4]
+        at += 5
+    }
+}
+
+priv fn dimmed(thousandths: i64, alpha: u64) -> u8 {
+    let value = std.num.clamp((thousandths + 500) / 1000, 0, 255).to_u64()
+    ((value * alpha + 127) / 255).to_u8()
+}
+
+priv fn draw_runs(o: PgsObject, colors: [u8], left: u64, top: u64, w: u64, h: u64, mut pixels: Vec<u8>) {
+    let d = o.runs.view_of()
+    let at: u64 = 0
+    let x: u64 = 0
+    let y: u64 = 0
+    while at < d.len() && y < o.h {
+        let color: u64 = d[at].to_u64()
+        let count: u64 = 1
+        at += 1
+        if color == 0 {
+            if at >= d.len() { return }
+            let flags = d[at].to_u64()
+            at += 1
+            count = flags & 63
+            if (flags & 64) != 0 {
+                if at >= d.len() { return }
+                count = (count << 8) | d[at].to_u64()
+                at += 1
+            }
+            if (flags & 128) != 0 {
+                if at >= d.len() { return }
+                color = d[at].to_u64()
+                at += 1
+            }
+            if flags == 0 {
+                x = 0
+                y += 1
+                continue
+            }
+        }
+        if top + y < h && colors[color * 4 + 3] != 0u8 {
+            let to = std.num.min(std.num.min(x + count, o.w) + left, w)
+            let px = left + x
+            while px < to {
+                let p = ((top + y) * w + px) * 4
+                for i in 0..4u64 { pixels[p + i] = colors[color * 4 + i] }
+                px += 1
+            }
+        }
+        x += count
+    }
+}

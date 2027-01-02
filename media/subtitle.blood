@@ -9,6 +9,8 @@ pub struct SubtitleCue {
     pub start_ms: u64
     pub end_ms: u64
     pub text: str
+    /// For subtitles made of pictures, what `decode_pgs` draws. The text is empty then.
+    pub picture: Vec<u8> = []
 }
 
 pub fn parse_timestamp_ms(raw: str) -> Option<u64> {
@@ -154,10 +156,13 @@ pub enum TitleForm {
     OldVtt
     /// The fields of an ASS line without its times, separated by commas.
     Ass
+    /// Pictures, see `pgs_picture`.
+    Pgs
 }
 
 /// How the MKV codec `codec_id` writes its lines.
 pub fn title_form(codec_id: str) -> TitleForm {
+    if codec_id == PGS_CODEC { return .Pgs }
     if codec_id.ends_with("ASS") || codec_id.ends_with("SSA") { return .Ass }
     if codec_id.starts_with("D_WEBVTT") { return .OldVtt }
     if codec_id == "S_TEXT/WEBVTT" { .Vtt } else { .Srt }
@@ -166,6 +171,7 @@ pub fn title_form(codec_id: str) -> TitleForm {
 /// The words of a subtitle line without markup such as `<i>` or `{\an8}`.
 pub fn plain_title(raw: str, form: TitleForm) -> str {
     match form {
+        .Pgs => ""
         .Srt => rich_text(subs.rich_from_srt(subs.Cue { text: raw.clone() }))
         .Vtt => rich_text(subs.rich_from_vtt(subs.Cue { text: raw.clone() }))
         .OldVtt => {
@@ -203,12 +209,18 @@ pub fn next_cue_change(cues: [SubtitleCue], pos_ms: i64) -> Option<i64> {
     next
 }
 
+/// The picture shown at `pos_ms`.
+pub fn active_picture(cues: [SubtitleCue], pos_ms: u64) -> Option<u64> {
+    for i in 0..cues.len() { if pos_ms >= cues[i].start_ms && pos_ms < cues[i].end_ms && !cues[i].picture.is_empty() { return .Some(i) } }
+    .None
+}
+
 /// The lines shown at `pos_ms`, one below the other when several overlap.
 pub fn active_cue_text(cues: [SubtitleCue], pos_ms: u64) -> Option<str> {
     let shown: Vec<str> = []
     for i in 0..cues.len() {
         let c = cues[i]
-        if pos_ms < c.start_ms || pos_ms >= c.end_ms || shown.contains(c.text) { continue }
+        if pos_ms < c.start_ms || pos_ms >= c.end_ms || c.text.is_empty() || shown.contains(c.text) { continue }
         shown.push(c.text.clone())
         if shown.len() == MAX_SHOWN_CUES { break }
     }

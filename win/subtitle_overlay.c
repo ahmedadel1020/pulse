@@ -24,6 +24,50 @@ static int subtitle_pad_y(int px) {
 // The size of the second subtitles, in percent of the first.
 #define SECOND_SIZE 85
 
+// Subtitles made of pictures. They show in place of the first lines.
+static struct {
+    uint64_t key;
+    BYTE *bits; // BGRA, multiplied by its opacity.
+    int canvas_w, canvas_h;
+    int x, y, w, h;
+} picture;
+
+// Where the picture goes in a video of this size, from its top left. The canvas covers the video as far as it fits.
+// Pictures in the lower half stay above the controls and follow the position and size that the user chose for text.
+static RECT picture_place(int w, int h, int floor_y, int margin) {
+    double scale = (double)w / picture.canvas_w;
+    if (scale > (double)h / picture.canvas_h) scale = (double)h / picture.canvas_h;
+    double size = scale * (kw_ctx.sub_size > 0 ? kw_ctx.sub_size : 28) / 28.0;
+    if (size * picture.w > w - margin * 2) size = (double)(w - margin * 2) / picture.w;
+    if (size * picture.h > h) size = (double)h / picture.h;
+    int pw = (int)(picture.w * size + 0.5), ph = (int)(picture.h * size + 0.5);
+    int x = (int)((w - picture.canvas_w * scale) / 2 + (picture.x + picture.w / 2.0) * scale) - pw / 2;
+    int y;
+    if (picture.y + picture.h / 2 >= picture.canvas_h / 2) {
+        int bottom = (int)((h - picture.canvas_h * scale) / 2 + (picture.y + picture.h) * scale);
+        if (bottom > floor_y) bottom = floor_y;
+        y = bottom - ph;
+        y -= MulDiv(y - margin / 2, kw_ctx.sub_position, 100);
+    } else {
+        y = (int)((h - picture.canvas_h * scale) / 2 + picture.y * scale);
+    }
+    if (x > w - margin - pw) x = w - margin - pw;
+    if (x < margin) x = margin;
+    if (y > h - ph) y = h - ph;
+    if (y < 0) y = 0;
+    RECT r = { x, y, x + pw, y + ph };
+    return r;
+}
+
+static void draw_picture(GpGraphics *g, const RECT *to) {
+    GpImage *image = NULL;
+    if (GdipCreateBitmapFromScan0(picture.w, picture.h, picture.w * 4, GP_PARGB32, picture.bits, &image) != 0) return;
+    GdipSetInterpolationMode(g, 7);
+    GdipSetPixelOffsetMode(g, 2);
+    GdipDrawImageRectI(g, image, to->left, to->top, to->right - to->left, to->bottom - to->top);
+    GdipDisposeImage(image);
+}
+
 // Lines and where they go in the strip.
 typedef struct {
     const wchar_t *text;
@@ -185,7 +229,7 @@ static void draw_subtitle(GpGraphics *g, const SubBlock *b, int strip_w, int vid
 
 // Gives the strip new contents and its place at once, so that a line never shows at the place of the one
 // before. Each pixel has its own transparency.
-static void paint_strip(const RECT *place, const SubBlock *blocks, int video_h) {
+static void paint_strip(const RECT *place, const SubBlock *blocks, const RECT *pic, int video_h) {
     int w = place->right - place->left, h = place->bottom - place->top;
     if (!kw_gdiplus_ready()) return;
     BITMAPINFO bmi = {0};
@@ -203,7 +247,8 @@ static void paint_strip(const RECT *place, const SubBlock *blocks, int video_h) 
     // The pixels start out clear.
     if (dc && bmp && GdipCreateBitmapFromScan0(w, h, w * 4, GP_PARGB32, (BYTE *)bits, &image) == 0) {
         if (GdipGetImageGraphicsContext(image, &g) == 0) {
-            for (int i = 0; i < 2; i++) if (blocks[i].text[0]) draw_subtitle(g, &blocks[i], w, video_h);
+            if (pic) draw_picture(g, pic);
+            for (int i = pic ? 1 : 0; i < 2; i++) if (blocks[i].text[0]) draw_subtitle(g, &blocks[i], w, video_h);
             GdipDeleteGraphics(g);
         }
         GdipDisposeImage(image);
@@ -221,7 +266,7 @@ static void paint_strip(const RECT *place, const SubBlock *blocks, int video_h) 
 void kw_update_subtitle_overlay_bounds(int force_repaint) {
     static int mini;
     if (!kw_ctx.video_hwnd || !kw_ctx.sub_hwnd) return;
-    if (!IsWindowVisible(kw_ctx.video_hwnd) || (!kw_ctx.sub_text[0] && !kw_ctx.sub_second[0])) {
+    if (!IsWindowVisible(kw_ctx.video_hwnd) || (!kw_ctx.sub_text[0] && !kw_ctx.sub_second[0] && !picture.bits)) {
         hide_subtitle();
         return;
     }
@@ -256,8 +301,15 @@ void kw_update_subtitle_overlay_bounds(int force_repaint) {
     }
     // Position 0 is just above the controls, 100 the top of the video.
     int highest = tl.y + pad_x / 2, floor_y = br.y - lift;
+    RECT pic = {0};
+    int lines_h = first_h;
+    if (picture.bits) {
+        pic = picture_place(w, h, floor_y - tl.y, pad_x);
+        first_h = pic.bottom - pic.top;
+    }
     int y = floor_y - first_h - MulDiv(floor_y - first_h - highest, kw_ctx.sub_position, 100);
     if (y < tl.y) y = tl.y;
+    if (picture.bits) y = tl.y + pic.top;
     int top = y, bottom = y + first_h, second_y = y;
     if (second_h) {
         int held = floor_y - room - MulDiv(floor_y - room - highest, kw_ctx.sub_position, 100);
@@ -272,13 +324,15 @@ void kw_update_subtitle_overlay_bounds(int force_repaint) {
     SubBlock blocks[2] = { { kw_ctx.sub_text, 100, y - top, first_h }, { kw_ctx.sub_second, SECOND_SIZE, second_y - top, second_h } };
     int strip_h = bottom - top;
     RECT target = { x, top, x + sw, bottom };
+    first_h = lines_h;
     int moved = !kw_ctx.sub_rect_valid ||
         target.left != kw_ctx.last_sub_rect.left ||
         target.top != kw_ctx.last_sub_rect.top ||
         target.right != kw_ctx.last_sub_rect.right ||
         target.bottom != kw_ctx.last_sub_rect.bottom;
     if (moved || force_repaint) {
-        paint_strip(&target, blocks, h);
+        OffsetRect(&pic, tl.x - x, tl.y - top);
+        paint_strip(&target, blocks, picture.bits ? &pic : NULL, h);
         kw_ctx.last_sub_rect = target;
         kw_ctx.sub_rect_valid = 1;
     }
@@ -346,4 +400,26 @@ void kineto_set_subtitle_text(const uint8_t *text_ptr, size_t text_len, const ui
     int changed = keep_line(kw_ctx.sub_text, text_ptr, text_len);
     changed |= keep_line(kw_ctx.sub_second, second_ptr, second_len);
     if (changed) kw_update_subtitle_overlay_bounds(1);
+}
+
+uint64_t kineto_subtitle_picture_key(void) {
+    return picture.key;
+}
+
+void kineto_set_subtitle_picture(uint64_t key, const uint8_t *bgra, size_t len, int32_t canvas_w, int32_t canvas_h, int32_t x, int32_t y, int32_t w, int32_t h) {
+    int had = picture.bits != NULL;
+    free(picture.bits);
+    memset(&picture, 0, sizeof picture);
+    picture.key = key;
+    if (w > 0 && h > 0 && canvas_w > 0 && canvas_h > 0 && len == (size_t)w * (size_t)h * 4) {
+        picture.bits = (BYTE *)malloc(len);
+        if (picture.bits) memcpy(picture.bits, bgra, len);
+        picture.canvas_w = canvas_w;
+        picture.canvas_h = canvas_h;
+        picture.x = x;
+        picture.y = y;
+        picture.w = w;
+        picture.h = h;
+    }
+    if (had || picture.bits) kw_update_subtitle_overlay_bounds(1);
 }

@@ -25,6 +25,8 @@ pub struct SubtitleTrack {
     pub main: bool = false
     /// Holds only signs and foreign speech.
     pub forced: bool = false
+    /// Made of pictures, which cannot show above other subtitles.
+    pub pictures: bool = false
 }
 
 /// The tracks inside one file.
@@ -61,21 +63,36 @@ priv fn list_mkv_subtitles(path: str) -> EmbeddedSubtitles needs { std.sys.Fs } 
     let fd = std.sys.Fs.open(path, .Read) catch { _ => return out }
     defer std.sys.Fs.close_quiet(move fd)
     let f = mkv.File.read_headers(fd) catch { _ => return out }
+    let pictures: Vec<SubtitleTrack> = []
     for i in 0..f.tracks.len() {
         let t = f.tracks[i]
+        if t.closed == "" && t.codec_id == PGS_CODEC {
+            pictures.push(SubtitleTrack {
+                label: track_label(t.language, t.name, out.tracks.len() + pictures.len() + 1)
+                format: "PGS"
+                source: .Mkv(t.number)
+                language: language_name(t.language)
+                main: t.main
+                forced: t.forced
+                pictures: true
+            })
+            continue
+        }
         if !mkv.is_text(t) || t.closed != "" {
             if t.codec_id.starts_with("S_") { out.unsupported += 1 }
             continue
         }
         out.tracks.push(SubtitleTrack {
             label: track_label(t.language, t.name, out.tracks.len() + 1)
-            format: match title_form(t.codec_id) { .Srt => "SRT", .Ass => "ASS", .Vtt | .OldVtt => "VTT" }
+            format: match title_form(t.codec_id) { .Srt => "SRT", .Ass => "ASS", .Vtt | .OldVtt => "VTT", .Pgs => "PGS" }
             source: .Mkv(t.number)
             language: language_name(t.language)
             main: t.main
             forced: t.forced
         })
     }
+    // Text goes first, as it can have the size and colors that the user wants.
+    out.tracks.append_move(pictures)
     out
 }
 

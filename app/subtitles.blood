@@ -74,7 +74,7 @@ priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.
     if idx >= s.subtitle_tracks.len() { return }
     s.subtitles_enabled = true
     if s.subtitle_track == .Some(idx) { return }
-    if s.second.track == .Some(idx) && s.subtitle_track.is_some() {
+    if s.second.track == .Some(idx) && s.subtitle_track.is_some() && !shows_pictures(s) {
         swap_subtitles(mut s)
         return
     }
@@ -95,7 +95,7 @@ priv fn select_subtitle(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.
 
 /// Shows entry `idx` of the subtitle list above the first subtitles, in other files too.
 priv fn select_second(mut s: PlayerState, idx: u64) needs { KinetoWinSys, std.sys.Fs } {
-    if idx >= s.subtitle_tracks.len() || s.subtitle_track == .Some(idx) { return }
+    if idx >= s.subtitle_tracks.len() || s.subtitle_track == .Some(idx) || s.subtitle_tracks[idx].pictures { return }
     s.subtitles_enabled = true
     s.match_from = .None
     s.second = SecondSubtitle { choosing: s.second.choosing }
@@ -140,12 +140,26 @@ priv fn pump_subtitle_scan(mut s: PlayerState) -> bool needs { std.sys.Fs, std.s
     read
 }
 
+/// Draws picture `idx` of the subtitles, unless it shows already.
+priv fn push_picture(s: PlayerState, idx: Option<u64>) needs { KinetoWinSys } {
+    let key: u64 = if idx is .Some(i) { (s.subtitle_cues[i].start_ms + 1) * 64 + (s.subtitle_track ?? 0) % 64 } else { 0 }
+    if KinetoWinSys.subtitle_picture_key() == key { return }
+    let drawn: Option<SubtitlePicture> = if idx is .Some(i) { decode_pgs(s.subtitle_cues[i].picture.view_of()) } else { .None }
+    if drawn is .Some(p) {
+        KinetoWinSys.set_subtitle_picture(key, p.pixels.view_of(), p.canvas_w.to_i32(), p.canvas_h.to_i32(), p.x.to_i32(), p.y.to_i32(), p.w.to_i32(), p.h.to_i32())
+    } else {
+        KinetoWinSys.set_subtitle_picture(key, [], 0, 0, 0, 0, 0, 0)
+    }
+}
+
 /// Sends the current notice or the lines at the current position to the native overlay, or clears it.
 priv fn push_overlay_subtitle(s: PlayerState) needs { KinetoWinSys } {
     let now = KinetoWinSys.now_ms()
     let first = visible_subtitle(s)
     let second = visible_second(s)
-    if !s.notice.is_empty() && now < s.notice_until_ms {
+    let notice = !s.notice.is_empty() && now < s.notice_until_ms
+    push_picture(s, if notice { .None } else { visible_picture(s) })
+    if notice {
         sync_native_subtitle(s.notice, "")
     } else if first.is_some() || second.is_some() {
         sync_native_subtitle(first ?? "", second ?? "")
