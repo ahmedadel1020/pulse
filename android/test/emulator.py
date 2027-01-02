@@ -309,9 +309,10 @@ def pixels():
 
 
 def example_pixels():
-    """Those of the example in the subtitle menu, or nothing when it is not on the screen."""
+    """Those of the example in the subtitle menu, or nothing when it is not on the screen. Reading the screen again could
+    take until the menu closes, so the example must be where the last reading found it."""
     w, raw = pixels()
-    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen())
+    m = re.search(r'content-desc="Example of the subtitles"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', seen)
     if not m:
         return b""
     left, top, right, bottom = map(int, m.groups())
@@ -617,8 +618,10 @@ def first_start():
     tap("Subtitles")
     time.sleep(1)
     looks = {}
-    for font in ("Mono", "Serif", "Normal", "Tajawal", "Amiri", "Cairo"):
-        shell(f"input tap {reach(font)}; sleep 0.5")
+    reach("Mono")
+    at = {font: re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % font, seen) for font in ("Mono", "Serif", "Normal", "Tajawal", "Amiri", "Cairo")}
+    for font, m in at.items():
+        shell(f"input tap {(int(m[1]) + int(m[3])) // 2} {(int(m[2]) + int(m[4])) // 2}; sleep 0.5")
         shot(f"13-font-{font.lower()}")
         looks[font] = example_pixels()
     check(f"each font changes the letters {[f for f in looks if not looks[f]]}", all(looks.values()) and len(set(looks.values())) == len(looks))
@@ -628,7 +631,6 @@ def first_start():
     shot("13-subtitle-colors")
     # The color buttons below it have the same colors, so only the example itself counts.
     example = example_pixels().count(bytes([0xFF, 0xE1, 0x4D]))
-    print("fonts for Arabic:", shell("grep -i -A3 'Arab' /system/etc/fonts.xml", check=False)[:900], flush=True)
     at = reach("Background strength", 0.97)
     shell("input tap " + at)
     time.sleep(0.5)
