@@ -615,6 +615,9 @@ def first_start():
     check(f"two fingers zoom out to the whole picture ({back})", back == 1 and is_black(90, 800))
     time.sleep(4)
     pause()
+    # With this setting, Android draws letters in black or white. It takes a moment until all apps know.
+    shell("settings put secure high_text_contrast_enabled 1")
+    time.sleep(3)
     tap("Subtitles")
     time.sleep(1)
     looks = {}
@@ -637,18 +640,18 @@ def first_start():
     check("a background color shows at once", "Background strength: 60%" in seen)
     check("the background gets stronger", "Background strength: 100%" in screen())
     time.sleep(6)
-    # With this setting, Android draws letters in black or white.
-    shell("settings put secure high_text_contrast_enabled 1")
     tap("Play")
-    yellow = navy = 0
+    lines = []
     for _ in range(4):
         time.sleep(1)
         now = pixels()[1]
-        yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
-        navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
+        yellow, navy = now.count(bytes([0xFF, 0xE1, 0x4D])), now.count(bytes([0x10, 0x23, 0x5C]))
+        # Otherwise there is no subtitle at that moment.
+        if navy > 2000:
+            lines.append((yellow, navy))
     shot("13-yellow")
     shell("settings put secure high_text_contrast_enabled 0")
-    check(f"subtitles are yellow on navy, also with high contrast text ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    check(f"subtitles are yellow on navy, also with high contrast text ({lines} pixels)", lines and all(yellow > 200 for yellow, navy in lines))
     check(f"the menu shows an example in those colors ({example} pixels)", example > 200)
     # Leaving while it plays: the small window by default.
     shell("input keyevent KEYCODE_HOME")

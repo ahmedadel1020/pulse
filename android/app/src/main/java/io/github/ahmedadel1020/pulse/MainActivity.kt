@@ -265,6 +265,8 @@ class MainActivity : Activity() {
     private var secondShown: Subtitles? = null
     private var secondDrawn = ""
     private lateinit var secondView: SubtitleView
+    /** Draws both subtitles. */
+    private lateinit var letters: Letters
     /** Shows in the menu how subtitles look. */
     private var sample: SubtitleView? = null
     /** The panel lists what to choose them from, and its delay buttons are for them. */
@@ -1142,9 +1144,14 @@ class MainActivity : Activity() {
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         secondView = SubtitleView(this).apply { visibility = View.INVISIBLE }
         // In the same frame, which has the shape of the picture.
-        video.subtitleView?.let { first -> (first.parent as ViewGroup).apply { addView(secondView, indexOfChild(first) + 1, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
-        video.subtitleView?.let(::keepColors)
-        keepColors(secondView)
+        video.subtitleView?.let { first ->
+            val frame = first.parent as ViewGroup
+            val at = frame.indexOfChild(first)
+            frame.removeView(first)
+            letters = Letters.around(first)
+            letters.addView(secondView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            frame.addView(letters, at, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             /** The tap has already jumped, so it does not show or hide the controls. */
             private var jumped = false
@@ -2696,13 +2703,12 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) },
         )
         // The menu can cover the subtitles, and often there is no line to see.
-        sample = SubtitleView(this).apply {
+        val example = SubtitleView(this).apply { setCues(listOf(Cue.Builder().setText("Example · \u0645\u062B\u0627\u0644").build())) }
+        sample = example
+        panelBody.addView(Letters.around(example).apply {
             setBackgroundColor(0xFF55555C.toInt())
             contentDescription = "Example of the subtitles"
-            keepColors(this)
-            setCues(listOf(Cue.Builder().setText("Example · \u0645\u062B\u0627\u0644").build()))
-        }
-        panelBody.addView(sample, line(SAMPLE_HEIGHT, 12))
+        }, line(SAMPLE_HEIGHT, 12))
         styleSubtitles()
         heading("Font")
         fun fonts(from: Int, to: Int) = oneOf(SUBTITLE_FONTS.subList(from, to).map { it.first }, store.subtitleFont - from) { store.subtitleFont = from + it; fillPanel() }
@@ -2819,8 +2825,7 @@ class MainActivity : Activity() {
             movedY = limitMove(movedY, now, height, video.height)
             // At the bottom of what shows of the picture, and not in its middle.
             val down = (minOf(height * now, video.height.toFloat()) - height) / 2
-            video.subtitleView?.translationY = down
-            secondView.translationY = down
+            letters.translationY = down
         }
         video.videoSurfaceView?.apply {
             scaleX = now
@@ -2897,12 +2902,6 @@ class MainActivity : Activity() {
         if (!done) contentResolver.delete(uri, null, null)
         return done
     }
-
-    /**
-     * Some phones have a setting for text that is easier to read, and then draw all letters in black or white. Android does
-     * that only where the graphics chip draws them.
-     */
-    private fun keepColors(view: SubtitleView) = view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
 
     /** The one that was read last, because a slider asks for it at every step. */
     private var readFont: Pair<String, Typeface>? = null
