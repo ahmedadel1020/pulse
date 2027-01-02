@@ -278,7 +278,8 @@ def pinch(start, end, y=1200):
         for slot in (0, 1):
             steps += [(3, 47, slot), (3, 57, 4294967295)]
         steps += [(1, 330, 0), (0, 0, 0)]
-        shell("; ".join(f"sendevent {path} {a} {b} {c}" for a, b, c in steps))
+        # Only root may write there, which the emulator allows.
+        shell("su 0 sh -c '" + "; ".join(f"sendevent {path} {a} {b} {c}" for a, b, c in steps) + "'", check=False)
         time.sleep(1)
         if logged("PulseZoom"):
             touch = [(path, across, down)]
@@ -821,12 +822,12 @@ def streams():
 
 
 def to_the_end(back=True):
-    """Goes to the end of the open video while paused, and then a few seconds back."""
+    """Goes to the end of the open video while paused, and then back, past the last 10 seconds, which count as watched."""
     pause()
     for _ in range(4):
         shell("input swipe 100 900 1000 900 500")
     if back:
-        shell("input swipe 800 900 500 900 800")
+        shell("input swipe 850 900 490 900 800")
     time.sleep(1)
     return seconds()
 
