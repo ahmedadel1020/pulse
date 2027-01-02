@@ -1,0 +1,181 @@
+/// Moves subtitles to where they belong by listening to the film, a little on each pass of the event loop.
+namespace kineto
+
+/// Work on one pass when Pulse decodes the sound itself.
+const SPEECH_WORK_MS: u64 = 6
+/// Results of a search to compare with the speech.
+const SPEECH_TRIES: u64 = 3
+
+/// Starts to listen, or looks again at what was heard before. `asked` is for the button.
+priv fn start_hearing(mut s: PlayerState, asked: bool) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if !can_hear_speech(s) {
+        if asked { show_notice(mut s, "This video is too short to compare with its speech") }
+        return
+    }
+    if s.speech.active {
+        s.speech.asked = s.speech.asked || asked
+        return
+    }
+    let path = s.subtitles_for.clone()
+    if s.speech.path != path {
+        s.speech = SpeechHearing { path: path.clone(), goal: SPEECH_PIECES }
+        KinetoWinSys.speech_reset(s.duration_ms)
+        let own = open_smear_session(path, s.audio_playing)
+        if own.active && own.audio_number == s.audio_playing {
+            own.ac3_dec = ac3.Decoder.new(ac3.Wish { channels: 6 })
+            s.speech.own = own
+        }
+    }
+    s.speech.active = true
+    s.speech.asked = asked
+    s.speech.for_second = times_second(s)
+    s.speech.tried = []
+}
+
+priv fn stop_hearing(mut s: PlayerState) needs { KinetoWinSys } {
+    if s.speech.active { KinetoWinSys.speech_reset(0) }
+    s.speech = SpeechHearing {}
+}
+
+/// Goes on listening, and acts on the answer. Returns whether anything on screen changed.
+priv fn watch_speech(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if !s.speech.active { return false }
+    if s.speech.path != s.subtitles_for || !s.track_open {
+        stop_hearing(mut s)
+        return true
+    }
+    // Another result is on its way.
+    if s.online.step == .File { return false }
+    if s.speech.heard < s.speech.goal { return hear_piece(mut s) }
+    if s.subtitle_scan.active || s.second.scan.active { return false }
+    judge_speech(mut s)
+    true
+}
+
+priv fn hear_piece(mut s: PlayerState) -> bool needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let .Some(until) = s.speech.until_ms else {
+        let (from, to) = speech_piece(s.duration_ms, s.speech.heard)
+        s.speech.until_ms = .Some(to)
+        if s.speech.own.active { seek_smear_stream(mut s.speech.own, from, s.duration_ms) } else { KinetoWinSys.speech_listen(s.audio_playing.to_i32(), from, to) }
+        return false
+    }
+    if s.speech.own.active {
+        if hear_own(mut s.speech.own, until) { return false }
+    } else {
+        let state = KinetoWinSys.speech_state()
+        if state == 0 { return false }
+        if state < 0 {
+            let asked = s.speech.asked
+            stop_hearing(mut s)
+            if asked { show_notice(mut s, "The sound of this video cannot be compared") }
+            return true
+        }
+    }
+    s.speech.until_ms = .None
+    s.speech.heard += 1
+    true
+}
+
+/// Decodes for a moment. Returns false when the piece that ends at `until` is done.
+priv fn hear_own(mut own: SmearSession, until: u64) -> bool needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    while timer.elapsed_ms() < SPEECH_WORK_MS {
+        if own.next_packet >= own.packets.len() {
+            own.packets.clear()
+            own.next_packet = 0
+            if own.cursor >= own.file_size || !read_smear_slice(mut own) { return false }
+            continue
+        }
+        let time = own.packets[own.next_packet].time_ms
+        if time >= until { return false }
+        let packet = own.packets[own.next_packet].data.view_of()
+        let decoded = if own.dts { decode_dts_packet(packet, own.fresh, true) } else { decode_ac3_packet_with(mut own.ac3_dec, packet) }
+        own.fresh = false
+        own.next_packet += 1
+        if move decoded is .Some(pcm) { KinetoWinSys.speech_add(pcm.pcm_s16_le.view_of(), pcm.sample_rate, pcm.channels, time) }
+    }
+    true
+}
+
+priv fn speech_heard(s: PlayerState) -> Vec<f32> needs { KinetoWinSys } {
+    let count = s.duration_ms * LEVELS_A_SECOND / 1000
+    let out: Vec<f32> = Vec.filled(count, UNHEARD - 1.0)
+    let _ = KinetoWinSys.speech_levels(mut out.items.slice_mut(0, count))
+    out
+}
+
+/// The result of the search that shows, when it is one.
+priv fn shown_online(s: PlayerState, second: bool) -> Option<u64> {
+    let .Some(track) = (if second { s.second.track } else { s.subtitle_track }) else { return .None }
+    let .Online(idx) = s.subtitle_tracks[track].source else { return .None }
+    .Some(idx)
+}
+
+priv fn judge_speech(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let second = s.speech.for_second && s.second.track.is_some()
+    let levels = speech_heard(s)
+    let fit = fit_speech(levels.view_of(), if second { s.second.cues.view_of() } else { s.subtitle_cues.view_of() })
+    if fit.score >= SURE_SPEECH {
+        s.speech.active = false
+        move_by_speech(mut s, fit, second)
+        return
+    }
+    if s.speech.goal < SPEECH_MORE_PIECES {
+        s.speech.goal = SPEECH_MORE_PIECES
+        return
+    }
+    if !second && s.online.chosen_by_itself { if shown_online(s, false) is .Some(shown) { if try_next_result(mut s, levels.view_of(), shown) { return } } }
+    s.speech.active = false
+    if s.speech.asked { show_notice(mut s, "The speech does not say where these subtitles belong") }
+}
+
+/// The subtitles that were chosen do not fit the speech: looks for others that do. Returns false when there are none.
+priv fn try_next_result(mut s: PlayerState, levels: [f32], shown: u64) -> bool needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    if !s.speech.tried.contains(shown) { s.speech.tried.push(shown) }
+    let language = s.online.found[shown].language.clone()
+    while s.speech.tried.len() <= SPEECH_TRIES {
+        let .Some(next) = next_to_hear(s.online.found.view_of(), s.speech.tried.view_of(), language) else { return false }
+        if s.online.found[next].text.is_empty() {
+            if s.online.step != .Idle { return false }
+            s.online.for_speech = true
+            download_online(mut s, next)
+            return true
+        }
+        s.speech.tried.push(next)
+        let fit = fit_speech(levels, online_cues(s.online.found[next]).view_of())
+        if fit.score < SURE_SPEECH { continue }
+        show_downloaded(mut s, next, false)
+        s.speech.active = false
+        move_by_speech(mut s, fit, false)
+        return true
+    }
+    false
+}
+
+/// Puts the subtitles where the speech is, and remembers that for the next time.
+priv fn move_by_speech(mut s: PlayerState, fit: SpeechFit, second: bool) needs { KinetoWinSys, std.sys.Fs, std.sys.Clock } {
+    let asked = s.speech.asked
+    if !worth_moving(fit, asked) {
+        if asked {
+            if second { s.second.delay_ms = 0 } else { s.subtitle_delay_ms = 0 }
+            show_notice(mut s, "The subtitles are on time")
+        }
+        return
+    }
+    let change = LineFit { shift_ms: fit.shift_ms, rate: fit.rate }
+    if second { move_cues(mut s.second.cues, change) } else { move_cues(mut s.subtitle_cues, change) }
+    if second { s.second.delay_ms = 0 } else { s.subtitle_delay_ms = 0 }
+    s.match_from = .None
+    if shown_online(s, second) is .Some(idx) {
+        s.online.found[idx].fit = joined_fit(s.online.found[idx].fit, fit)
+        keep_shown(s, idx, !second)
+    }
+    show_notice(mut s, if fit.rate == 1000000 { "Subtitles moved by ${format_delay(fit.shift_ms)} to match the speech" } else { "Subtitles now match the speech" })
+}
+
+priv fn move_cues(mut cues: Vec<SubtitleCue>, change: LineFit) {
+    for i in 0..cues.len() {
+        cues[i].start_ms = fitted_time(change, cues[i].start_ms)
+        cues[i].end_ms = fitted_time(change, cues[i].end_ms)
+    }
+}

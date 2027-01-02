@@ -144,6 +144,9 @@ class CueTimeline<T> {
     /** When each line starts, and what it is. */
     @Synchronized fun all(): List<Pair<Long, List<T>>> = lines.map { it.from to it.content }
 
+    /** When each line starts and ends. */
+    @Synchronized fun spans(): List<Pair<Long, Long>> = lines.map { it.from to it.to }
+
     /** [to] is null for a line that stays. With [alone], the line before it goes when this one comes. */
     @Synchronized fun add(content: List<T>, from: Long, to: Long?, alone: Boolean) {
         var place = lines.size

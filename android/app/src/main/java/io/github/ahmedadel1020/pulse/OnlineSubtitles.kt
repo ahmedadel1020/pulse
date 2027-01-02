@@ -2,11 +2,13 @@ package io.github.ahmedadel1020.pulse
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.media3.common.text.Cue
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import kotlin.concurrent.thread
 import org.json.JSONException
 import org.json.JSONObject
@@ -48,6 +50,14 @@ class OnlineSubtitle(val language: String, val label: String, val url: String, v
         bytes = got.bytes
         lines = if (fits) got.lines.moved { fit.time(it / 1000) * 1000 } else got.lines
     }
+
+    /** Moves the lines to where the speech of the film is. */
+    fun move(by: SpeechFit) {
+        fit = fit.then(by)
+        lines = lines?.moved { maxOf(0, it / 1000 * by.rate / 1_000_000 + by.shift) * 1000 }
+    }
+
+    fun spans() = lines?.spans().orEmpty().map { (from, to) -> from / 1000 to if (to == Long.MAX_VALUE) from / 1000 + 3000 else to / 1000 }
 }
 
 class Download(val bytes: ByteArray, val lines: CueTimeline<Cue>)
@@ -163,7 +173,7 @@ fun shortRelease(label: String, title: String): String {
 private const val EACH_LANGUAGE = 6
 
 /** Finds and downloads subtitles for one file. Everything here is called on the main thread, and answers there. */
-class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, private val changed: () -> Unit, private val tell: (String) -> Unit, private val film: () -> () -> List<Long>, private val again: (any: Boolean, choseItself: Boolean) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
+class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, private val changed: () -> Unit, private val tell: (String) -> Unit, private val film: () -> () -> List<Long>, private val sound: () -> FilmSound?, private val again: (any: Boolean, choseItself: Boolean) -> Unit, private val show: (OnlineSubtitle, Boolean) -> Unit) {
     /** The file that was looked at, whether or not it was searched for. */
     var file = ""
     var guess = TitleGuess()
@@ -190,10 +200,20 @@ class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, 
     private var before = 0
     private var byItself = false
     private var turn = 0
+    /** Changes when listening to the film has to stop. */
+    @Volatile private var ear = 0
+    /** How much of that is done, in percent, or null when nobody listens. */
+    var heard: Int? = null
+        private set
+    /** What was heard of the open film before, and how many pieces of it. */
+    private var levels: Pair<FloatArray, Int>? = null
     private val main = Handler(Looper.getMainLooper())
 
     fun forget() {
         turn++
+        ear++
+        heard = null
+        levels = null
         file = ""
         guess = TitleGuess()
         matches = emptyList()
@@ -299,6 +319,8 @@ class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, 
                 choseItself = true
                 present(best, false)
                 if (times.size >= MIN_FILM_LINES && !best.fits) tell("$language subtitles found, but they may not be on time")
+                // Nothing in the film says whether they are on time, so its speech has to.
+                if (times.size < MIN_FILM_LINES) listen(best, asked = false)
             }
         }
     }
@@ -320,7 +342,11 @@ class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, 
 
     /** With [second], it shows above the first subtitles. */
     fun pick(subtitle: OnlineSubtitle, second: Boolean) {
-        if (!second) choseItself = false
+        if (!second) {
+            choseItself = false
+            ear++
+            heard = null
+        }
         if (subtitle.lines != null) return present(subtitle, second)
         val film = film()
         later("Downloading…", { download(subtitle.url)?.let { got -> got to fitLines(film(), got.lines.starts()) } }) { got ->
@@ -329,6 +355,65 @@ class OnlineSearch(private val store: Store, private val saved: SavedSubtitles, 
             subtitle.take(got.first, got.second)
             present(subtitle, second)
         }
+    }
+
+    /** Listens to the film, and moves [subtitle] to where the speech is. When it does not belong to the film, looks for one that does. */
+    fun listen(subtitle: OnlineSubtitle, asked: Boolean) {
+        if (heard != null) return
+        val film = sound() ?: return if (asked) tell("This video is too short to compare with its speech") else Unit
+        val before = levels
+        before?.first?.copyInto(film.levels)
+        val others = if (choseItself) found.filter { it !== subtitle && it.language == subtitle.language && !it.failed }.take(3) else emptyList()
+        val mine = ++ear
+        heard = 0
+        changed()
+        thread(isDaemon = true) {
+            var pieces = before?.second ?: 0
+            var can = true
+            var right: OnlineSubtitle? = null
+            var fit = SpeechFit()
+            for (goal in listOf(SPEECH_PIECES, SPEECH_MORE_PIECES)) {
+                while (can && pieces < goal && mine == ear) {
+                    can = film.hear(pieces) { mine != ear }
+                    pieces++
+                    val percent = pieces * 100 / goal
+                    main.post { if (mine == ear) { heard = percent; changed() } }
+                }
+                if (!can || mine != ear) break
+                fit = fitSpeech(film.levels, subtitle.spans())
+                if (BuildConfig.DEBUG) Log.d("PulseSpeech", "$pieces pieces: $fit")
+                if (fit.score >= SURE_SPEECH) { right = subtitle; break }
+            }
+            film.close()
+            val got = HashMap<OnlineSubtitle, Download>()
+            if (right == null && can) for (other in others) {
+                if (mine != ear) break
+                if (other.lines == null) got[other] = download(other.url) ?: continue
+                fit = fitSpeech(film.levels, got[other]?.let { OnlineSubtitle("", "", "", 0).apply { take(it, LineFit()) } }?.spans() ?: other.spans())
+                if (fit.score >= SURE_SPEECH) { right = other; break }
+            }
+            val done = pieces
+            main.post {
+                if (mine != ear) return@post
+                heard = null
+                if (can) levels = film.levels to done
+                for ((one, file) in got) one.take(file, LineFit())
+                val it = right
+                when {
+                    it != null -> moveTo(it, fit, it !== subtitle, asked)
+                    asked -> tell(if (can) "The speech does not say where these subtitles belong" else "This phone cannot compare the sound of this video")
+                }
+                changed()
+            }
+        }
+    }
+
+    private fun moveTo(subtitle: OnlineSubtitle, fit: SpeechFit, other: Boolean, asked: Boolean) {
+        val worth = fit.worthMoving(asked)
+        if (worth) subtitle.move(fit)
+        if (worth || other || asked) present(subtitle, false)
+        if (worth) tell(if (fit.rate == 1_000_000L) "Subtitles moved by ${String.format(Locale.ROOT, "%+.1f", fit.shift / 1000f)} s to match the speech" else "Subtitles now match the speech")
+        else if (asked) tell("The subtitles are on time")
     }
 
     private fun end(why: String) {

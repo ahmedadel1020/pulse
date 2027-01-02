@@ -59,6 +59,11 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         if timed_cues(s).len() > 0 && (times_second(s) || !shows_pictures(s)) {
             chip_button(mut v, "sub_match", "Match a line I hear…", false, s.accent, inner, Msg.MatchTiming(true))
         }
+        if s.speech.active {
+            hint(mut v, "sub_speech_now", "Listening to the film… ${heard_percent(s)}%")
+        } else if timed_cues(s).len() > 0 && can_hear_speech(s) {
+            chip_button(mut v, "sub_speech", "Match the speech", false, s.accent, inner, Msg.MatchSpeech)
+        }
     }
 
     second_card(mut v, s, inner)

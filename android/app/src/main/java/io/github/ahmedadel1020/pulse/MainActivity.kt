@@ -224,7 +224,7 @@ class MainActivity : Activity() {
     /** The copied link that was tried last, so that one that fails is not tried again and again. */
     private var triedAddon = ""
     private val online: OnlineSearch by lazy {
-        OnlineSearch(store, SavedSubtitles(File(filesDir, "subtitles")), { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::filmTimes, ::searchAgain, ::showOnline)
+        OnlineSearch(store, SavedSubtitles(File(filesDir, "subtitles")), { if (shownPanel == Panel.SUBTITLES) fillPanel() else if (shownPanel == Panel.SETTINGS) { fillPanel(); closeLater() } }, ::tell, ::filmTimes, ::filmSound, ::searchAgain, ::showOnline)
     }
     /** Subtitles from the internet that show instead of those in the file. */
     private var onlineShown: OnlineSubtitle? = null
@@ -955,6 +955,14 @@ class MainActivity : Activity() {
         return { opened(uri, ::filmLineTimes).orEmpty() }
     }
 
+    /** The sound of the open film, or null when it is too short to say anything about subtitles. */
+    private fun filmSound(): FilmSound? {
+        val uri = player.currentMediaItem?.let(::uri) ?: return null
+        val track = audioTracks().indexOfFirst { (group, index) -> group.isTrackSelected(index) }
+        if (track < 0 || player.duration < 600_000 || uri.scheme.orEmpty().startsWith("http")) return null
+        return FilmSound(applicationContext, uri, track, player.duration)
+    }
+
     private fun searchAgain(any: Boolean, choseItself: Boolean) {
         if (any && (onlineShown == null || !choseItself)) return
         online.file = ""
@@ -977,6 +985,8 @@ class MainActivity : Activity() {
 
     private fun showOnline(subtitle: OnlineSubtitle, second: Boolean) {
         val what = Subtitles(null, 0, subtitle)
+        // It shows already, and was moved to where it belongs.
+        if (!second && subtitle === onlineShown) renderers.delaySubtitles(player, 0)
         if (second) { if (!what.same(firstShown())) chooseSecond(what) } else chooseFirst(what)
         if (shownPanel == Panel.SUBTITLES) fillPanel()
         tell(if (subtitle.url.isEmpty()) "${subtitle.language} subtitles" else "${subtitle.language} subtitles found online")
@@ -2497,6 +2507,13 @@ class MainActivity : Activity() {
         }
         fun by(change: Long): () -> Unit = { delay(timedDelay() + change); caption.text = label() }
         chips("−0.5" to by(-500), "−0.1" to by(-100), "0" to { delay(0); caption.text = label() }, "+0.1" to by(100), "+0.5" to by(500))
+        val shown = onlineShown
+        val heard = online.heard
+        if (heard != null) panelBody.addView(text("Listening to the film… $heard%", 13f, MUTED), line(24, 8))
+        else if (shown != null && !timesSecond() && player.duration >= 600_000) panelBody.addView(chip("Match the speech", false) {
+            online.listen(shown, asked = true)
+            closeLater()
+        }, line(40, 8))
         if (heardLines().isNotEmpty()) panelBody.addView(chip("Match a line I hear", false) {
             matchFrom = startBefore(heardLines(), player.currentPosition - timedDelay() + 1, MATCH_BEFORE + 1)
             fillPanel()

@@ -146,6 +146,9 @@ class Releases(http.server.BaseHTTPRequestHandler):
                 '{"id":"tt9","name":"Test Film","releaseInfo":"1999","poster":"%stitles/poster"}]}' % (here, here),
             "/releases/subs/subtitles/series/tt1:1:3.json": '{"subtitles":[{"id":"1","lang":"fre","url":"%ssubs/broken","subtitleFileName":"Silo.S01E03.WEB.1080p.srt"},'
                 '{"id":"2","lang":"fre","url":"%ssubs/fr","subtitleFileName":"Silo.S01E03.BluRay.srt"}]}' % (here, here),
+            "/releases/titles/catalog/movie/top/search=Voice%20Film.json": '{"metas":[{"id":"tt20","name":"Voice Film","releaseInfo":"2020"}]}',
+            "/releases/subs/subtitles/movie/tt20.json": '{"subtitles":[{"id":"9","lang":"spa","url":"%ssubs/voice","subtitleFileName":"Voice.Film.2020.1080p.WEB.srt"}]}' % here,
+            "/releases/subs/voice": open(f"{files}/voice.srt").read(),
             "/releases/subs/broken": "<html>",
             "/releases/subs/fr": lines("Ligne en ligne"),
             "/releases/addon/manifest.json": '{"name":"Test add-on","resources":["subtitles"]}',
@@ -933,6 +936,28 @@ def online_subtitles():
     time.sleep(6)
     check(f"found subtitles are kept, and nobody is asked again ({lines_shown()[-2:]}, {subtitle_service})", any("Del complemento" in l for l in lines_shown()) and not subtitle_service)
     pause()
+
+    # The lines of this film come 4 seconds after somebody "speaks", and the film has none of its own to compare with.
+    adb("push", f"{files}/voice.mkv", "/sdcard/Movies/Voice.Film.2020.1080p.WEB.mkv")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    time.sleep(2)
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+    shell("logcat -c")
+    shell(open_video("Voice.Film.2020.1080p.WEB.mkv"))
+    moved = lambda: [l for l in logged("PulseNotice") if "to match the speech" in l]
+    for _ in range(30):
+        if moved():
+            break
+        time.sleep(2)
+    shot("23-speech")
+    # Cutting up sound may shift it by a tenth of a second.
+    check(f"subtitles move to where the speech is ({logged('PulseNotice')}, {shell('logcat -d -s PulseSpeech')[-300:]})", moved() and re.search(r"by -(3\.9|4\.0|4\.1) s", moved()[-1]))
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("logcat -c; input tap " + reach("Match the speech"))
+    time.sleep(6)
+    check(f"and then they are on time ({logged('PulseNotice')})", "The subtitles are on time" in logged("PulseNotice"))
 
 
 def the_end():

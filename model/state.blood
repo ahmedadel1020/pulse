@@ -93,6 +93,7 @@ pub struct PlayerState {
     pub subtitle_delay_ms: i64 = 0
     /// Other subtitles above those, and the language to choose them by in other files, or nothing.
     pub second: SecondSubtitle = SecondSubtitle {}
+    pub speech: SpeechHearing = SpeechHearing {}
     pub second_language: str = ""
     /// The list of lines to press the heard one in starts with the first line from this time.
     pub match_from: Option<u64> = .None

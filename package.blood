@@ -30,7 +30,7 @@ Package {
                 "win/media_session.c", "win/patched_file.c", "win/web_link.c", "win/web_fetch.c", "win/connect.c"
                 "win/anime4k.c", "win/lead_filter.c", "win/graphics_decoder.c"
                 "win/equalizer.c"
-                "win/wasapi.c", "win/dts.c"
+                "win/wasapi.c", "win/dts.c", "win/speech.c"
                 "win/input.c"
                 "win/files.c"
                 "win/updater.c"

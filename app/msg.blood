@@ -53,6 +53,8 @@ pub enum Msg {
     /// Show subtitles this many milliseconds later, or earlier when negative.
     ShiftSubtitles(i64)
     ResetSubtitleDelay
+    /// Listen to the film, and move the subtitles to where they belong.
+    MatchSpeech
     /// An entry of `SUBTITLE_FONTS`.
     SetSubtitleFont(u64)
     SetSubtitleSize(f32)

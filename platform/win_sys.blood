@@ -54,8 +54,8 @@ pub extern service KinetoWinSys {
     fn mf_shutdown() = "kineto_mf_shutdown"
     fn pick_file(mode: i32, mut out_buf: [u8]) -> i32 = "kineto_pick_file"
     /// Decodes one DTS packet to 16-bit stereo and returns its number of bytes, or -1. `fresh` is for a packet that
-    /// does not follow the last one.
-    fn dts_decode(packet: [u8], fresh: i32, mut out: [u8], mut rate: u32) -> i32 = "kineto_dts_decode"
+    /// does not follow the last one. `which` is 0 for the sound that plays, and 1 for listening elsewhere.
+    fn dts_decode(packet: [u8], fresh: i32, which: i32, mut out: [u8], mut rate: u32) -> i32 = "kineto_dts_decode"
     fn wasapi_open(sample_rate: u32, channels: u32, bits_per_sample: u32) -> i32 = "kineto_wasapi_open"
     /// Frames that fit without making `wasapi_write` wait, or -1 when no stream is usable.
     fn wasapi_free_frames() -> i32 = "kineto_wasapi_free_frames"
@@ -140,6 +140,16 @@ pub extern service KinetoWinSys {
     fn copied_text(mut out_buf: [u8]) -> i32 = "kineto_copied_text"
     /// Shows the window above those of other programs.
     fn come_forward() = "kineto_come_forward"
+    /// Forgets what was heard, and gets ready for a film of this length. 0 stops listening.
+    fn speech_reset(duration_ms: u64) = "kineto_speech_reset"
+    /// Listens to a piece of the open file's audio track `number`, counted from 1, in the background.
+    fn speech_listen(number: i32, from_ms: u64, to_ms: u64) = "kineto_speech_listen"
+    /// 0 while it listens, 1 when it is done, and -1 when Windows cannot decode the sound.
+    fn speech_state() -> i32 = "kineto_speech_state"
+    /// Measures 16-bit sound that was decoded here.
+    fn speech_add(pcm: [u8], rate: u32, channels: u32, at_ms: u64) = "kineto_speech_add"
+    /// How loud voices are in each tenth of a second, below -99 where nothing was heard. Returns how many there are.
+    fn speech_levels(mut out: [f32]) -> i32 = "kineto_speech_levels"
     fn show_software_video(show: i32) = "kineto_show_software_video"
     fn blit_bgra(bgra: [u8], width: u32, height: u32) -> i32 = "kineto_blit_bgra"
 }
