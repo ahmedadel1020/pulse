@@ -1,11 +1,13 @@
 """Tries the app on a running emulator: plays videos and links, uses every panel, and updates itself.
 
-Usage: emulator.py OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
+Usage: emulator.py [--part=N] OLD.apk NEW.apk FILES SHOTS [SIGNED.apk]. OLD must look for releases at http://10.0.2.2:8123/releases.
 FILES is the folder with the test videos, stream.m3u8 with its parts, and loaded.srt.
 SIGNED is the app to publish. It is only played, as it looks for updates on GitHub.
+Each part from 1 to 3 runs on an emulator of its own, see PARTS at the end. Without one, all of them run in turn.
 """
 import hashlib, http.server, os, re, struct, subprocess, sys, threading, time, zlib
 
+part = int(sys.argv.pop(1)[7:]) if sys.argv[1].startswith("--part=") else 0
 old, new, files, shots = sys.argv[1:5]
 signed = sys.argv[5:]
 PKG = "io.github.ahmedadel1020.pulse"
@@ -73,14 +75,14 @@ def quick(at, count):
     return "; sleep 0.07; ".join([f"input tap {at}"] * count)
 
 
-def pause():
-    """The controls hide by themselves while playing, so a tap may hide or show them. They stay up while paused."""
+def pause(by_button=False):
+    """While a video plays, reading the screen takes ten seconds, so the button is slow and used only once."""
     for attempt in range(5):
-        if attempt:
-            # Those taps hid the controls. Waiting for them again could take longer than the rest of the video.
-            shell("cmd media_session dispatch pause")
-        else:
+        if by_button and attempt == 0:
+            # The controls hide by themselves, so these taps may also hide or show them.
             shell("input tap 300 900; sleep 0.7; input tap " + play)
+        else:
+            shell("cmd media_session dispatch pause")
         time.sleep(1)
         xml = screen()
         if 'content-desc="Play"' in xml:
@@ -189,28 +191,6 @@ class Releases(http.server.BaseHTTPRequestHandler):
 
 threading.Thread(target=http.server.ThreadingHTTPServer(("", 8123), Releases).serve_forever, daemon=True).start()
 
-adb("install", "-r", old)
-shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
-# Android explains full screen once, over the app.
-shell("settings put secure immersive_mode_confirmations confirmed")
-shell(f"am start -W -n {PKG}/.MainActivity")
-time.sleep(3)
-shot("1-home")
-xml = screen()
-expect("the first start asks for the videos", "ALLOW ALL" in xml)
-shell("input tap " + find("ALLOW ALL", xml))
-time.sleep(3)
-shot("1-allowed")
-expect("the empty screen offers to open a file", "No videos on this phone yet" in screen())
-
-adb("push", f"{files}/default.mkv", "/sdcard/Movies/pulse-test.mkv")
-for name in ("plain.mkv", "plain.mp4"):
-    adb("push", f"{files}/{name}", "/sdcard/Movies/")
-adb("push", f"{files}/loaded.srt", "/sdcard/Download/")
-shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
-rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
-
-
 def open_video(name):
     number = re.search(r"_id=(\d+), _display_name=" + re.escape(name), rows)
     expect(f"{name} is on the phone", number)
@@ -229,97 +209,12 @@ def continue_last():
     time.sleep(1)
 
 
-time.sleep(3)
-shot("1-videos")
-xml = screen()
-print(rows, shell("logcat -d -s PulseVideos"))
-expect("the main screen lists the videos", all(f'text="{n}"' in xml for n in ("pulse-test.mkv", "plain.mkv", "plain.mp4")) and 'text="00:50"' in xml)
-
-OPEN = open_video("pulse-test.mkv")
-print(shell(OPEN))
-time.sleep(8)
-shot("2-playing")
-# The controls stay up while it is paused.
-shell("cmd media_session dispatch pause")
-time.sleep(1)
-play = find("Play")
-xml = pause()
-shot("2-paused")
-clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
-expect(f"the video plays ({clock and clock.group(0)})", clock and int(clock.group(2)) >= 2)
-tap("Subtitles")
-time.sleep(1)
-shot("3-subtitles")
-xml = screen()
-expect("both embedded subtitles are listed", "English" in xml and "Arabic" in xml)
-# Reading the screen is slow, and the panel closes after five seconds.
-shell("input tap " + find("+0.5", xml))
-time.sleep(1)
-expect("the delay changes", "Delay: +0.5 s" in screen())
-time.sleep(8)
-expect("the panel closes by itself", "Delay:" not in screen())
-expect("a download with the wrong checksum is refused", version() == "0.0.1")
-
-sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
-tap("Settings")
-time.sleep(1)
-shell("input tap " + reach("Check for updates"))
-time.sleep(5)
-shot("4-settings")
-expect("nothing is installed while Pulse is open", version() == "0.0.1")
-shell("input keyevent KEYCODE_HOME")
-for _ in range(30):
-    if version() == NEW_VERSION:
-        break
-    time.sleep(2)
-expect("the update installs by itself after leaving Pulse", version() == NEW_VERSION)
-shell(f"am start -W -n {PKG}/.MainActivity")
-time.sleep(3)
-shot("5-updated")
-expect("the new version starts", PKG in shell("dumpsys activity activities | grep -i resumed"))
-
-# The file picker gives lasting access, so the file is there again at the next start, where it was left.
-tap("Open file")
-time.sleep(4)
-shot("6-picker")
-tap("pulse-test.mkv")
-time.sleep(4)
-clock = re.search(r'text="00:(\d+) / 00:50"', pause())
-expect(f"it continues where it was left ({clock and clock.group(0)})", clock and int(clock.group(1)) >= 10)
-shell("input keyevent KEYCODE_HOME")
-time.sleep(2)
-shell(f"am force-stop {PKG}")
-shell(f"am start -W -n {PKG}/.MainActivity")
-time.sleep(3)
-shot("7-reopened")
-again = re.search(r'text="00:(\d+) / 00:50"', screen())
-expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
-continue_last()
-pause()
-
 # Swiping and tapping on the video, which is paused now.
 def seconds():
     found = re.search(r'text="00:(\d+) / 00:50"', screen())
     if not found:
         expect("the clock is on the screen", False)
     return int(found.group(1))
-
-
-was = seconds()
-shell("input swipe 300 900 700 900 800")
-time.sleep(1)
-shot("8-swiped")
-now = seconds()
-expect(f"swiping right goes forward ({was} to {now})", now >= was + 8)
-shell("input swipe 800 900 400 900 800")
-time.sleep(1)
-expect("swiping left goes back", abs(seconds() - was) <= 3)
-shell(quick("540 900", 2))
-time.sleep(1.5)
-shell(quick("540 900", 2))
-time.sleep(1)
-xml = screen()
-expect("double taps in the middle play and pause", 'content-desc="Play"' in xml and seconds() > 0)
 
 
 def session():
@@ -335,12 +230,6 @@ def taps(x, count):
     return seconds()
 
 
-was = seconds()
-at = [taps(x, count) - was for x, count in ((930, 2), (150, 2), (930, 3), (150, 4), (930, 2))]
-shot("8-jumped")
-expect(f"double taps on the sides jump 5 seconds ({at})", at == [5, 0, 10, -5, 0])
-expect("they do not start the video", session() == "PAUSED")
-
 # Swiping up and down: brightness on the left, volume on the right.
 def volume():
     return int(re.search(r"volume is (\d+)", shell("cmd media_session volume --stream 3 --get")).group(1))
@@ -351,95 +240,9 @@ def brightness():
     return float(found[0]) if found else None
 
 
-shell("cmd media_session volume --stream 3 --set 5")
-at = seconds()
-shell("input swipe 800 1400 800 900 600")
-shot("8-volume")
-time.sleep(1)
-loud = volume()
-shell("input swipe 800 900 800 1400 600")
-time.sleep(1)
-expect(f"swiping on the right changes the volume (5, {loud}, {volume()})", loud > 7 and volume() < loud - 2)
-shell("input swipe 300 900 300 1700 600")
-time.sleep(1)
-dark = brightness()
-shell("input swipe 300 1700 300 900 600")
-shot("8-brightness")
-time.sleep(1)
-expect(f"swiping on the left changes the brightness ({dark}, {brightness()})", dark is not None and brightness() > dark + 0.2)
-expect("swiping up and down does not seek", abs(seconds() - at) <= 1)
-
-# A locked screen ignores everything but the unlock button.
-tap("Lock screen")
-time.sleep(4)
-shell("input swipe 300 900 700 900 500; input keyevent KEYCODE_BACK")
-xml = screen()
-shot("8-locked")
-expect("the locked screen shows only the unlock button", 'text="Unlock"' in xml and 'content-desc="Play"' not in xml)
-# The button hides again after three seconds, and any touch shows it.
-shell("input tap 540 600; input tap " + find("Unlock", xml))
-time.sleep(1)
-expect("unlocking brings the controls back, at the same place", 'content-desc="Play"' in screen() and abs(seconds() - at) <= 1)
-
-
 def logged(tag):
     return [l.split(tag + ": ", 1)[1].strip() for l in shell(f"logcat -d -s {tag}").splitlines() if tag + ": " in l]
 
-
-# The audio track, delay, and boost.
-shell("logcat -c")
-tap("Audio")
-time.sleep(1)
-shot("8-audio")
-xml = screen()
-expect("both audio tracks are listed", 'text="English"' in xml and 'text="Japanese"' in xml)
-shell("input tap " + find("Japanese", xml))
-time.sleep(1.5)
-expect(f"the other audio track plays ({logged('PulseAudio')})", logged("PulseAudio")[-1:] == ["track Japanese"])
-xml = screen()
-shell("input tap " + find("+250", xml))
-time.sleep(1.5)
-xml = screen()
-expect(f"the audio delay changes ({logged('PulseSound')[-1:]})", "Audio delay: +250 ms" in xml and logged("PulseSound")[-1:] == ["delay 250 boost 1.0"])
-x, y = find("Volume boost", xml).split()
-shell(f"input tap {x} {y}")
-time.sleep(1)
-xml = screen()
-expect("the boost changes", re.search(r"Volume boost: 1[2-8]\d%", xml))
-shot("8-audio-changed")
-time.sleep(7)
-shell("logcat -c")
-shell(open_video("plain.mkv"))
-time.sleep(5)
-expect(f"the next file keeps the language, without the delay ({logged('PulseAudio')}, {logged('PulseSound')[-1:]})",
-       logged("PulseAudio")[-1:] == ["track Japanese"] and re.match(r"delay 0 boost 1\.[2-8]", logged("PulseSound")[-1]))
-
-# Most files do not say which subtitles to show. The phone is in English.
-for name in ("plain.mkv", "plain.mp4"):
-    shell("logcat -c")
-    shell(open_video(name))
-    time.sleep(6)
-    shot("9-" + name)
-    expect(f"{name} shows subtitles by itself ({[l for l in lines_shown() if l][:2]})", any("English line" in l for l in lines_shown()))
-
-# A loaded file wins over the subtitles that the video prefers. It is in an old Arabic encoding.
-shell(OPEN)
-time.sleep(2)
-pause()
-tap("Subtitles")
-time.sleep(1)
-shell("input tap " + find("Load subtitle file", screen()))
-time.sleep(4)
-shot("10-subtitle-picker")
-shell("logcat -c")
-tap("loaded.srt")
-time.sleep(4)
-pause()
-tap("Play")
-time.sleep(5)
-shot("11-loaded")
-print(shell("logcat -d -s PulseCue", check=False))
-expect(f"the loaded file shows ({[l for l in lines_shown() if l][-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
 
 # Picture sizes, saved pictures, and subtitle colors. From here on, everything is tried before the test fails.
 failed = []
@@ -470,115 +273,323 @@ def pinned():
     return [l for l in shell("dumpsys activity activities").splitlines() if "pinned" in l and "Task{" in l and PKG in l]
 
 
-pause()
-shell("input swipe 1000 900 100 900 800")  # Back to the start.
-time.sleep(1)
-check("the whole picture shows at first", is_black(90, 600))
-tap("Settings")
-time.sleep(1)
-shot("12-settings")
-xml = screen()
-shell("input tap " + find("Fill", xml))
-time.sleep(1)
-check("Fill leaves no black bars", not is_black(90, 600))
-shot("12-fill")
-shell("input tap " + find("Save this picture", xml))
-time.sleep(4)
-saved = shell("content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height")
-check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/" in saved and "width=640, height=360" in saved)
-adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
-tap("Settings")
-time.sleep(1)
-shell("input tap " + reach("Fit"))
-time.sleep(1)
-check("Fit brings the bars back", is_black(90, 600))
-time.sleep(6)
+def put_videos():
+    global rows, OPEN
+    adb("push", f"{files}/default.mkv", "/sdcard/Movies/pulse-test.mkv")
+    for name in ("plain.mkv", "plain.mp4"):
+        adb("push", f"{files}/{name}", "/sdcard/Movies/")
+    adb("push", f"{files}/loaded.srt", "/sdcard/Download/")
+    shell("content call --uri content://media --method scan_volume --arg external_primary", check=False)
+    rows = shell("content query --uri content://media/external/video/media --projection _id:_display_name")
+    OPEN = open_video("pulse-test.mkv")
 
-tap("Subtitles")
-time.sleep(1)
-shell("input tap " + reach("Yellow text"))
-shell("input tap " + reach("Navy background"))
-time.sleep(1)
-shot("13-subtitle-colors")
-at = reach("Background strength", 0.97)
-shell("input tap " + at)
-time.sleep(0.5)
-check("a background color shows at once", "Background strength: 60%" in seen)
-check("the background gets stronger", "Background strength: 100%" in screen())
-time.sleep(6)
-tap("Play")
-yellow = navy = 0
-for _ in range(4):
+
+def prepare():
+    """What the other parts need of the first one."""
+    global play
+    adb("install", "-r", new)
+    shell("settings put secure immersive_mode_confirmations confirmed")
+    # Pulse asks by itself only once, so the question has to be answered and not avoided.
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    tap("ALLOW ALL")
+    time.sleep(2)
+    put_videos()
+    time.sleep(3)
+    shell(OPEN)
+    time.sleep(6)
+    shell("cmd media_session dispatch pause")
     time.sleep(1)
-    now = pixels()[1]
-    yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
-    navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
-shot("13-yellow")
-check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    play = find("Play")
 
-# Leaving while it plays: the small window by default.
-shell("input keyevent KEYCODE_HOME")
-time.sleep(3)
-shot("14-small")
-check(f"leaving shows the small window ({session()})", pinned() and session() == "PLAYING")
-shell(f"am start -W -n {PKG}/.MainActivity")
-time.sleep(2)
-check("it grows back", not pinned() and session() == "PLAYING")
-pause()
-shot("14-back")
 
-tap("Settings")
-time.sleep(1)
-shell("input tap " + reach("Sound only"))
-time.sleep(7)
-shell("input swipe 1000 900 100 900 800")
-time.sleep(1)
-was = seconds()
-tap("Play")
-time.sleep(1)
-shell("input keyevent KEYCODE_HOME")
-time.sleep(6)
-shot("15-sound-only")
-check(f"only the sound goes on ({session()})", session() == "PLAYING" and not pinned())
-check("Android lets it go on", "isForeground=true" in shell(f"dumpsys activity services {PKG}"))
-shell("cmd statusbar expand-notifications; sleep 2")
-shot("15-notification")
-shell("cmd statusbar collapse; cmd media_session dispatch pause")
-time.sleep(1)
-check(f"headset buttons pause it ({session()})", session() == "PAUSED")
-shell(f"am start -W -n {PKG}/.MainActivity")
-time.sleep(3)
-shot("15-back")
-check(f"it went on meanwhile ({was} to {seconds()})", seconds() >= was + 5)
-check("the picture is back", not is_black(150, 1200))
-
-# Closing the small window ends the sound.
-tap("Settings")
-time.sleep(1)
-shell("input tap " + reach("Small player"))
-time.sleep(7)
-shell("input swipe 1000 900 100 900 800")
-time.sleep(1)
-tap("Play")
-time.sleep(1)
-shell("input keyevent KEYCODE_HOME")
-time.sleep(3)
-lines = pinned()
-print(lines)
-place = re.search(r"(?:mBounds|bounds)=(?:Rect\()?\[?(\d+), ?(\d+)(?:\]\[| - )(\d+), ?(\d+)", "\n".join(lines) + shell("dumpsys activity activities | grep -A12 pinned"))
-if place:
-    left, top, right, bottom = map(int, place.groups())
-    # A slow emulator can miss a tap on Android's own buttons. Once the window is gone, the check below still wants a pause.
-    for _ in range(4):
-        shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
-        shot("16-menu")
-        shell(f"input tap {right - 50} {top + 50}")
-        time.sleep(3)
-        if not pinned():
+def first_start():
+    """Asks for the videos, plays one, updates itself, and tries everything that a screen with a video offers."""
+    global play
+    adb("install", "-r", old)
+    shell(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    # Android explains full screen once, over the app.
+    shell("settings put secure immersive_mode_confirmations confirmed")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    shot("1-home")
+    xml = screen()
+    expect("the first start asks for the videos", "ALLOW ALL" in xml)
+    shell("input tap " + find("ALLOW ALL", xml))
+    time.sleep(3)
+    shot("1-allowed")
+    expect("the empty screen offers to open a file", "No videos on this phone yet" in screen())
+    put_videos()
+    time.sleep(3)
+    shot("1-videos")
+    xml = screen()
+    print(rows, shell("logcat -d -s PulseVideos"))
+    expect("the main screen lists the videos", all(f'text="{n}"' in xml for n in ("pulse-test.mkv", "plain.mkv", "plain.mp4")) and 'text="00:50"' in xml)
+    print(shell(OPEN))
+    time.sleep(8)
+    shot("2-playing")
+    # The controls stay up while it is paused.
+    shell("cmd media_session dispatch pause")
+    time.sleep(1)
+    play = find("Play")
+    xml = pause()
+    shot("2-paused")
+    clock = re.search(r'text="(\d+):(\d+) / 00:(\d+)"', xml)
+    expect(f"the video plays ({clock and clock.group(0)})", clock and int(clock.group(2)) >= 2)
+    tap("Subtitles")
+    time.sleep(1)
+    shot("3-subtitles")
+    xml = screen()
+    expect("both embedded subtitles are listed", "English" in xml and "Arabic" in xml)
+    # Reading the screen is slow, and the panel closes after five seconds.
+    shell("input tap " + find("+0.5", xml))
+    time.sleep(1)
+    expect("the delay changes", "Delay: +0.5 s" in screen())
+    time.sleep(8)
+    expect("the panel closes by itself", "Delay:" not in screen())
+    expect("a download with the wrong checksum is refused", version() == "0.0.1")
+    sums["text"] = f"{hashlib.sha256(apk).hexdigest()}  {apk_name}\n"
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("Check for updates"))
+    time.sleep(5)
+    shot("4-settings")
+    expect("nothing is installed while Pulse is open", version() == "0.0.1")
+    shell("input keyevent KEYCODE_HOME")
+    for _ in range(30):
+        if version() == NEW_VERSION:
             break
-        time.sleep(4)  # Until the buttons hide again.
-shot("16-closed")
-check(f"closing the small window pauses ({place and place.groups()}, {session()})", place and not pinned() and session() != "PLAYING")
+        time.sleep(2)
+    expect("the update installs by itself after leaving Pulse", version() == NEW_VERSION)
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    shot("5-updated")
+    expect("the new version starts", PKG in shell("dumpsys activity activities | grep -i resumed"))
+    # The file picker gives lasting access, so the file is there again at the next start, where it was left.
+    tap("Open file")
+    time.sleep(4)
+    shot("6-picker")
+    tap("pulse-test.mkv")
+    time.sleep(4)
+    before = int(clock.group(2))
+    clock = re.search(r'text="00:(\d+) / 00:50"', pause())
+    expect(f"it continues where it was left ({clock and clock.group(0)}, from {before})", clock and before < int(clock.group(1)) <= before + 15)
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(2)
+    shell(f"am force-stop {PKG}")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    shot("7-reopened")
+    again = re.search(r'text="00:(\d+) / 00:50"', screen())
+    expect(f"the last file waits where it was left ({again and again.group(0)})", again and abs(int(again.group(1)) - int(clock.group(1))) <= 1)
+    continue_last()
+    pause()
+    was = seconds()
+    shell("input swipe 300 900 700 900 800")
+    time.sleep(1)
+    shot("8-swiped")
+    now = seconds()
+    expect(f"swiping right goes forward ({was} to {now})", now >= was + 8)
+    shell("input swipe 800 900 400 900 800")
+    time.sleep(1)
+    expect("swiping left goes back", abs(seconds() - was) <= 3)
+    shell(quick("540 900", 2))
+    time.sleep(1.5)
+    shell(quick("540 900", 2))
+    time.sleep(1)
+    xml = screen()
+    expect("double taps in the middle play and pause", 'content-desc="Play"' in xml and seconds() > 0)
+    was = seconds()
+    at = [taps(x, count) - was for x, count in ((930, 2), (150, 2), (930, 3), (150, 4), (930, 2))]
+    shot("8-jumped")
+    expect(f"double taps on the sides jump 5 seconds ({at})", at == [5, 0, 10, -5, 0])
+    expect("they do not start the video", session() == "PAUSED")
+    shell("cmd media_session volume --stream 3 --set 5")
+    at = seconds()
+    shell("input swipe 800 1400 800 900 600")
+    shot("8-volume")
+    time.sleep(1)
+    loud = volume()
+    shell("input swipe 800 900 800 1400 600")
+    time.sleep(1)
+    expect(f"swiping on the right changes the volume (5, {loud}, {volume()})", loud > 7 and volume() < loud - 2)
+    shell("input swipe 300 900 300 1700 600")
+    time.sleep(1)
+    dark = brightness()
+    shell("input swipe 300 1700 300 900 600")
+    shot("8-brightness")
+    time.sleep(1)
+    expect(f"swiping on the left changes the brightness ({dark}, {brightness()})", dark is not None and brightness() > dark + 0.2)
+    expect("swiping up and down does not seek", abs(seconds() - at) <= 1)
+    # A locked screen ignores everything but the unlock button.
+    tap("Lock screen")
+    time.sleep(4)
+    shell("input swipe 300 900 700 900 500; input keyevent KEYCODE_BACK")
+    xml = screen()
+    shot("8-locked")
+    expect("the locked screen shows only the unlock button", 'text="Unlock"' in xml and 'content-desc="Play"' not in xml)
+    # The button hides again after three seconds, and any touch shows it.
+    shell("input tap 540 600; input tap " + find("Unlock", xml))
+    time.sleep(1)
+    expect("unlocking brings the controls back, at the same place", 'content-desc="Play"' in screen() and abs(seconds() - at) <= 1)
+    # The audio track, delay, and boost.
+    shell("logcat -c")
+    tap("Audio")
+    time.sleep(1)
+    shot("8-audio")
+    xml = screen()
+    expect("both audio tracks are listed", 'text="English"' in xml and 'text="Japanese"' in xml)
+    shell("input tap " + find("Japanese", xml))
+    time.sleep(1.5)
+    expect(f"the other audio track plays ({logged('PulseAudio')})", logged("PulseAudio")[-1:] == ["track Japanese"])
+    xml = screen()
+    shell("input tap " + find("+250", xml))
+    time.sleep(1.5)
+    xml = screen()
+    expect(f"the audio delay changes ({logged('PulseSound')[-1:]})", "Audio delay: +250 ms" in xml and logged("PulseSound")[-1:] == ["delay 250 boost 1.0"])
+    x, y = find("Volume boost", xml).split()
+    shell(f"input tap {x} {y}")
+    time.sleep(1)
+    xml = screen()
+    expect("the boost changes", re.search(r"Volume boost: 1[2-8]\d%", xml))
+    shot("8-audio-changed")
+    time.sleep(7)
+    shell("logcat -c")
+    shell(open_video("plain.mkv"))
+    time.sleep(5)
+    expect(f"the next file keeps the language, without the delay ({logged('PulseAudio')}, {logged('PulseSound')[-1:]})",
+           logged("PulseAudio")[-1:] == ["track Japanese"] and re.match(r"delay 0 boost 1\.[2-8]", logged("PulseSound")[-1]))
+    # Most files do not say which subtitles to show. The phone is in English.
+    for name in ("plain.mkv", "plain.mp4"):
+        shell("logcat -c")
+        shell(open_video(name))
+        time.sleep(6)
+        shot("9-" + name)
+        expect(f"{name} shows subtitles by itself ({[l for l in lines_shown() if l][:2]})", any("English line" in l for l in lines_shown()))
+    # A loaded file wins over the subtitles that the video prefers. It is in an old Arabic encoding.
+    shell(OPEN)
+    time.sleep(2)
+    pause()
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + find("Load subtitle file", screen()))
+    time.sleep(4)
+    shot("10-subtitle-picker")
+    shell("logcat -c")
+    tap("loaded.srt")
+    time.sleep(4)
+    pause()
+    tap("Play")
+    time.sleep(5)
+    shot("11-loaded")
+    print(shell("logcat -d -s PulseCue", check=False))
+    expect(f"the loaded file shows ({[l for l in lines_shown() if l][-2:]})", any("\u0645\u0646 \u0645\u0644\u0641" in l for l in lines_shown()))
+    pause()
+    shell("input swipe 1000 900 100 900 800")  # Back to the start.
+    time.sleep(1)
+    check("the whole picture shows at first", is_black(90, 600))
+    tap("Settings")
+    time.sleep(1)
+    shot("12-settings")
+    xml = screen()
+    shell("input tap " + find("Fill", xml))
+    time.sleep(1)
+    check("Fill leaves no black bars", not is_black(90, 600))
+    shot("12-fill")
+    shell("input tap " + find("Save this picture", xml))
+    time.sleep(4)
+    saved = shell("content query --uri content://media/external/images/media --projection _display_name:relative_path:width:height")
+    check(f"the picture is saved ({saved.strip()})", "relative_path=Pictures/Pulse/" in saved and "width=640, height=360" in saved)
+    adb("pull", "/sdcard/Pictures/Pulse", shots, check=False)
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("Fit"))
+    time.sleep(1)
+    check("Fit brings the bars back", is_black(90, 600))
+    time.sleep(6)
+    tap("Subtitles")
+    time.sleep(1)
+    shell("input tap " + reach("Yellow text"))
+    shell("input tap " + reach("Navy background"))
+    time.sleep(1)
+    shot("13-subtitle-colors")
+    at = reach("Background strength", 0.97)
+    shell("input tap " + at)
+    time.sleep(0.5)
+    check("a background color shows at once", "Background strength: 60%" in seen)
+    check("the background gets stronger", "Background strength: 100%" in screen())
+    time.sleep(6)
+    tap("Play")
+    yellow = navy = 0
+    for _ in range(4):
+        time.sleep(1)
+        now = pixels()[1]
+        yellow = max(yellow, now.count(bytes([0xFF, 0xE1, 0x4D])))
+        navy = max(navy, now.count(bytes([0x10, 0x23, 0x5C])))
+    shot("13-yellow")
+    check(f"subtitles are yellow on navy ({yellow} and {navy} pixels)", yellow > 200 and navy > 2000)
+    # Leaving while it plays: the small window by default.
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    shot("14-small")
+    check(f"leaving shows the small window ({session()})", pinned() and session() == "PLAYING")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(2)
+    check("it grows back", not pinned() and session() == "PLAYING")
+    pause()
+    shot("14-back")
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("Sound only"))
+    time.sleep(7)
+    shell("input swipe 1000 900 100 900 800")
+    time.sleep(1)
+    was = seconds()
+    tap("Play")
+    time.sleep(1)
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(6)
+    shot("15-sound-only")
+    check(f"only the sound goes on ({session()})", session() == "PLAYING" and not pinned())
+    check("Android lets it go on", "isForeground=true" in shell(f"dumpsys activity services {PKG}"))
+    shell("cmd statusbar expand-notifications; sleep 2")
+    shot("15-notification")
+    shell("cmd statusbar collapse; cmd media_session dispatch pause")
+    time.sleep(1)
+    check(f"headset buttons pause it ({session()})", session() == "PAUSED")
+    shell(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+    shot("15-back")
+    check(f"it went on meanwhile ({was} to {seconds()})", seconds() >= was + 5)
+    check("the picture is back", not is_black(150, 1200))
+    # Closing the small window ends the sound.
+    tap("Settings")
+    time.sleep(1)
+    shell("input tap " + reach("Small player"))
+    time.sleep(7)
+    shell("input swipe 1000 900 100 900 800")
+    time.sleep(1)
+    tap("Play")
+    time.sleep(1)
+    shell("input keyevent KEYCODE_HOME")
+    time.sleep(3)
+    lines = pinned()
+    print(lines)
+    place = re.search(r"(?:mBounds|bounds)=(?:Rect\()?\[?(\d+), ?(\d+)(?:\]\[| - )(\d+), ?(\d+)", "\n".join(lines) + shell("dumpsys activity activities | grep -A12 pinned"))
+    if place:
+        left, top, right, bottom = map(int, place.groups())
+        # A slow emulator can miss a tap on Android's own buttons. Once the window is gone, the check below still wants a pause.
+        for _ in range(4):
+            shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}; sleep 1")
+            shot("16-menu")
+            shell(f"input tap {right - 50} {top + 50}")
+            time.sleep(3)
+            if not pinned():
+                break
+            time.sleep(4)  # Until the buttons hide again.
+    shot("16-closed")
+    check(f"closing the small window pauses ({place and place.groups()}, {session()})", place and not pinned() and session() != "PLAYING")
+
 
 # Web links, a repeated part, and playlists.
 def from_panel(button, label):
@@ -647,7 +658,7 @@ def repeated_part():
         tap("Play")
         # Pausing can take as long as the part, which would then always stop at the same place.
         time.sleep(0.5 + 1.5 * i)
-    pause()
+    pause(by_button=True)
     shot("18-looped")
     # Stuck at either end, it would jump all the time or never.
     check(f"the part repeats ({start} to {end}, back from {jumps}, then at {places})", end >= start + 4 and 2 <= len(jumps) <= 5
@@ -1266,18 +1277,29 @@ def film_pages():
     check("the list shows it as watched", 'text="Watched"' in xml)
 
 
-for part in (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end, main_screen, next_episode, search_and_equalizer, skip_intro, seek_scene, online_subtitles, show_pages, film_pages):
+# About the same time each. Within a part, some use what the ones before have left: the queue of `links`, the episodes of
+# `next_episode`, and the posters of `show_pages`.
+PARTS = (
+    (first_start, skip_intro, seek_scene),
+    (links, repeated_part, playlists, streams, subtitle_delay, second_subtitles, the_end),
+    (main_screen, next_episode, search_and_equalizer, online_subtitles, show_pages, film_pages),
+)
+if part > 1:
+    prepare()
+for step in PARTS[part - 1] if part else sum(PARTS, ()):
     try:
-        part()
+        step()
     except (SystemExit, IndexError, AttributeError, TypeError) as e:
-        check(f"{part.__name__} ({e})", False)
+        if step is first_start:
+            raise  # Nothing else works without it.
+        check(f"{step.__name__} ({e})", False)
         start_again()
 
 if failed:
     print(shell("logcat -d -t 400", check=False))
     raise SystemExit("FAILED: " + "; ".join(failed))
 
-if signed:
+if signed and part < 2:
     adb("uninstall", PKG)  # The test versions are signed with another key.
     adb("install", signed[0])
     shell(OPEN)
