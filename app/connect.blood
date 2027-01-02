@@ -37,9 +37,10 @@ priv fn watch_connect(mut s: PlayerState) -> bool needs { KinetoWinSys } {
 
 /// The button, for when Pulse did not notice the link.
 priv fn paste_addon(mut s: PlayerState) needs { KinetoWinSys } {
-    if clean_addon(copied_text() ?? "") is .Some(url) {
+    let .Some(c) = s.connecting else { return }
+    if copied_addon(copied_text() ?? "", c.site) is .Some(url) {
         add_addon(mut s, url)
-        return
+    } else {
+        show_notice(mut s, "Press Copy at the end of the ${SUBTITLE_SITES[c.site].name} page first")
     }
-    ask(mut s, .Addon)
 }

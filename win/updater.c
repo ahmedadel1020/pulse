@@ -41,8 +41,8 @@ static Version own_version(void) {
     return v;
 }
 
-// Only a copy put there by the installer can be replaced by it.
-static int is_installed(void) {
+// Whether the installer put this copy here. It does not replace others, but puts a new one beside them.
+int32_t kineto_update_installed(void) {
     wchar_t path[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!n || n >= MAX_PATH) return 0;
@@ -205,11 +205,9 @@ static DWORD WINAPI worker(void *unused) {
             end = UP_NEWEST;
         } else {
             found = v;
-            end = UP_AVAILABLE;
-            if (is_installed()) {
-                InterlockedExchange(&state, UP_DOWNLOADING);
-                end = fetch_setup(conn, v) ? UP_READY : UP_FAILED;
-            }
+            InterlockedExchange(&state, UP_DOWNLOADING);
+            // The user can still get it from the page.
+            end = fetch_setup(conn, v) ? UP_READY : UP_AVAILABLE;
         }
     }
     if (conn) WinHttpCloseHandle(conn);

@@ -81,13 +81,12 @@ pub enum Msg {
     /// An entry of `LANGUAGES`.
     ToggleLanguage(u64)
     DropAddon(u64)
-    /// Open the box for the title of the video, or for the link of an add-on.
+    /// Open the box for the title of the video.
     AskSubtitleTitle
-    AskAddon
     /// Open the setup page of an entry of `SUBTITLE_SITES`, and wait for its link.
     ConnectSite(u64)
     CancelConnect
-    /// Add the add-on whose link was copied, or ask for it.
+    /// Take the link of SubSource or SubDL that was copied.
     PasteAddon
     /// The card that says which episode starts soon.
     PlayNextUp

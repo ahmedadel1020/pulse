@@ -77,6 +77,13 @@ priv fn next_card(mut v: ui.View<Msg>, s: PlayerState, up: NextUp) {
 
 /// Before anything plays: what to open, and the files opened last.
 priv fn start_choices(mut v: ui.View<Msg>, s: PlayerState, stage_w: f32) {
+    if s.update.state == .Ready {
+        let box = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 12.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 10.0, bottom: 10.0 } })
+        v.row("start_update", ui.Box { style: box, w: .Hug, gap: 16.0, align: .Center }) { mut v =>
+            put_text(mut v, "start_upd_line", update_line(s.update), INK, 12.5, ui.FACE_MEDIUM)
+            chip_button(mut v, "start_upd", update_button(s.update), true, s.accent, 148.0, Msg.UseUpdate)
+        }
+    }
     v.row("start", ui.Box { w: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         if s.queue.len() > 0 { chip_button(mut v, "start_play", "Continue", true, s.accent, 116.0, Msg.TogglePlay) }
         chip_button(mut v, "start_open", "Open file", s.queue.len() == 0, s.accent, 116.0, Msg.OpenFile)

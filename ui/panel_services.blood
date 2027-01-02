@@ -10,13 +10,14 @@ priv fn services_card(mut v: ui.View<Msg>, s: PlayerState, inner: f32) {
         }
         if s.connecting is .Some(c) { connect_steps(mut v, s, SUBTITLE_SITES[c.site].name, c.site, inner) }
         for i in 0..s.subtitle_addons.len() {
-            let name = s.subtitle_addons[i].name
+            let .Some(site) = site_of(s.subtitle_addons[i].url) else { continue }
+            let name = SUBTITLE_SITES[site].name
             v.row("srv_add_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-                put_text(mut v, "name", fit_text(mut v, name, 12.5, ui.FACE_REGULAR, inner - 40.0), INK_SOFT, 12.5)
-                icon_button(mut v, "rm", ICON_REMOVE, "Remove $name", 26.0, 10.0, INK_SOFT, Msg.DropAddon(i))
+                put_text(mut v, "name", name, INK_SOFT, 12.5)
+                text_button(mut v, "rm", "Disconnect", s.accent, 84.0, Msg.DropAddon(i))
+                v.describe_label("Disconnect $name")
             }
         }
-        if s.connecting.is_none() { text_button(mut v, "srv_other", "Add another Stremio add-on…", s.accent, inner, Msg.AskAddon) }
     }
 }
 

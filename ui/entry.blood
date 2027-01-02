@@ -10,7 +10,6 @@ priv fn entry_box(mut v: ui.View<Msg>, s: PlayerState, entry: Entry) {
         .Pin => ("Private videos", "PIN", "Type your PIN.", "Open")
         .NewPin => ("Choose a PIN", "New PIN", "4 to 8 digits. Pulse cannot bring back a forgotten PIN.", "Next")
         .SamePin => ("Type the PIN again", "New PIN", "So that no wrong digit got in.", "Save")
-        .Addon => ("Add a Stremio add-on", "Link of the add-on", "SubSource and SubDL give you a link that ends in manifest.json.", "Add")
     }
     v.col("entry_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
         let box = v.style(ui.Style { bg: .Some(rgb(CARD)), border_w: 1.0, border: .Some(rgb(0x3a3a3eu32)), radius: ENTRY_RADIUS, pad: ui.Insets.all(18.0) })

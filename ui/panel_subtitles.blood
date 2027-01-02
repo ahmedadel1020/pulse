@@ -28,6 +28,8 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         chip_button(mut v, "sub_load", "Load subtitle file…", false, s.accent, inner, Msg.OpenSubtitle)
     }
 
+    online_card(mut v, s, inner)
+
     v.col("sub_timing", card_box(mut v, 10.0)) { mut v =>
         v.row("sub_delay_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             card_title(mut v, "Timing")
@@ -66,29 +68,6 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         }
     }
 
-    second_card(mut v, s, inner)
-    online_card(mut v, s, inner)
-
-    v.col("sub_paint", card_box(mut v, 10.0)) { mut v =>
-        card_title(mut v, "Colors")
-        put_text(mut v, "sub_color_name", "Text", INK_SOFT, 12.5)
-        v.row("sub_colors", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-            for i in 0..SUBTITLE_COLORS.len() {
-                let (name, hex) = SUBTITLE_COLORS[i]
-                color_dot(mut v, s, "sub_color_$i", "$name text", hex, s.subtitle_style.color == name, Msg.SetSubtitleColor(i))
-            }
-        }
-        put_text(mut v, "sub_back_name", "Background", INK_SOFT, 12.5)
-        v.row("sub_backs", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
-            for i in 0..SUBTITLE_BACK_COLORS.len() {
-                let (name, hex) = SUBTITLE_BACK_COLORS[i]
-                color_dot(mut v, s, "sub_back_$i", "$name background", hex, s.subtitle_style.background > 0.0 && s.subtitle_style.background_color == name, Msg.SetSubtitleBackColor(i))
-            }
-        }
-        let back = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width: inner }
-        adjust_slider(mut v, s, "sub_back", "Background strength", if s.subtitle_style.background <= 0.0 { "None" } else { "${std.f32.round(s.subtitle_style.background).to_u64()}%" }, s.subtitle_style.background, back, { x => Msg.SetSubtitleBackground(x) })
-    }
-
     v.col("sub_text", card_box(mut v, 10.0)) { mut v =>
         v.row("sub_text_hdr", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
             card_title(mut v, "Text")
@@ -124,6 +103,28 @@ priv fn subtitles_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
             }
         }
     }
+
+    v.col("sub_paint", card_box(mut v, 10.0)) { mut v =>
+        card_title(mut v, "Colors")
+        put_text(mut v, "sub_color_name", "Text", INK_SOFT, 12.5)
+        v.row("sub_colors", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in 0..SUBTITLE_COLORS.len() {
+                let (name, hex) = SUBTITLE_COLORS[i]
+                color_dot(mut v, s, "sub_color_$i", "$name text", hex, s.subtitle_style.color == name, Msg.SetSubtitleColor(i))
+            }
+        }
+        put_text(mut v, "sub_back_name", "Background", INK_SOFT, 12.5)
+        v.row("sub_backs", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            for i in 0..SUBTITLE_BACK_COLORS.len() {
+                let (name, hex) = SUBTITLE_BACK_COLORS[i]
+                color_dot(mut v, s, "sub_back_$i", "$name background", hex, s.subtitle_style.background > 0.0 && s.subtitle_style.background_color == name, Msg.SetSubtitleBackColor(i))
+            }
+        }
+        let back = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 5.0, width: inner }
+        adjust_slider(mut v, s, "sub_back", "Background strength", if s.subtitle_style.background <= 0.0 { "None" } else { "${std.f32.round(s.subtitle_style.background).to_u64()}%" }, s.subtitle_style.background, back, { x => Msg.SetSubtitleBackground(x) })
+    }
+
+    second_card(mut v, s, inner)
 }
 
 /// Lines around the current one. Pressing one sets the delay so that it shows now.

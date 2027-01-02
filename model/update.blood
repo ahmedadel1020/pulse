@@ -13,6 +13,8 @@ pub struct UpdateInfo {
     /// The user asked for the check, so its result is told even when there is nothing new.
     pub asked: bool = false
     pub checked_ms: u64 = 0
+    /// Whether the installer replaces this Pulse. A copy from the zip file is only replaced when the user says so.
+    pub installed: bool = true
     /// Close Pulse, install, and open it again.
     pub restart: bool = false
 }
@@ -46,10 +48,19 @@ pub fn update_line(u: UpdateInfo) -> str {
     }
 }
 
+/// The button for the newer Pulse.
+pub fn update_button(u: UpdateInfo) -> str {
+    match u.state {
+        .Ready => if u.installed { "Restart to update" } else { "Install Pulse ${u.found}" }
+        .Available => "Open download page"
+        _ => "Check for updates"
+    }
+}
+
 /// The message over the video when a check has ended, if it is worth one.
 pub fn update_notice(u: UpdateInfo, auto_update: bool) -> Option<str> {
     match u.state {
-        .Ready => .Some(if auto_update { "Pulse ${u.found} will be installed when you close Pulse" } else { "Pulse ${u.found} is ready. Install it in Settings" })
+        .Ready => .Some(if auto_update && u.installed { "Pulse ${u.found} will be installed when you close Pulse" } else { "Pulse ${u.found} is ready. Install it in Settings" })
         .Available => .Some("Pulse ${u.found} is available. See Settings")
         .Newest => if u.asked { .Some("You have the newest Pulse") } else { .None }
         .Failed => if u.asked { .Some("Could not check for or download an update") } else { .None }
@@ -68,4 +79,8 @@ test "update versions and messages" {
     u.found = "0.6.0"
     assert (update_notice(u, true) ?? "") == "Pulse 0.6.0 will be installed when you close Pulse"
     assert update_line(u) == "Pulse 0.6.0 is ready to install"
+    assert update_button(u) == "Restart to update"
+    u.installed = false
+    assert (update_notice(u, true) ?? "") == "Pulse 0.6.0 is ready. Install it in Settings"
+    assert update_button(u) == "Install Pulse 0.6.0"
 }

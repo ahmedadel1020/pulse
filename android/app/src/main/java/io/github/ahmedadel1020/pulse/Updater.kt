@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import java.io.File
 import java.io.IOException
@@ -35,6 +36,7 @@ object Updater {
     var front: MainActivity? = null
 
     private var apk: File? = null
+    private var checkedAt = 0L
     private val main = Handler(Looper.getMainLooper())
 
     val line get() = when (state) {
@@ -47,8 +49,17 @@ object Updater {
         State.FAILED -> "Could not check for or install an update"
     }
 
+    /** Whether to look again by itself: now and then while Pulse stays open, and sooner after a failure. */
+    fun due() = when (state) {
+        State.IDLE -> true
+        State.NEWEST -> SystemClock.elapsedRealtime() - checkedAt > 12 * 3600_000L
+        State.FAILED -> SystemClock.elapsedRealtime() - checkedAt > 30 * 60_000L
+        else -> false
+    }
+
     fun check(context: Context, byUser: Boolean) {
         asked = byUser
+        checkedAt = SystemClock.elapsedRealtime()
         if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY || state == State.INSTALLING) return
         set(State.CHECKING)
         val folder = File(context.cacheDir, "updates")
