@@ -200,7 +200,7 @@ gradle assembleDebug
 With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, build `pulse.exe`, copy `vcruntime140.dll` next to it from `VC\Redist\MSVC\<version>\x64\Microsoft.VC*.CRT` in your Visual Studio folder, then run:
 
 ```powershell
-ISCC.exe /DAppVersion=0.8.0 installer\pulse.iss
+ISCC.exe /DAppVersion=0.9.0 installer\pulse.iss
 ```
 
 The installer is written to `dist\`. Blood builds for CPUs with AVX2 by default; set `$env:BLOOD_CPU = "x86-64-v2"` before `blood build` if you'll share the result.
