@@ -1,0 +1,68 @@
+/// Files and folders that Pulse keeps out of its lists, and the PIN that shows them.
+namespace kineto
+
+pub const MIN_PIN: u64 = 4
+pub const MAX_PIN: u64 = 8
+/// After this many wrong PINs, the next one has to wait.
+pub const MAX_PIN_MISSES: u64 = 5
+pub const PIN_WAIT_MS: u64 = 30000
+
+/// What is saved of the PIN, in hexadecimal digits. Empty while there is none.
+@derive(Eq, Show, std.Json)
+pub struct PinLock {
+    pub salt: str = ""
+    pub hash: str = ""
+}
+
+/// Whether `path` or a folder above it is in `private`.
+pub fn is_private(private: [str], path: str) -> bool {
+    let small = plain_path(path)
+    for p in private {
+        let other = plain_path(p)
+        if small == other || small.starts_with("$other\\") { return true }
+    }
+    false
+}
+
+/// Windows takes both for the same file, and a drive may come with a stroke at its end.
+priv fn plain_path(path: str) -> str {
+    let out = std.text.ascii_lower_str(path.replace("/", "\\"))
+    if out.ends_with("\\") { out[0..out.len() - 1].clone() } else { out }
+}
+
+/// Adds a file or folder. A folder takes the place of what was added from inside it.
+pub fn make_private(mut private: Vec<str>, path: str) {
+    if path.is_empty() || is_private(private.view_of(), path) { return }
+    private = private.filter { p => !is_private([path.clone()], p) }
+    private.push(path.clone())
+}
+
+/// The PIN after its masked text was edited. `shown` has a dot for each digit that was there, and the new digits.
+pub fn edit_pin(pin: str, shown: str) -> str {
+    let kept: u64 = 0
+    let new = ""
+    for c in shown.split("•") { kept += 1; new.push(c) }
+    let out: str = pin[0..std.num.min(kept - 1, pin.len())].clone()
+    for i in 0..new.len() { if is_digit(new.byte(i)) && out.len() < MAX_PIN { out.push(new[i..i + 1]) } }
+    out
+}
+
+pub fn pin_dots(pin: str) -> str {
+    let out = ""
+    for _ in 0..pin.len() { out.push("•") }
+    out
+}
+
+pub fn is_good_pin(pin: str) -> bool { pin.len() >= MIN_PIN && pin.len() <= MAX_PIN }
+
+pub fn to_hex(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for b in bytes {
+        let hi = (b / 16).to_u64()
+        let lo = (b % 16).to_u64()
+        out.push(digits[hi..hi + 1])
+        out.push(digits[lo..lo + 1])
+    }
+    out
+}

@@ -93,12 +93,13 @@ object Library {
         return found
     }
 
-    /** The episode after the video with this [id], from the same folder. Takes a moment, too. */
-    fun next(context: Context, id: String): PhoneVideo? {
+    /** The episode after the video with this [id], from the same folder. A private one only follows another. Takes a moment, too. */
+    fun next(context: Context, id: String, private: Set<String>): PhoneVideo? {
         if (access(context) == Access.NONE) return null
         val all = read(context)
         val now = all.firstOrNull { it.id == id } ?: return null
-        val near = all.filter { it.path == now.path }
+        val open = !isHidden(private, now.id, now.path)
+        val near = all.filter { it.path == now.path && !(open && isHidden(private, it.id, it.path)) }
         val name = nextEpisode(now.name, near.map { it.name }, now.folders) ?: return null
         return near.first { it.name == name }
     }

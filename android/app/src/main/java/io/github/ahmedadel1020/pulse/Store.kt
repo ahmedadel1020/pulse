@@ -158,6 +158,22 @@ class Store(context: Context) {
         get() = prefs.getBoolean("show_posters", false)
         set(v) = prefs.edit().putBoolean("show_posters", v).apply()
 
+    /** See [isHidden]. */
+    var private: Set<String>
+        get() = prefs.getStringSet("private", emptySet())!!.toSet()
+        set(v) = prefs.edit().putStringSet("private", v).apply()
+    /** Null until the user has chosen a PIN. */
+    var pin: PinLock?
+        get() = prefs.getString("pin_hash", "")!!.takeIf { it.isNotEmpty() }?.let { PinLock(prefs.getString("pin_salt", "")!!, it) }
+        set(v) = prefs.edit().putString("pin_salt", v?.salt.orEmpty()).putString("pin_hash", v?.hash.orEmpty()).apply()
+    /** Wrong PINs in a row, and when the next one may be tried, so that closing Pulse does not help. */
+    var pinMisses: Int
+        get() = prefs.getInt("pin_misses", 0)
+        set(v) = prefs.edit().putInt("pin_misses", v).apply()
+    var pinWaitUntil: Long
+        get() = prefs.getLong("pin_wait", 0)
+        set(v) = prefs.edit().putLong("pin_wait", v).apply()
+
     /** Read only once, as the main screen asks for each show and film. */
     private val posters by lazy { try { JSONObject(prefs.getString("posters", "{}")!!) } catch (_: JSONException) { JSONObject() } }
 

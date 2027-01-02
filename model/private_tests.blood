@@ -1,0 +1,33 @@
+namespace kineto
+
+test "a private folder covers what is in it" {
+    let list = ["D:\\Films\\Ours", "C:\\a.mkv"]
+    assert is_private(list, "d:\\films\\ours\\2020\\x.mkv")
+    assert is_private(list, "D:/Films/Ours")
+    assert is_private(list, "C:\\A.mkv")
+    assert !is_private(list, "D:\\Films\\Ours too\\x.mkv")
+    assert !is_private(list, "C:\\a.mkv.mp4")
+    assert is_private(["E:\\"], "E:\\x.mkv")
+}
+
+test "a folder takes the place of its files" {
+    let list: Vec<str> = []
+    make_private(mut list, "D:\\v\\one.mkv")
+    make_private(mut list, "D:\\other.mkv")
+    make_private(mut list, "D:\\v")
+    make_private(mut list, "D:\\v\\two.mkv")
+    make_private(mut list, "")
+    assert list == ["D:\\other.mkv", "D:\\v"]
+}
+
+test "a masked PIN can be typed and deleted" {
+    assert edit_pin("", "1") == "1"
+    assert edit_pin("12", "••3") == "123"
+    assert edit_pin("123", "••") == "12"
+    assert edit_pin("123", "") == ""
+    assert edit_pin("12", "••a4 5") == "1245"
+    assert edit_pin("1234567", "•••••••89") == "12345678"
+    assert pin_dots("123") == "•••"
+    assert !is_good_pin("123") && is_good_pin("1234")
+    assert to_hex([0u8, 171u8, 255u8]) == "00abff"
+}

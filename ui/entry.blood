@@ -7,6 +7,9 @@ priv fn entry_box(mut v: ui.View<Msg>, s: PlayerState, entry: Entry) {
         .Link => ("Play a web link", "Web address", "It must lead to a video or music file, not to a page.", "Play")
         .PlaylistName => ("Save the queue as a playlist", "Name", "A playlist with the same name is replaced.", "Save")
         .SubtitleTitle => ("Find subtitles for", "Title", "For an episode, add it like this: Silo S1E3", "Find")
+        .Pin => ("Private videos", "PIN", "Type your PIN.", "Open")
+        .NewPin => ("Choose a PIN", "New PIN", "4 to 8 digits. Pulse cannot bring back a forgotten PIN.", "Next")
+        .SamePin => ("Type the PIN again", "New PIN", "So that no wrong digit got in.", "Save")
         .Addon => ("Add a Stremio add-on", "Link of the add-on", "SubSource and SubDL give you a link that ends in manifest.json.", "Add")
     }
     v.col("entry_pad", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>

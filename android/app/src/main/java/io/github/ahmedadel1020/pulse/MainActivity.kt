@@ -36,6 +36,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -152,6 +153,9 @@ class MainActivity : Activity() {
     private var tab = HomeTab.VIDEOS
     /** The key of the show or film whose page is open, or empty. */
     private var openPage = ""
+    /** What no list shows, and whether the page with it is open. */
+    private var hidden = emptyList<PhoneVideo>()
+    private var privateOpen = false
     /** What was begun and not finished, to scroll sideways. */
     private lateinit var unfinished: LinearLayout
     private lateinit var unfinishedRow: View
@@ -351,8 +355,11 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        val picked = away
         away = false
         Updater.front = this
+        // Whoever opens Pulse now may be somebody else.
+        if (!picked && !runs() && isPrivate(player.currentMediaItem) && !atHome) showHome(true)
         showVideo(true)
         prepareSmall()
         notice.visibility = View.GONE
@@ -375,6 +382,7 @@ class MainActivity : Activity() {
             ui.post(tick)
         } else player.pause()
         savePosition()
+        if (privateOpen && !isChangingConfigurations) closePage()
         // Installing closes Pulse, so it waits until the user has left.
         if (store.autoUpdate && !away && !runs() && !isChangingConfigurations && Build.VERSION.SDK_INT >= 31) Updater.install(this)
     }
@@ -436,7 +444,7 @@ class MainActivity : Activity() {
     /** Looks for the episode after [item], which is still the open file when [then] is called. */
     private fun findNext(item: MediaItem, then: (PhoneVideo?) -> Unit) {
         thread {
-            val next = try { Library.next(applicationContext, item.mediaId) } catch (e: Exception) { Log.w("PulseNext", e); null }
+            val next = try { Library.next(applicationContext, item.mediaId, store.private) } catch (e: Exception) { Log.w("PulseNext", e); null }
             ui.post { if (!isDestroyed && player.currentMediaItem == item) then(next) }
         }
     }
@@ -671,7 +679,7 @@ class MainActivity : Activity() {
     }
 
     private fun item(uri: Uri, id: String, name: String) =
-        MediaItem.Builder().setUri(uri).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(name).build()).build()
+        MediaItem.Builder().setUri(uri).setMediaId(id).setMediaMetadata(MediaMetadata.Builder().setTitle(if (isPrivate(id)) PRIVATE_TITLE else name).build()).build()
 
     /** [connect] is false for a link that should wait for the user. */
     private fun open(items: List<MediaItem>, play: Boolean, connect: Boolean = true) {
@@ -723,7 +731,7 @@ class MainActivity : Activity() {
             val found = if (lasts(uri)) item(uri) else null
             results.post {
                 if (isDestroyed || player.mediaItemCount > 0) return@post
-                if (found == null) showFile() else open(listOf(found), play = false, connect = !isLink(last))
+                if (found == null || isPrivate(found)) showFile() else open(listOf(found), play = false, connect = !isLink(last))
             }
         }
     }
@@ -945,7 +953,8 @@ class MainActivity : Activity() {
         if (!hasVideo() || player.duration <= 0 || item.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) return
         online.openKept(item.mediaId, guess(item)) {
             val place = ownPlace()
-            if (store.onlineAuto && place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
+            // The name of a private video is not sent anywhere by itself.
+            if (store.onlineAuto && !isPrivate(item) && place > 0 && isReleased(title(item), player.duration)) online.search(item.mediaId, title(item), guess(item), place, byItself = true)
         }
     }
 
@@ -1416,6 +1425,7 @@ class MainActivity : Activity() {
                 addView(text("Pulse", 22f, INK).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 addView(icon(R.drawable.folder, "Open file") { pick(PICK_MEDIA) })
                 addView(icon(R.drawable.queue, "Queue") { togglePanel(Panel.QUEUE) })
+                addView(icon(R.drawable.lock, "Private videos") { if (!privateOpen) openPrivate() })
                 addView(icon(R.drawable.settings, "Settings") { togglePanel(Panel.SETTINGS) })
             }, line(52, 0))
             addView(lastCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
@@ -1466,6 +1476,7 @@ class MainActivity : Activity() {
     private fun readVideos() {
         if (Library.access(this) == Access.NONE) {
             videos = null
+            hidden = emptyList()
             shows = emptyList()
             films = emptyList()
         }
@@ -1481,8 +1492,10 @@ class MainActivity : Activity() {
             results.post { showVideos(found) }
             // With many videos, finding the titles takes a while.
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val grouped = groupShows(found) { it.guess }
-            val single = groupFilms(found, { it.name }, { it.guess }, { it.length })
+            val private = store.private
+            val listed = found.filter { !isHidden(private, it.id, it.path) }
+            val grouped = groupShows(listed) { it.guess }
+            val single = groupFilms(listed, { it.name }, { it.guess }, { it.length })
             for (video in found) video.words
             results.post {
                 reading = false
@@ -1498,12 +1511,16 @@ class MainActivity : Activity() {
     private fun showVideos(found: List<PhoneVideo>) {
         if (isDestroyed || Library.access(this) == Access.NONE) return
         if (BuildConfig.DEBUG) Log.d("PulseVideos", "found ${found.size}")
-        if (found == videos) return
-        videos = found
+        val private = store.private
+        val (secret, open) = found.partition { isHidden(private, it.id, it.path) }
+        if (open == videos && secret == hidden) return
+        videos = open
+        hidden = secret
         if (atHome) fillHome()
     }
 
     private fun fillHome() {
+        keepSecret()
         showLast()
         moreToList = false
         val found = videos
@@ -1513,6 +1530,7 @@ class MainActivity : Activity() {
         fillTabs(!onPage())
         fillUnfinished(found.orEmpty(), positions, !onPage() && typed.isBlank())
         searchRow.visibility = if (found.isNullOrEmpty() || onPage()) View.GONE else View.VISIBLE
+        if (privateOpen) return fillPrivate(positions)
         show()?.let { return fillShow(it, positions) }
         film()?.let { return fillFilm(it, positions) }
         val shown = shownTab()
@@ -1528,7 +1546,7 @@ class MainActivity : Activity() {
             val words = titleWords(typed)
             val fitting = if (words.isEmpty()) found.orEmpty() else found.orEmpty().filter { wordsFit(it.words, words) }
             moreToList = fitting.size > listed
-            fitting.take(listed).map { videoCard(it, it.name, it.folder, positions) }
+            fitting.take(listed).map { videoCard(it, it.name, it.folder, positions) { askHide(it.name, listOf(it)) } }
         }
         grid.columnWidth = dp(if (shown == HomeTab.VIDEOS) 140 else 104)
         adapter.show(cards, accent)
@@ -1564,7 +1582,7 @@ class MainActivity : Activity() {
     /** With its poster, or else a picture of its first episode. */
     private fun showCard(show: TvShow<PhoneVideo>, watched: Set<String>): Card {
         val (key, picture) = showPicture(show)
-        return Card(show.title, showLine(show, watched), key, picture, tall = true) {
+        return Card(show.title, showLine(show, watched), key, picture, tall = true, hold = { askHide(show.title, show.episodes.map { it.file }) }) {
             openPage(show.key)
         }
     }
@@ -1580,7 +1598,7 @@ class MainActivity : Activity() {
         val (key, picture) = filmPicture(film)
         val seen = film.key in watched
         val at = if (seen || film.file.length <= 0) 0f else ((positions[film.file.id] ?: 0L).toFloat() / film.file.length).coerceIn(0f, 1f)
-        return Card(film.title, if (seen) "Watched" else if (film.year > 0) "${film.year}" else "", key, picture, seen = at, tall = true, dim = seen) { openPage(film.key) }
+        return Card(film.title, if (seen) "Watched" else if (film.year > 0) "${film.year}" else "", key, picture, seen = at, tall = true, dim = seen, hold = { askHide(film.title, listOf(film.file)) }) { openPage(film.key) }
     }
 
     /** The poster, or else a picture of the film itself. */
@@ -1642,12 +1660,13 @@ class MainActivity : Activity() {
     /** The show whose page is open. */
     private fun show() = shows.firstOrNull { shownTab() == HomeTab.SHOWS && it.key == openPage }
     private fun film() = films.firstOrNull { shownTab() == HomeTab.FILMS && it.key == openPage }
-    private fun onPage() = show() != null || film() != null
+    private fun onPage() = privateOpen || show() != null || film() != null
 
     /** The chosen tab, unless nothing is left in it. */
     private fun shownTab() = if (tab == HomeTab.SHOWS && shows.isEmpty() || tab == HomeTab.FILMS && films.isEmpty()) HomeTab.VIDEOS else tab
 
     private fun closePage() {
+        privateOpen = false
         openPage = ""
         fillHome()
         grid.setSelection(0)
@@ -1774,7 +1793,7 @@ class MainActivity : Activity() {
     /** The file that is open behind the main screen, which is the one from the last time after a start. */
     private fun showLast() {
         val item = player.currentMediaItem
-        lastCard.visibility = if (item == null || onPage()) View.GONE else View.VISIBLE
+        lastCard.visibility = if (item == null || onPage() || isPrivate(item)) View.GONE else View.VISIBLE
         if (item == null) return
         val name = item.mediaMetadata.title.toString()
         val label = if (runs()) "Playing" else if (player.currentPosition > 0) "Continue" else "Play again"
@@ -2013,7 +2032,9 @@ class MainActivity : Activity() {
     private fun showFile() {
         val item = player.currentMediaItem
         title.text = item?.mediaMetadata?.title ?: "Pulse"
-        item?.localConfiguration?.let { store.lastUri = it.uri.toString() }
+        // Another start shows the last file, but not a private one.
+        item?.localConfiguration?.let { store.lastUri = if (isPrivate(item)) "" else it.uri.toString() }
+        keepSecret()
         showTime()
         if (atHome) fillHome()
     }
@@ -2091,6 +2112,154 @@ class MainActivity : Activity() {
         // Given to the builder instead, it would close the dialog whatever was typed.
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { done() }
         field.requestFocus()
+    }
+
+    // Private videos
+
+    private fun isPrivate(id: String) = id in store.private || hidden.any { it.id == id }
+    private fun isPrivate(item: MediaItem?) = item != null && isPrivate(item.mediaId)
+
+    /** Keeps private videos out of screenshots and the list of recent apps. */
+    private fun keepSecret() {
+        val secret = privateOpen || isPrivate(player.currentMediaItem)
+        window.setFlags(if (secret) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun openPrivate() {
+        val lock = store.pin ?: return choosePin(::showPrivate)
+        askPin("Private videos", "Type your PIN", "Open") { pin, answer ->
+            val wait = store.pinWaitUntil - System.currentTimeMillis()
+            // Never longer than it can be, in case the clock was changed.
+            if (wait in 1..PIN_WAIT_MS) return@askPin answer("Too many wrong PINs. Try again in ${(wait + 999) / 1000} seconds")
+            thread {
+                val right = lock.opens(pin)
+                results.post {
+                    if (isDestroyed) return@post
+                    store.pinMisses = if (right) 0 else store.pinMisses + 1
+                    if (store.pinMisses >= MAX_PIN_MISSES) {
+                        store.pinMisses = 0
+                        store.pinWaitUntil = System.currentTimeMillis() + PIN_WAIT_MS
+                    }
+                    answer(if (right) null else "That is not the PIN")
+                    if (right) showPrivate()
+                }
+            }
+        }
+    }
+
+    private fun showPrivate() {
+        leaveSearch()
+        openPage = ""
+        privateOpen = true
+        fillHome()
+        grid.setSelection(0)
+    }
+
+    private fun choosePin(then: () -> Unit) = askPin("Choose a PIN", "4 to 8 digits. Pulse cannot bring back a forgotten PIN.", "Next") { pin, answer ->
+        if (!isGoodPin(pin)) return@askPin answer("Use 4 to 8 digits")
+        answer(null)
+        askPin("Type the PIN again", "So that no wrong digit got in", "Save") { again, done ->
+            if (again != pin) return@askPin done("The two PINs are not the same")
+            thread {
+                val lock = PinLock.of(pin)
+                results.post {
+                    if (isDestroyed) return@post
+                    store.pin = lock
+                    store.pinMisses = 0
+                    store.pinWaitUntil = 0
+                    done(null)
+                    then()
+                }
+            }
+        }
+    }
+
+    /** Asks for digits. [act] answers with what is wrong with them, or with null when it is done. */
+    private fun askPin(title: String, about: String, yes: String, act: (String, (String?) -> Unit) -> Unit) {
+        ui.removeCallbacks(closePanel)
+        val field = EditText(this).apply {
+            hint = "PIN"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            filters = arrayOf(InputFilter.LengthFilter(8))
+            isSingleLine = true
+        }
+        val line = text(about, 13f, MUTED).apply { setPadding(dp(4), dp(4), dp(4), 0) }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
+            .setView(column().apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field); addView(line) })
+            .setPositiveButton(yes, null).setNegativeButton("Cancel", null).create()
+        var busy = false
+        fun done() {
+            if (busy) return
+            busy = true
+            act(field.text.toString()) { problem ->
+                busy = false
+                if (problem == null) dialog.dismiss() else {
+                    field.setText("")
+                    line.text = problem
+                    line.setTextColor(0xFFF59E0B.toInt())
+                }
+            }
+        }
+        field.setOnEditorActionListener { _, _, _ -> done(); true }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.setOnDismissListener { showPanel(shownPanel) }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { done() }
+        field.requestFocus()
+    }
+
+    /** Offers to take [videos] off all lists, or everything in the folder of the first one. */
+    private fun askHide(name: String, videos: List<PhoneVideo>) {
+        leaveSearch()
+        fun hide(entries: Set<String>) {
+            if (store.pin == null) choosePin { setPrivate(store.private + entries) } else setPrivate(store.private + entries)
+        }
+        val path = videos[0].path
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Keep $name private?")
+            .setMessage("Pulse takes it off all its lists. To see it again, press the lock at the top and type your PIN.\n\nThe file stays where it is, so other apps still show it.")
+            .setPositiveButton("Hide") { _, _ -> hide(videos.map { it.id }.toSet()) }
+            .setNegativeButton("Cancel", null)
+            .apply { if (path.isNotEmpty()) setNeutralButton("Hide folder ${videos[0].folder}") { _, _ -> hide(setOf(privateFolder(path))) } }
+            .show()
+    }
+
+    private fun askShow(video: PhoneVideo) {
+        val around = foldersAround(store.private, video.path)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (around.isEmpty()) "Show ${video.name} in the lists again?" else "Show the folder ${video.folder} in the lists again?")
+            .setPositiveButton("Show") { _, _ -> setPrivate(store.private - around.toSet() - video.id) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun setPrivate(entries: Set<String>) {
+        store.private = entries
+        val all = (videos.orEmpty() + hidden)
+        hidden = all.filter { isHidden(entries, it.id, it.path) }
+        // Not in the queue either, which everybody can open.
+        savePosition()
+        for (i in player.mediaItemCount - 1 downTo 0) if (isPrivate(player.getMediaItemAt(i))) player.removeMediaItem(i)
+        if (player.mediaItemCount == 0) store.lastUri = ""
+        showFile()
+        // Until the phone was asked again, in the order it gives.
+        videos = all.filter { !isHidden(entries, it.id, it.path) }
+        shows = shows.map { TvShow(it.key, it.title, it.episodes.filter { e -> !isPrivate(e.file.id) }) }.filter { it.episodes.isNotEmpty() }
+        films = films.filter { !isPrivate(it.file.id) }
+        readVideos()
+    }
+
+    /** The page behind the PIN. [notes] has its top, and the grid its videos. */
+    private fun fillPrivate(positions: Map<String, Long>) {
+        notes.addView(row().apply {
+            addView(icon(R.drawable.back, "All videos") { closePage() })
+            addView(text("Private videos", 18f, INK).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+            addView(chip("Change PIN", false) { choosePin { tell("The PIN is changed") } }, LinearLayout.LayoutParams(dp(112), dp(36)))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        notes.addView(text(if (hidden.isEmpty()) "Nothing here yet. Hold a video, show or film on the main screen to keep it private."
+            else "Hold a video to show it in the lists again. Other apps still show these files.", 12f, MUTED),
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8); marginStart = dp(12) })
+        grid.columnWidth = dp(140)
+        adapter.show(hidden.map { videoCard(it, it.name, it.folder, positions) { askShow(it) } }, accent)
     }
 
     // The side panel
@@ -2180,7 +2349,7 @@ class MainActivity : Activity() {
 
     private fun saveList() {
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-        val files = items.filter { lasts(uri(it)) }.map { SavedFile(uri(it).toString(), it.mediaId, it.mediaMetadata.title.toString()) }
+        val files = items.filter { lasts(uri(it)) && !isPrivate(it) }.map { SavedFile(uri(it).toString(), it.mediaId, it.mediaMetadata.title.toString()) }
         if (files.isEmpty()) return tell("Android lets Pulse keep only files that you opened with its own folder button")
         val names = store.playlists.map { it.name.lowercase() }
         val free = generateSequence(1) { it + 1 }.map { "Playlist $it" }.first { it.lowercase() !in names }
@@ -2199,7 +2368,9 @@ class MainActivity : Activity() {
     }
 
     private fun playList(list: Playlist) {
-        val files = list.files.filter { lasts(Uri.parse(it.uri)) }
+        val open = list.files.filter { !isPrivate(it.id) }
+        if (open.isEmpty()) return tell("Nothing in ${list.name} can be played from here")
+        val files = open.filter { lasts(Uri.parse(it.uri)) }
         if (files.isEmpty()) return tell("Android does not let Pulse open the files in ${list.name} any more")
         open(files.map { item(Uri.parse(it.uri), it.id, it.name) }, play = true)
     }

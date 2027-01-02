@@ -83,6 +83,7 @@ priv fn film_page(mut v: ui.View<Msg>, s: PlayerState, film: Film, width: f32) {
     about_card(mut v, s, film.key)
     v.col("flp_more", card_box(mut v, 8.0)) { mut v =>
         switch_row(mut v, "flp_seen", "Watched", seen, s.accent, Msg.ToggleWatched(film.key.clone()))
+        text_button(mut v, "flp_hide", "Keep this film private", s.accent, 148.0, Msg.HidePath(film.path.clone()))
         hint(mut v, "flp_file", fit_text(mut v, file_title(film.path), 11.5, ui.FACE_REGULAR, width - CARD_PAD * 2.0))
     }
 }

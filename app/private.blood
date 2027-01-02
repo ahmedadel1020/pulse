@@ -1,0 +1,132 @@
+/// Hides files and folders from the lists, and opens the page that has them after the PIN.
+namespace kineto
+
+const PIN_BYTES: u64 = 32
+
+priv fn hidden(s: PlayerState, path: str) -> bool { is_private(s.private.view_of(), path) }
+
+/// The name of a private file does not belong in the taskbar.
+priv fn name_window(s: PlayerState, path: str) needs { KinetoWinSys } {
+    set_native_video_title(if hidden(s, path) { "Pulse" } else { "Pulse — ${file_title(path)}" })
+}
+
+priv fn pin_hash(pin: str, salt: str) -> str needs { KinetoWinSys } {
+    let out: Vec<u8> = Vec.filled(PIN_BYTES, 0u8)
+    let typed = std.bytes.of_str(pin)
+    let with = std.bytes.of_str(salt)
+    if KinetoWinSys.pin_hash(typed.view_of(), with.view_of(), mut out.items.slice_mut(0, PIN_BYTES)) == 0 { return "" }
+    to_hex(out.view_of())
+}
+
+/// Opens the page of the private files, after the PIN or after choosing one.
+priv fn open_private(mut s: PlayerState) {
+    s.entry = .Some(Entry { kind: if s.pin.hash.is_empty() { .NewPin } else { .Pin } })
+}
+
+/// Hides a file or folder. The first time, the user chooses a PIN before that.
+priv fn hide_path(mut s: PlayerState, path: str) needs { KinetoWinSys, std.sys.Fs } {
+    if s.pin.hash.is_empty() {
+        s.entry = .Some(Entry { kind: .NewPin, path: path.clone() })
+        return
+    }
+    make_private(mut s.private, path)
+    settle_private(mut s)
+    show_notice(mut s, "Moved to Library, Private videos")
+}
+
+/// Takes what is private off the lists, and what no longer is back onto them.
+priv fn settle_private(mut s: PlayerState) needs { KinetoWinSys, std.sys.Fs } {
+    s.shows_fresh = false
+    s.show_open = ""
+    list_unfinished(mut s)
+    if s.private_open { list_private(mut s) }
+    if current_track(s) is .Some(track) { name_window(s, track.path) }
+    persist_state_native(s)
+}
+
+priv fn show_path(mut s: PlayerState, path: str) needs { KinetoWinSys, std.sys.Fs } {
+    s.private = s.private.filter { p => p != path }
+    settle_private(mut s)
+}
+
+priv fn list_private(mut s: PlayerState) needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let left = MAX_SHOW_FOLDERS
+    for path in s.private {
+        if is_media_file(path) { out.push(path.clone()) } else { walk_folder(path, 3, mut seen, mut left, mut out) }
+    }
+    s.private_files = move out
+}
+
+priv fn add_private(mut s: PlayerState, folder: bool) needs { KinetoWinSys, std.sys.Fs } {
+    let picked = if folder { pick_native_folder() } else { pick_native_file(0) }
+    let .Some(path) = picked else { return }
+    make_private(mut s.private, path)
+    settle_private(mut s)
+}
+
+/// Closes the page, and a private file that is open.
+priv fn lock_private(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
+    s.private_open = false
+    s.private_files = []
+    let now = if current_track(s) is .Some(track) { track.path } else { "" }
+    if !now.is_empty() && hidden(s, now) {
+        dispatch_native(mut s, .ClearQueue)
+        set_native_video_title("Pulse")
+    }
+}
+
+/// The page closes by itself once something else shows. Returns whether it did.
+priv fn watch_private(mut s: PlayerState) -> bool {
+    if !s.private_open || (panel_shown(s) && s.drawer_tab == .Shows) { return false }
+    s.private_open = false
+    s.private_files = []
+    true
+}
+
+/// Goes on with the box that asks for a PIN. Returns what is wrong with what was typed, or nothing when the box is done.
+priv fn submit_pin(mut s: PlayerState, entry: Entry) -> str needs { KinetoWinSys, std.sys.Fs } {
+    let now = KinetoWinSys.now_ms()
+    if entry.kind == .Pin {
+        if now < s.pin_wait_until_ms { return "Too many wrong PINs. Try again in ${(s.pin_wait_until_ms - now + 999) / 1000} seconds" }
+        if entry.secret.is_empty() { return "Type your PIN" }
+        let typed = pin_hash(entry.secret, s.pin.salt)
+        if typed.is_empty() || typed != s.pin.hash {
+            s.pin_misses += 1
+            if s.pin_misses >= MAX_PIN_MISSES {
+                s.pin_misses = 0
+                s.pin_wait_until_ms = now + PIN_WAIT_MS
+            }
+            return "That is not the PIN"
+        }
+        s.pin_misses = 0
+        enter_private(mut s)
+        return ""
+    }
+    if entry.kind == .NewPin {
+        if !is_good_pin(entry.secret) { return "Use $MIN_PIN to $MAX_PIN digits" }
+        s.entry = .Some(Entry { kind: .SamePin, path: entry.path.clone(), first: entry.secret.clone() })
+        return ""
+    }
+    if entry.secret != entry.first { return "The two PINs are not the same" }
+    let bytes: Vec<u8> = Vec.filled(16, 0u8)
+    let salt = if KinetoWinSys.random_bytes(mut bytes.items.slice_mut(0, 16)) != 0 { to_hex(bytes.view_of()) } else { "" }
+    let hash = if salt.is_empty() { "" } else { pin_hash(entry.secret, salt) }
+    if hash.is_empty() { return "The PIN could not be saved" }
+    s.pin = PinLock { salt, hash }
+    if entry.path.is_empty() {
+        enter_private(mut s)
+        persist_state_native(s)
+    } else {
+        hide_path(mut s, entry.path)
+    }
+    ""
+}
+
+priv fn enter_private(mut s: PlayerState) needs { std.sys.Fs } {
+    if !panel_shown(s) || s.drawer_tab != .Shows { open_panel_tab(mut s, .Shows) }
+    s.show_open = ""
+    s.private_open = true
+    list_private(mut s)
+}

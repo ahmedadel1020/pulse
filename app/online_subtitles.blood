@@ -46,7 +46,7 @@ priv fn search_by_itself(mut s: PlayerState) -> bool needs { KinetoWinSys, std.s
     let beside = false
     for t in s.subtitle_tracks { if t.source is .File(_) { beside = true } }
     if !beside && !s.online.anew && show_kept(mut s, path) { return true }
-    if !s.online_auto {
+    if !s.online_auto || hidden(s, path) {
         s.online.path = path.clone()
         s.online.anew = false
         return false

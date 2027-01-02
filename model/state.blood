@@ -178,6 +178,13 @@ pub struct PlayerState {
     /// Of the pages that were open since the start, and the ids that gave none.
     pub title_infos: Vec<TitleInfo> = []
     pub infos_failed: Vec<str> = []
+    /// Files and folders that no list shows, and what their page lists while it is open.
+    pub private: Vec<str> = []
+    pub private_open: bool = false
+    pub private_files: Vec<str> = []
+    pub pin: PinLock = PinLock {}
+    pub pin_misses: u64 = 0
+    pub pin_wait_until_ms: u64 = 0
     pub poster_step: PosterStep = .Idle
     pub poster_show: str = ""
     pub poster_title: TitleGuess = TitleGuess {}
@@ -220,6 +227,10 @@ pub enum EntryKind {
     PlaylistName
     SubtitleTitle
     Addon
+    /// The PIN of the private files, a new one, and the new one again.
+    Pin
+    NewPin
+    SamePin
 }
 
 pub struct Entry {
@@ -227,7 +238,14 @@ pub struct Entry {
     pub field: ui.TextField = ui.TextField {}
     /// Why what was typed cannot be used.
     pub problem: str = ""
+    /// The PIN as typed, while the field shows dots, and the one it has to be the same as.
+    pub secret: str = ""
+    pub first: str = ""
+    /// What to hide once there is a PIN.
+    pub path: str = ""
 }
+
+pub fn asks_pin(kind: EntryKind) -> bool { kind == .Pin || kind == .NewPin || kind == .SamePin }
 
 pub fn initial_state() -> PlayerState {
     PlayerState { status_message: "Open a file to start watching" }
@@ -398,12 +416,15 @@ pub struct PersistedState {
     pub show_posters: bool = false
     pub posters: Vec<ShowPoster> = []
     pub second_language: str = ""
+    pub private: Vec<str> = []
+    pub pin: PinLock = PinLock {}
 }
 
 /// What to save. Of the queue, only the file opened last is kept for the next start.
 pub fn to_persisted(s: PlayerState) -> PersistedState {
     let queue: Vec<Track> = []
-    if current_track(s) is .Some(track) {
+    // A private file would show on the start screen.
+    if current_track(s) is .Some(track) && !is_private(s.private.view_of(), track.path) {
         if s.duration_ms > 0 { track.duration_ms = s.duration_ms }
         queue.push(move track)
     }
@@ -444,6 +465,8 @@ pub fn to_persisted(s: PlayerState) -> PersistedState {
         show_posters: s.show_posters
         posters: s.posters.clone()
         second_language: s.second_language.clone()
+        private: s.private.clone()
+        pin: PinLock { salt: s.pin.salt.clone(), hash: s.pin.hash.clone() }
     }
 }
 
@@ -482,6 +505,8 @@ pub fn apply_persisted(mut s: PlayerState, saved: PersistedState) {
     s.show_posters = saved.show_posters
     s.posters = saved.posters.clone()
     s.second_language = saved.second_language.clone()
+    s.private = saved.private.clone()
+    s.pin = PinLock { salt: saved.pin.salt.clone(), hash: saved.pin.hash.clone() }
     if saved.queue.len() > 0 {
         s.queue = [saved.queue[0].clone()]
         select_unopened(mut s, 0)

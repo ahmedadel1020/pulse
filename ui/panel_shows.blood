@@ -2,6 +2,10 @@
 namespace kineto
 
 priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
+    if s.private_open {
+        private_page(mut v, s, width)
+        return
+    }
     for show in s.shows {
         if show.key == s.show_open {
             show_page(mut v, s, show, width)
@@ -29,6 +33,7 @@ priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         hint(mut v, "shw_folders_hint", "Pulse also looks where the files you played are.")
         for i in 0..s.show_folders.len() {
             let dir = s.show_folders[i]
+            if hidden(s, dir) { continue }
             v.row("shw_dir_$i", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
                 put_text(mut v, "name", fit_text(mut v, dir, 12.0, ui.FACE_REGULAR, width - CARD_PAD * 2.0 - 34.0), INK_SOFT, 12.0)
                 icon_button(mut v, "rm", ICON_REMOVE, "Stop looking in $dir", 26.0, 10.0, INK_SOFT, Msg.DropShowFolder(i))
@@ -36,6 +41,7 @@ priv fn shows_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
         }
         chip_button(mut v, "shw_add", "Add a folder", false, s.accent, width - CARD_PAD * 2.0, Msg.AddShowFolder)
     }
+    private_card(mut v, s, width)
 }
 
 priv fn show_list(mut v: ui.View<Msg>, s: PlayerState, width: f32) {

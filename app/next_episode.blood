@@ -12,7 +12,10 @@ priv fn following_episode(s: PlayerState) -> Option<str> needs { std.sys.Fs } {
     if guess_title(track.path).episode == 0 { return .None }
     let parts = track.path.split("\\")
     let _ = parts.pop() catch { _ => return .None }
-    next_episode(track.path, folder_media(std.text.join(parts, "\\")).view_of())
+    let near = folder_media(std.text.join(parts, "\\"))
+    // A private one does not show up by itself.
+    if !hidden(s, track.path) { near = near.filter { p => !hidden(s, p) } }
+    next_episode(track.path, near.view_of())
 }
 
 /// Shows the card with the next episode, which starts unless the user does something else.
@@ -30,7 +33,7 @@ priv fn play_next_up(mut s: PlayerState) needs { KinetoWinSys, MediaEngine, std.
 priv fn play_episode(mut s: PlayerState, path: str) needs { KinetoWinSys, MediaEngine, std.sys.Fs, std.sys.Clock } {
     s.next_up = .None
     add_and_open_media(mut s, path)
-    set_native_video_title("Pulse — ${file_title(path)}")
+    name_window(s, path)
     persist_state_native(s)
 }
 

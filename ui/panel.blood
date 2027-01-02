@@ -190,14 +190,16 @@ priv fn color_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
 }
 
 priv fn recent_tab(mut v: ui.View<Msg>, s: PlayerState, width: f32) {
-    if s.recent.len() == 0 {
+    let any = false
+    for p in s.recent { if !hidden(s, p) { any = true } }
+    if !any {
         v.col("rec_empty", card_box(mut v, 6.0)) { mut v =>
             card_title(mut v, "Nothing here yet")
             hint(mut v, "rec_empty_hint", "Files you open will appear here.")
         }
         return
     }
-    for i in 0..s.recent.len() { recent_row(mut v, s, i, width) }
+    for i in 0..s.recent.len() { if !hidden(s, s.recent[i]) { recent_row(mut v, s, i, width) } }
 }
 
 /// A file opened earlier, with where it was left. Opens on a click.
@@ -206,11 +208,13 @@ priv fn recent_row(mut v: ui.View<Msg>, s: PlayerState, i: u64, width: f32) {
     v.row("rec_$i", media_row_box(mut v, false)) { mut v =>
         v.on_click(Msg.OpenRecent(i))
         v.describe_label("Open ${file_title(p)}")
+        let file = !is_link(p)
         media_art(mut v, s, p, 80.0, 45.0, watched_part(s, p))
         v.col("info", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-            put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, width - 112.0), INK, 12.5, ui.FACE_MEDIUM)
+            put_text(mut v, "title", fit_text(mut v, file_title(p), 12.5, ui.FACE_MEDIUM, width - 112.0 - (if file { 36.0 } else { 0.0 })), INK, 12.5, ui.FACE_MEDIUM)
             hint(mut v, "about", recent_line(s, p))
         }
+        if file { icon_button(mut v, "hide", ICON_LOCK, "Keep ${file_title(p)} private", 28.0, 12.0, 0x77777eu32, Msg.HidePath(p.clone())) }
     }
 }
 
